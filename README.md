@@ -33,6 +33,7 @@ Aplikasi pencatat keuangan pribadi berbasis Cloudflare Workers, Supabase Postgre
 - **Web PWA (Utama):** Antarmuka mobile-first dengan 3 tab utama (Chat, Dashboard, Riwayat beserta sub-tab Pinjaman) plus sheet Pengaturan dan Audit.
 - **Telegram Bot:** Webhook aktif di `POST /api/v1/telegram/webhook` untuk catat transaksi, scan struk, split bill, dan rekonsiliasi langsung dari Telegram.
 - **WhatsApp Cloud API (Opsional):** Route `GET/POST /api/v1/webhook/whatsapp` tetap tersedia di backend dan otomatis nonaktif/opsional jika secret Meta (`META_WHATSAPP_TOKEN` dkk.) tidak diisi.
+- **WA Gateway 2 Arah (`tanda-wa-gateway`):** Webhook sinkron di `POST /api/v1/webhooks/wa-gateway` dengan autentikasi HMAC-SHA256 + anti-replay, dukungan teks natural/quoted reply, OCR struk, dan konfirmasi berbasis teks (`ya`/`batal`).
 
 ## Tech Stack & Struktur Direktori
 
@@ -136,6 +137,8 @@ Variabel publik berada di `[vars]` pada `wrangler.toml`, sedangkan credential se
 | `META_VERIFY_TOKEN` | Opsional | Verify token untuk handshake webhook Meta |
 | `META_APP_SECRET` | Opsional | App secret Meta untuk verifikasi `X-Hub-Signature-256` |
 | `ALLOWED_WA_NUMBERS` | Opsional | Whitelist nomor WhatsApp pengirim (pisahkan dengan koma) |
+| `WA_GATEWAY_WEBHOOK_SECRET` | Opsional | Secret HMAC-SHA256 (>= 32 karakter) untuk webhook `tanda-wa-gateway` |
+| `ALLOWED_WA_PHONES` | Opsional | Whitelist nomor WA pengirim untuk gateway (`628...`, pisahkan dengan koma) |
 | `RESEND_API_KEY` | Opsional | API key Resend untuk kirim OTP reset PIN & alert intrusi email |
 | `RECOVERY_EMAIL` | Opsional | Alamat email pemulihan default (sebelum diatur via UI) |
 | `EMAIL_FROM` | Opsional | Alamat pengirim email Resend |

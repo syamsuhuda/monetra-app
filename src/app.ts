@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { authRoutes } from './routes/auth';
 import { healthRoutes } from './routes/health';
 import { telegramWebhookRoutes } from './routes/telegramWebhook';
+import { waGatewayWebhookRoutes } from './routes/waGatewayWebhook';
 import { webRoutes } from './routes/web/index';
 import { webhookRoutes } from './routes/webhook';
 import type { Env } from './types/env';
@@ -55,11 +56,12 @@ export function createApp(): Hono<{ Bindings: Env }> {
     return c.json({ error: 'Not Found' }, 404);
   });
 
-  // API v1 routes (WhatsApp, Telegram, Auth, & Monetra Web PWA)
+  // API v1 routes (WhatsApp, WA Gateway, Telegram, Auth, & Monetra Web PWA)
   app.route('/api/v1', healthRoutes);
   app.route('/api/v1', authRoutes);
   app.route('/api/v1', webRoutes);
   app.route('/api/v1', webhookRoutes);
+  app.route('/api/v1', waGatewayWebhookRoutes);
   app.route('/api/v1', telegramWebhookRoutes);
 
   return app;
