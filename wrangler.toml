@@ -1,0 +1,25 @@
+name = "app"
+main = "src/index.ts"
+compatibility_date = "2025-02-24"
+
+[assets]
+directory = "./web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Keep-alive cron every 3 days at 03:00 UTC (10:00 WIB) to prevent Supabase free-tier auto-pause
+[triggers]
+crons = ["0 3 */3 * *"]
+
+[vars]
+DEFAULT_TIMEZONE = "Asia/Jakarta"
+META_GRAPH_API_VERSION = "v21.0"
+BOT_NAME = "Monetra"
+USER_FULL_NAME = "Syamsu Huda"
+USER_NICKNAME = "Bos"
+AI_PROVIDER = "google"
+AI_AGENT_MODEL = "gemini-flash-lite-latest"
+AI_VISION_MODEL = "gemini-flash-lite-latest"
+AI_FALLBACK_MODEL = "gemini-flash-latest"
+APP_USER_ID = ""

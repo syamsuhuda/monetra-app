@@ -1,0 +1,41 @@
+import { createApp } from './app';
+import { createSupabaseAdmin } from './lib/supabase';
+import { pruneExpiredIdempotencyKeys } from './services/idempotencyService';
+import { runSupabaseKeepAlive } from './services/keepAliveService';
+import type { Env } from './types/env';
+
+const app = createApp();
+
+export default {
+  fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Response | Promise<Response> {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/') && env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+    return app.fetch(request, env, ctx);
+  },
+
+  async scheduled(
+    controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        await runSupabaseKeepAlive(env);
+        if (
+          controller?.cron &&
+          env.SUPABASE_URL &&
+          env.SUPABASE_SERVICE_ROLE_KEY
+        ) {
+          const supabase = createSupabaseAdmin(env);
+          await pruneExpiredIdempotencyKeys(supabase);
+        }
+      })()
+    );
+  },
+};

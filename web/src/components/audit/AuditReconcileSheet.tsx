@@ -1,0 +1,1089 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  History,
+  Loader2,
+  RefreshCw,
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  Wallet,
+  X,
+} from "lucide-react";
+import {
+  ApiError,
+  fetchLedgerHealth,
+  fetchReconciliationHistory,
+  fetchReconciliationOverview,
+  repairLedgerBalanceCache,
+  submitReconciliation,
+  toFriendlyErrorMessage,
+} from "../../lib/api";
+import { formatRupiah } from "../../lib/currency";
+import type {
+  LedgerHealthResponse,
+  ReconciliationHistoryItem,
+  ReconciliationOverviewResponse,
+  ReconciliationOverviewWallet,
+  ReconciliationResolutionType,
+} from "../../types/chat";
+import { computeWalletFreshness } from "../../utils/freshness";
+import { generateIdempotencyKey } from "../../utils/idempotency";
+
+export interface AuditReconcileSheetProps {
+  isOpen: boolean;
+  token: string;
+  onUnauthorized: () => void;
+  onClose: () => void;
+  onDataChanged: () => void;
+  onJumpToHistory?: () => void;
+  initialTab?: "reconcile" | "health";
+}
+
+interface WalletDraftState {
+  inputText: string;
+  resolutionType: Exclude<ReconciliationResolutionType, "matched">;
+  categoryId: string;
+  note: string;
+  showRecent: boolean;
+  idempotencyKey: string;
+  submitting: boolean;
+  error: string | null;
+  doneMessage: string | null;
+}
+
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const MONTH_SHORT_ID = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+];
+
+function formatWibDateTimeShort(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  const wib = new Date(ms + WIB_OFFSET_MS);
+  const d = wib.getUTCDate();
+  const mon = MONTH_SHORT_ID[wib.getUTCMonth()] ?? "";
+  const hh = String(wib.getUTCHours()).padStart(2, "0");
+  const mm = String(wib.getUTCMinutes()).padStart(2, "0");
+  return `${d} ${mon}, ${hh}:${mm}`;
+}
+
+/**
+ * Formats user numeric input with Indonesian thousands separator while preserving optional leading '-'.
+ */
+export function formatThousandsInput(raw: string): string {
+  const trimmed = raw.trim();
+  const isNeg = trimmed.startsWith("-");
+  const digits = trimmed.replace(/[^\d]/g, "");
+  if (!digits) return isNeg ? "-" : "";
+  const formatted = Number(digits).toLocaleString("id-ID");
+  return isNeg ? `-${formatted}` : formatted;
+}
+
+export function parseThousandsInput(formatted: string): number | null {
+  const trimmed = formatted.trim();
+  if (!trimmed || trimmed === "-") return null;
+  const isNeg = trimmed.startsWith("-");
+  const digits = trimmed.replace(/[^\d]/g, "");
+  if (!digits) return null;
+  const num = Number.parseInt(digits, 10);
+  if (!Number.isFinite(num)) return null;
+  return isNeg ? -num : num;
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.name === "AbortError" || /aborted/i.test(err.message))
+  );
+}
+
+function flagBadgeLabel(
+  code:
+    | "POTENTIAL_DUPLICATE"
+    | "OCR_MATH_WARNING"
+    | "ANOMALY_HIGH_AMOUNT"
+    | "DEFAULT_WALLET_FALLBACK",
+): string {
+  switch (code) {
+    case "POTENTIAL_DUPLICATE":
+      return "Potensi Ganda";
+    case "OCR_MATH_WARNING":
+      return "Selisih OCR";
+    case "ANOMALY_HIGH_AMOUNT":
+      return "Nominal Tak Biasa";
+    case "DEFAULT_WALLET_FALLBACK":
+      return "Dompet Default";
+  }
+}
+
+function resolutionLabel(type: string): string {
+  switch (type) {
+    case "matched":
+      return "Cocok";
+    case "adjustment":
+      return "Penyesuaian";
+    case "recorded_mutation":
+      return "Mutasi Nyata";
+    case "cache_repair":
+      return "Sinkron Cache";
+    default:
+      return type;
+  }
+}
+
+export function AuditReconcileSheet({
+  isOpen,
+  token,
+  onUnauthorized,
+  onClose,
+  onDataChanged,
+  onJumpToHistory,
+  initialTab = "reconcile",
+}: AuditReconcileSheetProps) {
+  const [activeTab, setActiveTab] = useState<"reconcile" | "health">(initialTab);
+  const [overview, setOverview] = useState<ReconciliationOverviewResponse | null>(
+    null,
+  );
+  const [health, setHealth] = useState<LedgerHealthResponse | null>(null);
+  const [history, setHistory] = useState<ReconciliationHistoryItem[]>([]);
+
+  const [isLoadingOverview, setIsLoadingOverview] = useState(false);
+  const [isLoadingHealth, setIsLoadingHealth] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [repairingAccountId, setRepairingAccountId] = useState<string | null>(
+    null,
+  );
+  const [drafts, setDrafts] = useState<Record<string, WalletDraftState>>({});
+
+  const overviewAbortRef = useRef<AbortController | null>(null);
+  const healthAbortRef = useRef<AbortController | null>(null);
+  const overviewSeqRef = useRef(0);
+  const healthSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  const loadOverview = useCallback(async () => {
+    overviewAbortRef.current?.abort();
+    const controller = new AbortController();
+    overviewAbortRef.current = controller;
+    const seq = ++overviewSeqRef.current;
+
+    setIsLoadingOverview(true);
+    setGlobalError(null);
+    try {
+      const res = await fetchReconciliationOverview(
+        token,
+        onUnauthorized,
+        controller.signal,
+      );
+      if (seq !== overviewSeqRef.current) return;
+      setOverview(res);
+    } catch (err) {
+      if (seq !== overviewSeqRef.current || isAbortError(err)) return;
+      if (err instanceof ApiError && err.status === 401) return;
+      setGlobalError(
+        toFriendlyErrorMessage(err, "Gagal memuat data dompet untuk audit."),
+      );
+    } finally {
+      if (seq === overviewSeqRef.current) {
+        setIsLoadingOverview(false);
+      }
+    }
+  }, [token, onUnauthorized]);
+
+  const loadHealthAndHistory = useCallback(async () => {
+    healthAbortRef.current?.abort();
+    const controller = new AbortController();
+    healthAbortRef.current = controller;
+    const seq = ++healthSeqRef.current;
+
+    setIsLoadingHealth(true);
+    setGlobalError(null);
+    try {
+      const [healthRes, historyRes] = await Promise.all([
+        fetchLedgerHealth(token, onUnauthorized, controller.signal),
+        fetchReconciliationHistory(
+          token,
+          { limit: 10 },
+          onUnauthorized,
+          controller.signal,
+        ),
+      ]);
+      if (seq !== healthSeqRef.current) return;
+      setHealth(healthRes);
+      setHistory(historyRes);
+    } catch (err) {
+      if (seq !== healthSeqRef.current || isAbortError(err)) return;
+      if (err instanceof ApiError && err.status === 401) return;
+      setGlobalError(
+        toFriendlyErrorMessage(err, "Gagal memeriksa kesehatan ledger."),
+      );
+    } finally {
+      if (seq === healthSeqRef.current) {
+        setIsLoadingHealth(false);
+      }
+    }
+  }, [token, onUnauthorized]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void loadOverview();
+    void loadHealthAndHistory();
+    return () => {
+      overviewAbortRef.current?.abort();
+      healthAbortRef.current?.abort();
+    };
+  }, [isOpen, loadOverview, loadHealthAndHistory]);
+
+  const getDraft = useCallback(
+    (wallet: ReconciliationOverviewWallet): WalletDraftState => {
+      const existing = drafts[wallet.accountId];
+      if (existing) return existing;
+      return {
+        inputText: "",
+        resolutionType: "adjustment",
+        categoryId: "",
+        note: "",
+        showRecent: false,
+        idempotencyKey: generateIdempotencyKey(),
+        submitting: false,
+        error: null,
+        doneMessage: null,
+      };
+    },
+    [drafts],
+  );
+
+  const patchDraft = useCallback(
+    (
+      wallet: ReconciliationOverviewWallet,
+      patch: Partial<WalletDraftState>,
+    ) => {
+      setDrafts((prev) => {
+        const current = prev[wallet.accountId] ?? {
+          inputText: "",
+          resolutionType: "adjustment",
+          categoryId: "",
+          note: "",
+          showRecent: false,
+          idempotencyKey: generateIdempotencyKey(),
+          submitting: false,
+          error: null,
+          doneMessage: null,
+        };
+        return {
+          ...prev,
+          [wallet.accountId]: { ...current, ...patch },
+        };
+      });
+    },
+    [],
+  );
+
+  const handleSaveReconcile = async (
+    wallet: ReconciliationOverviewWallet,
+    actualBalance: number,
+    resolutionType: ReconciliationResolutionType,
+  ) => {
+    const draft = getDraft(wallet);
+    if (draft.submitting) return;
+
+    patchDraft(wallet, { submitting: true, error: null, doneMessage: null });
+
+    try {
+      const res = await submitReconciliation(
+        token,
+        {
+          accountId: wallet.accountId,
+          actualBalance,
+          resolutionType,
+          categoryId:
+            resolutionType === "recorded_mutation" && draft.categoryId
+              ? draft.categoryId
+              : null,
+          note: draft.note.trim() || null,
+          idempotencyKey: draft.idempotencyKey,
+        },
+        onUnauthorized,
+      );
+
+      // Update wallet in-place immediately
+      setOverview((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          wallets: prev.wallets.map((w) =>
+            w.accountId === wallet.accountId
+              ? {
+                  ...w,
+                  balance: res.actualBalance,
+                  lastReconciledAt: res.reconciledAt,
+                  freshnessStatus: "fresh",
+                  daysSinceReconciled: 0,
+                  transactionsSinceCheckpointCount: 0,
+                  recentTransactionsSinceCheckpoint: [],
+                }
+              : w,
+          ),
+        };
+      });
+
+      patchDraft(wallet, {
+        inputText: "",
+        note: "",
+        submitting: false,
+        idempotencyKey: generateIdempotencyKey(),
+        doneMessage:
+          res.delta === 0
+            ? `Checkpoint ${wallet.accountName} tersimpan (Cocok!).`
+            : `Saldo ${wallet.accountName} dicocokkan menjadi ${formatRupiah(res.actualBalance)}.`,
+      });
+
+      onDataChanged();
+      void loadHealthAndHistory();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      patchDraft(wallet, {
+        submitting: false,
+        error: toFriendlyErrorMessage(err, "Gagal menyimpan rekonsiliasi."),
+      });
+    }
+  };
+
+  const handleRepairCache = async (accountId: string) => {
+    if (repairingAccountId) return;
+    setRepairingAccountId(accountId);
+    setGlobalError(null);
+    try {
+      await repairLedgerBalanceCache(token, accountId, onUnauthorized);
+      onDataChanged();
+      await Promise.all([loadOverview(), loadHealthAndHistory()]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setGlobalError(
+        toFriendlyErrorMessage(err, "Gagal menyinkronkan cache saldo."),
+      );
+    } finally {
+      setRepairingAccountId(null);
+    }
+  };
+
+  const flaggedCount = health?.flaggedTransactions.length ?? 0;
+  const driftCount = health?.totalDriftCount ?? 0;
+
+  const badgeAlertCount = useMemo(
+    () => flaggedCount + driftCount,
+    [flaggedCount, driftCount],
+  );
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[1px] sm:items-center"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Audit & Cocokkan Saldo"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="safe-pb flex h-[92dvh] max-h-[820px] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl border-t border-monetra-lightBorder bg-[#F7F9FC] shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+        {/* Sticky Header */}
+        <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-4 py-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+                <Scale className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                  Audit & Cocokkan Saldo
+                </h2>
+                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  Samakan saldo nyata & cek kesehatan ledger
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup panel audit"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* 2-Tab Switcher */}
+          <div
+            role="tablist"
+            aria-label="Tab Audit Saldo"
+            className="mt-3 grid grid-cols-2 gap-1 rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] p-1 dark:border-monetra-darkBorder dark:bg-[#0B1120]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "reconcile"}
+              onClick={() => setActiveTab("reconcile")}
+              className={`rounded-xl px-2.5 py-2 text-xs font-bold transition-colors ${
+                activeTab === "reconcile"
+                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400"
+              }`}
+            >
+              Cocokkan Saldo
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "health"}
+              onClick={() => setActiveTab("health")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition-colors ${
+                activeTab === "health"
+                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400"
+              }`}
+            >
+              <span>Kesehatan Ledger</span>
+              {badgeAlertCount > 0 && (
+                <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                  {badgeAlertCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-4 py-4">
+          {globalError && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{globalError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void loadOverview();
+                  void loadHealthAndHistory();
+                }}
+                className="shrink-0 font-bold underline"
+              >
+                Ulangi
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: COCOKKAN SALDO (BATCH CEPAT) */}
+          {activeTab === "reconcile" && (
+            <>
+              {isLoadingOverview && !overview ? (
+                <div className="space-y-3">
+                  <div className="h-32 animate-pulse rounded-2xl bg-monetra-lightCard dark:bg-monetra-darkCard" />
+                  <div className="h-32 animate-pulse rounded-2xl bg-monetra-lightCard dark:bg-monetra-darkCard" />
+                </div>
+              ) : (
+                (overview?.wallets ?? []).map((wallet) => {
+                  const draft = getDraft(wallet);
+                  const freshness = computeWalletFreshness(
+                    wallet.lastReconciledAt,
+                  );
+                  const parsedActual = parseThousandsInput(draft.inputText);
+                  const hasInput = parsedActual !== null;
+                  const delta = hasInput ? parsedActual - wallet.balance : null;
+                  const categoryOptions =
+                    delta !== null && delta > 0
+                      ? (overview?.categories.income ?? [])
+                      : (overview?.categories.expense ?? []);
+
+                  const freshnessTone =
+                    freshness.status === "fresh"
+                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      : freshness.status === "stale"
+                        ? "bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
+
+                  return (
+                    <article
+                      key={wallet.accountId}
+                      data-testid={`reconcile-wallet-card-${wallet.accountId}`}
+                      className="min-w-0 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-3.5 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+                    >
+                      {/* Wallet Header */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <Wallet
+                              className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              aria-hidden="true"
+                            />
+                            <h3 className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                              {wallet.accountName}
+                            </h3>
+                          </div>
+                          <div className="mt-0.5 text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                            Saldo Monetra:{" "}
+                            <span className="font-bold text-slate-800 dark:text-slate-100">
+                              {formatRupiah(wallet.balance)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${freshnessTone}`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              freshness.status === "fresh"
+                                ? "bg-emerald-500"
+                                : freshness.status === "stale"
+                                  ? "bg-amber-500"
+                                  : "bg-slate-400"
+                            }`}
+                          />
+                          {freshness.label}
+                        </span>
+                      </div>
+
+                      {/* Actual Balance Input */}
+                      <div className="mt-3">
+                        <label
+                          htmlFor={`actual-balance-${wallet.accountId}`}
+                          className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                          Saldo Nyata (m-banking / fisik)
+                        </label>
+                        <div className="relative flex items-center">
+                          <span className="pointer-events-none absolute left-3 text-xs font-bold text-slate-400">
+                            Rp
+                          </span>
+                          <input
+                            id={`actual-balance-${wallet.accountId}`}
+                            type="text"
+                            inputMode="numeric"
+                            placeholder={Math.abs(wallet.balance).toLocaleString(
+                              "id-ID",
+                            )}
+                            disabled={draft.submitting}
+                            value={draft.inputText}
+                            onChange={(e) =>
+                              patchDraft(wallet, {
+                                inputText: formatThousandsInput(e.target.value),
+                                error: null,
+                                doneMessage: null,
+                                idempotencyKey: generateIdempotencyKey(),
+                              })
+                            }
+                            className="w-full rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] py-2 pl-9 pr-3 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Live Delta Indicator */}
+                      {hasInput && delta !== null && (
+                        <div className="mt-2.5 space-y-2.5">
+                          <div
+                            data-testid={`live-delta-${wallet.accountId}`}
+                            className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold tabular-nums ${
+                              delta === 0
+                                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                : delta > 0
+                                  ? "bg-emerald-50/80 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                  : "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                            }`}
+                          >
+                            <span>Selisih Live</span>
+                            <span>
+                              {delta === 0
+                                ? "Rp0 · Cocok!"
+                                : delta > 0
+                                  ? `+${formatRupiah(delta)}`
+                                  : `-${formatRupiah(Math.abs(delta))}`}
+                            </span>
+                          </div>
+
+                          {/* Case Delta === 0: 1-tap Sudah Cocok */}
+                          {delta === 0 ? (
+                            <button
+                              type="button"
+                              disabled={draft.submitting}
+                              onClick={() =>
+                                void handleSaveReconcile(
+                                  wallet,
+                                  parsedActual,
+                                  "matched",
+                                )
+                              }
+                              className="flex w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald py-2.5 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+                            >
+                              {draft.submitting ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              <span>Sudah Cocok</span>
+                            </button>
+                          ) : (
+                            <>
+                              {/* Collapsible Recent Transactions Since Checkpoint */}
+                              <div className="rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchDraft(wallet, {
+                                      showRecent: !draft.showRecent,
+                                    })
+                                  }
+                                  className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                >
+                                  <span>
+                                    Mutasi Sejak Cek Terakhir (
+                                    {wallet.transactionsSinceCheckpointCount}{" "}
+                                    transaksi)
+                                  </span>
+                                  {draft.showRecent ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                {draft.showRecent && (
+                                  <div className="space-y-1.5 border-t border-monetra-lightBorder px-3 py-2 dark:border-monetra-darkBorder">
+                                    {wallet.recentTransactionsSinceCheckpoint
+                                      .length === 0 ? (
+                                      <p className="text-[11px] text-slate-400">
+                                        Belum ada mutasi sejak cek terakhir.
+                                      </p>
+                                    ) : (
+                                      wallet.recentTransactionsSinceCheckpoint.map(
+                                        (tx) => (
+                                          <div
+                                            key={tx.id}
+                                            className="flex items-center justify-between gap-2 text-[11px]"
+                                          >
+                                            <div className="min-w-0">
+                                              <div className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                                                {tx.description}
+                                              </div>
+                                              <div className="text-[10px] text-slate-400">
+                                                {formatWibDateTimeShort(
+                                                  tx.transactionDate,
+                                                )}{" "}
+                                                · {tx.categoryName}
+                                              </div>
+                                            </div>
+                                            <span
+                                              className={`shrink-0 font-bold tabular-nums ${
+                                                tx.type === "income"
+                                                  ? "text-emerald-600 dark:text-emerald-400"
+                                                  : "text-rose-600 dark:text-rose-400"
+                                              }`}
+                                            >
+                                              {tx.type === "income" ? "+" : "-"}
+                                              {formatRupiah(tx.amount)}
+                                            </span>
+                                          </div>
+                                        ),
+                                      )
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Resolution Mode Picker */}
+                              <div className="space-y-1.5">
+                                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-2.5 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+                                  <input
+                                    type="radio"
+                                    name={`res-mode-${wallet.accountId}`}
+                                    checked={
+                                      draft.resolutionType === "adjustment"
+                                    }
+                                    onChange={() =>
+                                      patchDraft(wallet, {
+                                        resolutionType: "adjustment",
+                                      })
+                                    }
+                                    className="mt-0.5 accent-emerald-600"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                      Penyesuaian Saldo (Default)
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      Menyamakan saldo tanpa mengubah grafik
+                                      pengeluaran/pemasukan
+                                    </div>
+                                  </div>
+                                </label>
+
+                                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-2.5 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+                                  <input
+                                    type="radio"
+                                    name={`res-mode-${wallet.accountId}`}
+                                    checked={
+                                      draft.resolutionType ===
+                                      "recorded_mutation"
+                                    }
+                                    onChange={() =>
+                                      patchDraft(wallet, {
+                                        resolutionType: "recorded_mutation",
+                                      })
+                                    }
+                                    className="mt-0.5 accent-emerald-600"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                      Catat sebagai{" "}
+                                      {delta > 0 ? "Pemasukan" : "Pengeluaran"}{" "}
+                                      Nyata
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      Masuk hitungan KPI & grafik Dashboard
+                                    </div>
+                                  </div>
+                                </label>
+                              </div>
+
+                              {/* Category & Note when recorded_mutation */}
+                              {draft.resolutionType === "recorded_mutation" && (
+                                <div className="space-y-2 rounded-xl bg-[#F7F9FC] p-2.5 dark:bg-[#0B1120]">
+                                  <div>
+                                    <label
+                                      htmlFor={`reconcile-cat-${wallet.accountId}`}
+                                      className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                    >
+                                      Kategori{" "}
+                                      {delta > 0 ? "Pemasukan" : "Pengeluaran"}
+                                    </label>
+                                    <select
+                                      id={`reconcile-cat-${wallet.accountId}`}
+                                      value={draft.categoryId}
+                                      onChange={(e) =>
+                                        patchDraft(wallet, {
+                                          categoryId: e.target.value,
+                                        })
+                                      }
+                                      className="w-full rounded-xl border border-monetra-lightBorder bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-slate-900 dark:text-slate-100"
+                                    >
+                                      <option value="">
+                                        Otomatis (Lainnya)
+                                      </option>
+                                      {categoryOptions.map((cat) => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {cat.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    placeholder="Catatan singkat (opsional)"
+                                    maxLength={120}
+                                    value={draft.note}
+                                    onChange={(e) =>
+                                      patchDraft(wallet, {
+                                        note: e.target.value,
+                                      })
+                                    }
+                                    className="w-full rounded-xl border border-monetra-lightBorder bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-slate-900 dark:text-slate-100"
+                                  />
+                                </div>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={draft.submitting}
+                                onClick={() =>
+                                  void handleSaveReconcile(
+                                    wallet,
+                                    parsedActual,
+                                    draft.resolutionType,
+                                  )
+                                }
+                                className="flex w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald py-2.5 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+                              >
+                                {draft.submitting && (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                <span>
+                                  {draft.resolutionType === "adjustment"
+                                    ? "Sesuaikan Saldo"
+                                    : "Simpan sebagai Mutasi"}
+                                </span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {draft.error && (
+                        <div className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                          {draft.error}
+                        </div>
+                      )}
+
+                      {draft.doneMessage && (
+                        <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{draft.doneMessage}</span>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </>
+          )}
+
+          {/* TAB 2: KESEHATAN LEDGER & ANTREAN "PERLU DICEK" */}
+          {activeTab === "health" && (
+            <>
+              {/* Ledger Health Check Card */}
+              <section className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck
+                      className={`h-4 w-4 shrink-0 ${
+                        health?.isAllHealthy
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-500"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-slate-50">
+                      Ledger Health Check
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isLoadingHealth}
+                    onClick={() => void loadHealthAndHistory()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-60 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isLoadingHealth ? "animate-spin" : ""}`}
+                    />
+                    <span>Periksa Ulang</span>
+                  </button>
+                </div>
+
+                {isLoadingHealth && !health ? (
+                  <div className="mt-3 h-16 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                ) : health ? (
+                  <div className="mt-3 space-y-2">
+                    {health.isAllHealthy ? (
+                      <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        <span>Semua dompet sinkron 100% dengan ledger</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>
+                            Terdeteksi {health.totalDriftCount} dompet dengan
+                            selisih cache internal
+                          </span>
+                        </div>
+                        {health.accounts
+                          .filter((a) => !a.isHealthy)
+                          .map((acc) => (
+                            <div
+                              key={acc.accountId}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-slate-100">
+                                  {acc.accountName}
+                                </div>
+                                <div className="text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                                  Cache: {formatRupiah(acc.storedBalance)} ·
+                                  Ledger: {formatRupiah(acc.computedBalance)}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={repairingAccountId !== null}
+                                onClick={() =>
+                                  void handleRepairCache(acc.accountId)
+                                }
+                                className="shrink-0 rounded-xl bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                              >
+                                {repairingAccountId === acc.accountId
+                                  ? "Menyinkronkan..."
+                                  : "Sinkronkan Saldo"}
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+
+              {/* Flagged Transactions ("Perlu Dicek") */}
+              <section className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles
+                      className="h-4 w-4 text-amber-500"
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-slate-50">
+                      Antrean Perlu Dicek
+                    </h3>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {flaggedCount} item
+                  </span>
+                </div>
+
+                {flaggedCount === 0 ? (
+                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                    Tidak ada transaksi janggal sejak pemeriksaan terakhir.
+                  </p>
+                ) : (
+                  <div className="mt-2.5 space-y-2">
+                    {health?.flaggedTransactions.map((item) => (
+                      <div
+                        key={`${item.transactionId}-${item.flagCode}`}
+                        className="rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-3 text-xs dark:border-monetra-darkBorder dark:bg-[#0B1120]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              item.severity === "high"
+                                ? "bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
+                            }`}
+                          >
+                            {flagBadgeLabel(item.flagCode)}
+                          </span>
+                          <span className="font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                            {formatRupiah(item.amount)}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                          {item.description}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {item.flagReason}
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
+                          <span>
+                            {item.accountName} ·{" "}
+                            {formatWibDateTimeShort(item.transactionDate)}
+                          </span>
+                          {onJumpToHistory && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onJumpToHistory();
+                              }}
+                              className="font-bold text-emerald-600 hover:underline dark:text-emerald-400"
+                            >
+                              Cek di Riwayat →
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Recent Checkpoint History */}
+              <section className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+                <div className="flex items-center gap-2">
+                  <History
+                    className="h-4 w-4 text-slate-500"
+                    aria-hidden="true"
+                  />
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-50">
+                    Riwayat Checkpoint (10 Terakhir)
+                  </h3>
+                </div>
+
+                {history.length === 0 ? (
+                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                    Belum ada riwayat rekonsiliasi saldo.
+                  </p>
+                ) : (
+                  <div className="mt-2.5 space-y-2">
+                    {history.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#F7F9FC] px-3 py-2 text-[11px] dark:bg-[#0B1120]"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-bold text-slate-800 dark:text-slate-100">
+                              {item.accountName}
+                            </span>
+                            <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {resolutionLabel(item.resolutionType)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-400">
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>{formatWibDateTimeShort(item.reconciledAt)}</span>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            {formatRupiah(item.actualBalance)}
+                          </div>
+                          <div
+                            className={`text-[10px] font-semibold ${
+                              item.delta === 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : item.delta > 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {item.delta === 0
+                              ? "Selisih Rp0"
+                              : item.delta > 0
+                                ? `+${formatRupiah(item.delta)}`
+                                : `-${formatRupiah(Math.abs(item.delta))}`}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

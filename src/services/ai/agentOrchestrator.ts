@@ -1,0 +1,794 @@
+import type {
+  ChatTransactionMeta,
+  ReconciliationPreviewPayload,
+  SplitBillSharePayload,
+  UserRecord,
+} from '../../types/domain';
+import type { Env } from '../../types/env';
+import type { TelegramReplyMarkup } from '../../types/telegram';
+import {
+  AI_CONTEXT_MAX_MESSAGES,
+  type ChatMessageEntry,
+  type ResolvedReplyTarget,
+  appendConversationTurn,
+  getRecentHistory,
+  getRecentReceiptMemories,
+  prepareAiContextHistory,
+} from '../chatHistoryService';
+import { type DebtItem, listDebts } from '../debtService';
+import { MAX_GEMINI_RECEIPT_MEMORIES } from '../receiptMemoryService';
+import { buildAdaptiveThinkingConfig } from '../receiptOcrService';
+import type { StorageEnv } from '../storageService';
+import { escapeHtml } from '../telegramService';
+import type { TransactionService } from '../transactionService';
+import {
+  type ModelAttemptFailure,
+  buildGeminiModelChain,
+  computeTransientRetryDelayMs,
+  isModelNotFoundStatus,
+  isTransientException,
+  isTransientUpstreamFailure,
+  logDeprecatedOrUnknownModel,
+  normalizeGeminiModelName,
+  prioritizeFallbackChainFailure,
+  shouldRetrySameModelOnStatus,
+  shouldTryNextFallbackModel,
+  sleepMs,
+} from './aiResilience';
+import {
+  type FallbackAiEnv,
+  OPENAI_FALLBACK_CHAT_TIMEOUT_MS,
+  resolveTextFallbackConfigs,
+  runOpenAiCompatibleChat,
+} from './openaiCompatibleAdapter';
+import {
+  type AiFunctionCallPart,
+  type AiMessagePart,
+  type AiTextPart,
+  buildAgentSystemInstruction,
+  buildContentsWithVisualMemory,
+  sanitizeHistoryForAgent,
+  sanitizeMathFormatting,
+} from './promptBuilder';
+import { AI_AGENT_TOOLS } from './toolDeclarations';
+import { executeAgentTool } from './toolExecutors';
+
+export const AGENT_PRIMARY_TIMEOUT_MS = 18_000;
+export const AGENT_FALLBACK_TIMEOUT_MS = 25_000;
+export const AGENT_GEMINI_CHAIN_BUDGET_MS = 22_000;
+export const AGENT_EXTERNAL_FALLBACK_BUDGET_MS = 18_000;
+const AGENT_MIN_ATTEMPT_TIMEOUT_MS = 1_500;
+const MAX_AGENT_ITERATIONS = 3;
+
+export const HALLUCINATED_MUTATION_FALLBACK_TEXT =
+  'Belum ada perubahan yang tersimpan ke database. Sebutkan nama & nominal pinjaman yang ingin dihapus/diubah, atau ubah langsung di tab Riwayat -> Pinjaman.';
+
+const HALLUCINATED_MUTATION_CLAIM_REGEX =
+  /\b(?:sudah\s+(?:monetra\s+|saya\s+|aku\s+|kami\s+)?(?:dibersihkan|bersihkan|dihapus|hapus|diperbarui|perbarui|diubah|ubah|digabungkan|gabungkan|dibatalkan|batalkan|dicatat|catat|disimpan|simpan)|berhasil\s+(?:dibersihkan|dihapus|diperbarui|diubah|digabungkan|dibatalkan|dicatat|disimpan)|telah\s+(?:dibersihkan|dihapus|diperbarui|diubah|digabungkan|dibatalkan|dicatat|disimpan))\b/i;
+
+const NEGATED_MUTATION_PREFIX_REGEX =
+  /\b(?:belum|tidak|gagal|tak)\s+(?:ada\s+perubahan|berhasil|bisa|dapat|jadi)?\s*(?:monetra\s+)?(?:dibersihkan|bersihkan|dihapus|hapus|diperbarui|perbarui|diubah|ubah|digabungkan|gabungkan|dibatalkan|batalkan|dicatat|disimpan)/i;
+
+/**
+ * Detects when an LLM reply claims a database mutation succeeded (e.g. "sudah Monetra bersihkan",
+ * "sudah dihapus", "berhasil diperbarui") while zero mutating tools succeeded in this turn.
+ */
+export function detectHallucinatedMutationClaim(replyText: string): boolean {
+  if (!replyText || !replyText.trim()) return false;
+  if (NEGATED_MUTATION_PREFIX_REGEX.test(replyText)) return false;
+  return HALLUCINATED_MUTATION_CLAIM_REGEX.test(replyText);
+}
+
+const MUTATING_TOOL_NAMES = new Set([
+  'record_transactions',
+  'record_quick_talangan',
+  'settle_receivable',
+  'record_debt',
+  'update_debt',
+  'delete_debt',
+  'pay_debt',
+  'set_category_budget',
+  'reconcile_wallet',
+  'cancel_pending_receipt',
+]);
+
+function didToolMutateDatabase(
+  fnName: string,
+  outcome: { mutated?: boolean; shortCircuit?: unknown; responsePayload?: unknown }
+): boolean {
+  if (outcome.mutated === true) return true;
+  if (!MUTATING_TOOL_NAMES.has(fnName)) return false;
+  if (outcome.shortCircuit) return true;
+  if (
+    outcome.responsePayload &&
+    typeof outcome.responsePayload === 'object' &&
+    (outcome.responsePayload as { ok?: unknown }).ok === true
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export type AgentExecutionResult =
+  | { status: 'fallback'; reason: string; transientUnavailable?: boolean }
+  | {
+    status: 'ok';
+    htmlText: string;
+    plainText: string;
+    replyMarkup?: TelegramReplyMarkup;
+    splitBillPayload?: SplitBillSharePayload;
+    txMeta?: ChatTransactionMeta;
+    reconciliationPreview?: ReconciliationPreviewPayload;
+    toolCalls: string[];
+  };
+
+async function callProviderModel(params: {
+  model: string;
+  apiKey: string;
+  systemInstructionText: string;
+  contents: Array<{ role: string; parts: AiMessagePart[] }>;
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; parts: AiMessagePart[] }
+  | {
+    ok: false;
+    reason: string;
+    httpStatus?: number;
+    isTransient: boolean;
+    isTimeout?: boolean;
+    retryableForFallback: boolean;
+    retrySameModel: boolean;
+  }
+> {
+  const { model, apiKey, systemInstructionText, contents, timeoutMs } = params;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const adaptiveThinking = buildAdaptiveThinkingConfig(model);
+  const attempts = adaptiveThinking ? [adaptiveThinking, undefined] : [undefined];
+
+  for (let i = 0; i < attempts.length; i++) {
+    const thinkingConfig = attempts[i];
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': apiKey,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstructionText }] },
+          contents,
+          tools: [{ functionDeclarations: AI_AGENT_TOOLS }],
+          generationConfig: {
+            temperature: 0.15,
+            topP: 0.85,
+            maxOutputTokens: 2048,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
+        }),
+      });
+
+      if (response.ok) {
+        const body = (await response.json()) as {
+          candidates?: Array<{
+            content?: { role?: string; parts?: AiMessagePart[] };
+          }>;
+        };
+        return { ok: true, parts: body.candidates?.[0]?.content?.parts ?? [] };
+      }
+
+      const errorBody = await response.text().catch(() => '');
+      const isThinkingErr =
+        response.status === 400 && /thinking/i.test(errorBody);
+      if (isThinkingErr && i < attempts.length - 1) {
+        continue;
+      }
+
+      if (isModelNotFoundStatus(response.status)) {
+        logDeprecatedOrUnknownModel(model);
+      }
+
+      const isTransient = isTransientUpstreamFailure(response.status, errorBody);
+      const retryableForFallback = shouldTryNextFallbackModel(
+        response.status,
+        errorBody
+      );
+      const retrySameModel = shouldRetrySameModelOnStatus(response.status);
+
+      return {
+        ok: false,
+        reason: `http_${response.status}`,
+        httpStatus: response.status,
+        isTransient,
+        retryableForFallback,
+        retrySameModel,
+      };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : 'error';
+      const isTransient = isTransientException(err);
+      const isTimeout = name.toLowerCase() === 'timeouterror';
+      return {
+        ok: false,
+        reason: name,
+        isTransient,
+        isTimeout,
+        retryableForFallback: isTransient,
+        retrySameModel: false,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'unknown',
+    isTransient: false,
+    retryableForFallback: false,
+    retrySameModel: false,
+  };
+}
+
+async function persistTurn(
+  supabase: ReturnType<TransactionService['getClient']>,
+  userId: string,
+  userText: string,
+  botText: string,
+  meta?: {
+    replyToMessageId?: string | null;
+    userMessageId?: string;
+    modelMessageId?: string;
+    splitBillPayload?: SplitBillSharePayload | null;
+    txMeta?: ChatTransactionMeta | null;
+  }
+): Promise<void> {
+  const hasMeta = Boolean(
+    meta?.replyToMessageId ||
+    meta?.splitBillPayload ||
+    meta?.txMeta ||
+    (meta?.userMessageId && meta?.modelMessageId)
+  );
+  if (hasMeta) {
+    await appendConversationTurn(supabase, userId, userText, botText, meta);
+  } else {
+    await appendConversationTurn(supabase, userId, userText, botText);
+  }
+}
+
+export async function runAiAgent(params: {
+  env: Pick<
+    Env,
+    | 'AI_API_KEY'
+    | 'AI_PROVIDER'
+    | 'AI_AGENT_MODEL'
+    | 'AI_FALLBACK_MODEL'
+    | 'DEFAULT_TIMEZONE'
+    | 'BOT_NAME'
+    | 'USER_FULL_NAME'
+    | 'USER_NICKNAME'
+  > &
+  Partial<Pick<Env, 'GEMINI_FALLBACK_MODELS'>> &
+  FallbackAiEnv &
+  StorageEnv;
+  user: UserRecord;
+  text: string;
+  externalMessageId: string;
+  txService: TransactionService;
+  historyOverride?: ChatMessageEntry[];
+  replyTarget?: ResolvedReplyTarget | null;
+  userMessageId?: string;
+  modelMessageId?: string;
+  sleepFn?: (ms: number) => Promise<void>;
+  geminiChainBudgetMs?: number;
+  externalFallbackBudgetMs?: number;
+  nowFn?: () => number;
+}): Promise<AgentExecutionResult> {
+  const {
+    env,
+    user,
+    text,
+    externalMessageId,
+    txService,
+    replyTarget = null,
+    userMessageId,
+    modelMessageId,
+    geminiChainBudgetMs = AGENT_GEMINI_CHAIN_BUDGET_MS,
+    externalFallbackBudgetMs = AGENT_EXTERNAL_FALLBACK_BUDGET_MS,
+    nowFn = Date.now,
+  } = params;
+  if (!env.AI_API_KEY) {
+    return { status: 'fallback', reason: 'missing_api_key' };
+  }
+
+  const sleep = params.sleepFn ?? sleepMs;
+  const startMs = nowFn();
+  const primaryModel = normalizeGeminiModelName(
+    env.AI_AGENT_MODEL || 'gemini-3.8-flash'
+  );
+  const configuredFallback = normalizeGeminiModelName(
+    env.AI_FALLBACK_MODEL || 'gemini-flash-lite-latest'
+  );
+  const modelChain = buildGeminiModelChain({
+    primaryModel,
+    configuredFallbackModel: configuredFallback,
+    configuredFallbackModelsCsv: env.GEMINI_FALLBACK_MODELS,
+    includeBuiltInFallbacks: true,
+  });
+  const timeZone = env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
+  const supabase =
+    typeof txService.getClient === 'function'
+      ? txService.getClient()
+      : ({} as ReturnType<TransactionService['getClient']>);
+
+  const [
+    initialWallets,
+    expenseCategories,
+    incomeCategories,
+    receivables,
+    activeDraft,
+    history,
+    activeDebtsRes,
+    recentReceiptMemories,
+  ] = await Promise.all([
+    txService.getUserWallets(user.id),
+    txService.getCategoriesByType(user.id, 'expense'),
+    txService.getCategoriesByType(user.id, 'income'),
+    txService.listUnpaidReceivables(user.id),
+    txService.getActiveReceiptDraft(user.id),
+    params.historyOverride
+      ? Promise.resolve(prepareAiContextHistory(params.historyOverride))
+      : getRecentHistory(supabase, user.id, AI_CONTEXT_MAX_MESSAGES),
+    typeof supabase?.from === 'function'
+      ? listDebts(supabase, user.id, { direction: 'all', status: 'active' }).catch(
+        () => ({ debts: [] as DebtItem[] })
+      )
+      : Promise.resolve({ debts: [] as DebtItem[] }),
+    getRecentReceiptMemories(supabase, user.id, MAX_GEMINI_RECEIPT_MEMORIES),
+  ]);
+
+  let wallets = initialWallets;
+  const buildLiveSystemInstruction = () =>
+    buildAgentSystemInstruction({
+      now: new Date(),
+      timeZone,
+      wallets,
+      defaultWalletId: user.default_wallet_id,
+      expenseCategories,
+      incomeCategories,
+      receivables,
+      activeDebts: activeDebtsRes.debts,
+      activeDraft,
+      recentReceiptMemories,
+      replyTarget,
+      botName: env.BOT_NAME || 'Monetra',
+      userFullName: env.USER_FULL_NAME || 'Syamsu Huda',
+      userNickname: env.USER_NICKNAME || 'Bos',
+    });
+
+  let systemInstructionText = buildLiveSystemInstruction();
+
+  const hasReplyOrReceiptContext = Boolean(
+    replyTarget ||
+    activeDraft ||
+    (recentReceiptMemories.length > 0 && /\b(?:struk|nota|bon|receipt)\b/i.test(text))
+  );
+
+  const safeHistory = sanitizeHistoryForAgent(history, text);
+
+  const contents = await buildContentsWithVisualMemory({
+    safeHistory,
+    latestUserText: text,
+    replyTarget,
+    env,
+    supabaseOverride: supabase,
+  });
+
+  const executedTools: string[] = [];
+  const executedMutatingTools: string[] = [];
+  let activeModelIndex = 0;
+  let activeModel = modelChain[activeModelIndex];
+
+  const configuredExternalConfigs = resolveTextFallbackConfigs(env);
+  const hasExternalFallback = configuredExternalConfigs.length > 0;
+
+  try {
+    for (let iter = 0; iter < MAX_AGENT_ITERATIONS; iter++) {
+      const geminiChainStartMs = nowFn();
+      const getRemainingGeminiBudgetMs = () =>
+        geminiChainBudgetMs - (nowFn() - geminiChainStartMs);
+
+      const initialTimeoutMs = Math.min(
+        activeModelIndex === 0
+          ? AGENT_PRIMARY_TIMEOUT_MS
+          : AGENT_FALLBACK_TIMEOUT_MS,
+        Math.max(AGENT_MIN_ATTEMPT_TIMEOUT_MS, getRemainingGeminiBudgetMs())
+      );
+
+      let callRes = await callProviderModel({
+        model: activeModel,
+        apiKey: env.AI_API_KEY,
+        systemInstructionText,
+        contents,
+        timeoutMs: initialTimeoutMs,
+      });
+
+      const failures: ModelAttemptFailure[] = [];
+
+      // 1x fast jittered retry (600-900ms) on primary model for 500/502/503/504 within Gemini chain budget
+      if (!callRes.ok && activeModelIndex === 0 && callRes.retrySameModel) {
+        const delayMs = computeTransientRetryDelayMs();
+        const remainingBeforeRetryMs = getRemainingGeminiBudgetMs();
+        if (remainingBeforeRetryMs > delayMs + AGENT_MIN_ATTEMPT_TIMEOUT_MS) {
+          console.warn('[ai-agent] transient retry scheduled', {
+            provider: env.AI_PROVIDER || 'google',
+            model: activeModel,
+            reason: callRes.reason,
+            delayMs,
+          });
+          await sleep(delayMs);
+          const remainingAfterSleepMs = getRemainingGeminiBudgetMs();
+          if (remainingAfterSleepMs > AGENT_MIN_ATTEMPT_TIMEOUT_MS) {
+            callRes = await callProviderModel({
+              model: activeModel,
+              apiKey: env.AI_API_KEY,
+              systemInstructionText,
+              contents,
+              timeoutMs: Math.min(AGENT_PRIMARY_TIMEOUT_MS, remainingAfterSleepMs),
+            });
+          } else {
+            console.warn('[ai-agent] gemini chain budget exceeded before retry', {
+              elapsedMs: nowFn() - geminiChainStartMs,
+              budgetMs: geminiChainBudgetMs,
+              model: activeModel,
+              hasExternalFallback,
+            });
+          }
+        } else {
+          console.warn('[ai-agent] gemini chain budget exceeded skipping retry', {
+            elapsedMs: nowFn() - geminiChainStartMs,
+            budgetMs: geminiChainBudgetMs,
+            model: activeModel,
+            hasExternalFallback,
+          });
+        }
+      }
+
+      if (!callRes.ok) {
+        failures.push({
+          model: activeModel,
+          status: callRes.httpStatus,
+          reason: callRes.reason,
+          isTransient: callRes.isTransient,
+          isTimeout: callRes.isTimeout,
+        });
+      }
+
+      // Walk remaining fallback models on transient upstream failures (429/500/502/503/504/timeout)
+      // or HTTP 404 (deprecated/unknown model), bounded by geminiChainBudgetMs.
+      while (
+        !callRes.ok &&
+        callRes.retryableForFallback &&
+        activeModelIndex + 1 < modelChain.length
+      ) {
+        const geminiElapsedMs = nowFn() - geminiChainStartMs;
+        const remainingGeminiMs = geminiChainBudgetMs - geminiElapsedMs;
+        if (remainingGeminiMs <= AGENT_MIN_ATTEMPT_TIMEOUT_MS) {
+          console.warn('[ai-agent] gemini chain budget exceeded', {
+            elapsedMs: geminiElapsedMs,
+            budgetMs: geminiChainBudgetMs,
+            skippedModel: modelChain[activeModelIndex + 1],
+            hasExternalFallback,
+          });
+          break;
+        }
+
+        const previousModel = activeModel;
+        activeModelIndex += 1;
+        activeModel = modelChain[activeModelIndex];
+        console.log('[ai-agent] fallback triggered', {
+          provider: env.AI_PROVIDER || 'google',
+          from: previousModel,
+          to: activeModel,
+          reason: callRes.reason,
+        });
+        callRes = await callProviderModel({
+          model: activeModel,
+          apiKey: env.AI_API_KEY,
+          systemInstructionText,
+          contents,
+          timeoutMs: Math.min(AGENT_FALLBACK_TIMEOUT_MS, remainingGeminiMs),
+        });
+        if (!callRes.ok) {
+          failures.push({
+            model: activeModel,
+            status: callRes.httpStatus,
+            reason: callRes.reason,
+            isTransient: callRes.isTransient,
+            isTimeout: callRes.isTimeout,
+          });
+        }
+      }
+
+      if (!callRes.ok) {
+        let prioritized = prioritizeFallbackChainFailure(failures);
+        const shouldTryExternalFallback =
+          prioritized.isTransientUnavailable ||
+          isModelNotFoundStatus(prioritized.httpStatus);
+        const externalConfigs = shouldTryExternalFallback
+          ? configuredExternalConfigs
+          : [];
+
+        if (externalConfigs.length > 0) {
+          const externalStartMs = nowFn();
+          for (const externalConfig of externalConfigs) {
+            const externalElapsedMs = nowFn() - externalStartMs;
+            const remainingExternalMs = externalFallbackBudgetMs - externalElapsedMs;
+            if (remainingExternalMs <= AGENT_MIN_ATTEMPT_TIMEOUT_MS) {
+              console.warn('[ai-agent] external fallback budget exceeded', {
+                provider: externalConfig.providerName,
+                skippedModel: externalConfig.model,
+                elapsedMs: externalElapsedMs,
+                budgetMs: externalFallbackBudgetMs,
+              });
+              break;
+            }
+
+            console.warn(
+              '[ai-agent] switching to external OpenAI-compatible fallback',
+              {
+                provider: externalConfig.providerName,
+                model: externalConfig.model,
+                geminiStatus: prioritized.reason,
+                remainingExternalMs,
+              }
+            );
+
+            const externalRes = await runOpenAiCompatibleChat({
+              config: externalConfig,
+              systemInstructionText,
+              contents,
+              timeoutMs: Math.min(OPENAI_FALLBACK_CHAT_TIMEOUT_MS, remainingExternalMs),
+              executeTool: (fnName, fnArgs) =>
+                executeAgentTool({
+                  fnName,
+                  fnArgs,
+                  rawUserText: text,
+                  user,
+                  userNickname: env.USER_NICKNAME || 'Bos',
+                  wallets,
+                  activeDraft,
+                  externalMessageId,
+                  timeZone,
+                  txService,
+                  hasReplyOrReceiptContext,
+                }),
+            });
+
+            if (externalRes.ok) {
+              const combinedTools = [...executedTools, ...externalRes.toolCalls];
+              if (externalRes.shortCircuit) {
+                const sc = externalRes.shortCircuit;
+                const cleanPlain = sanitizeMathFormatting(sc.plainText);
+                const cleanHtml = sanitizeMathFormatting(sc.htmlText);
+                await persistTurn(supabase, user.id, text, cleanPlain, {
+                  replyToMessageId: replyTarget?.id ?? null,
+                  userMessageId,
+                  modelMessageId,
+                  splitBillPayload: sc.splitBillPayload ?? null,
+                  txMeta: sc.txMeta ?? null,
+                });
+                console.log('[ai-agent] external fallback succeeded', {
+                  provider: externalRes.providerName,
+                  model: externalRes.model,
+                  latencyMs: Date.now() - startMs,
+                  toolCalls: combinedTools,
+                  status: 'ok_short_circuit',
+                });
+                return {
+                  status: 'ok',
+                  htmlText: cleanHtml,
+                  plainText: cleanPlain,
+                  replyMarkup: sc.replyMarkup,
+                  ...(sc.splitBillPayload
+                    ? { splitBillPayload: sc.splitBillPayload }
+                    : {}),
+                  ...(sc.txMeta ? { txMeta: sc.txMeta } : {}),
+                  ...(sc.reconciliationPreview
+                    ? { reconciliationPreview: sc.reconciliationPreview }
+                    : {}),
+                  toolCalls: combinedTools,
+                };
+              }
+
+              let replyText = sanitizeMathFormatting(
+                externalRes.replyText || 'Siap, ada lagi yang bisa saya bantu?'
+              );
+              const combinedMutatingTools = [
+                ...executedMutatingTools,
+                ...(externalRes.mutatingToolCalls ?? []),
+              ];
+              if (
+                combinedMutatingTools.length === 0 &&
+                detectHallucinatedMutationClaim(replyText)
+              ) {
+                console.warn('[ai-agent] blocked hallucinated mutation claim', {
+                  provider: externalRes.providerName,
+                  model: externalRes.model,
+                  executedTools: combinedTools,
+                  replyPreview: replyText.slice(0, 160),
+                });
+                replyText = HALLUCINATED_MUTATION_FALLBACK_TEXT;
+              }
+              await persistTurn(supabase, user.id, text, replyText, {
+                replyToMessageId: replyTarget?.id ?? null,
+                userMessageId,
+                modelMessageId,
+              });
+              console.log('[ai-agent] external fallback succeeded', {
+                provider: externalRes.providerName,
+                model: externalRes.model,
+                latencyMs: Date.now() - startMs,
+                toolCalls: combinedTools,
+                status: 'ok',
+              });
+              return {
+                status: 'ok',
+                htmlText: escapeHtml(replyText),
+                plainText: replyText,
+                toolCalls: combinedTools,
+              };
+            }
+
+            failures.push({
+              model: `${externalConfig.providerName}:${externalConfig.model}`,
+              status: externalRes.httpStatus,
+              reason: externalRes.reason,
+              isTransient: externalRes.isTransient,
+              isTimeout: externalRes.isTimeout,
+            });
+          }
+
+          prioritized = prioritizeFallbackChainFailure(failures);
+        }
+
+        const latencyMs = Date.now() - startMs;
+        console.warn('[ai-agent]', {
+          latencyMs,
+          toolCalls: executedTools,
+          status: prioritized.reason,
+          model: activeModel,
+          transientUnavailable: prioritized.isTransientUnavailable,
+        });
+        return {
+          status: 'fallback',
+          reason: prioritized.reason,
+          transientUnavailable: prioritized.isTransientUnavailable,
+        };
+      }
+
+      const parts = callRes.parts;
+      const fcPart = parts.find(
+        (p): p is AiFunctionCallPart =>
+          typeof p === 'object' && p !== null && 'functionCall' in p
+      );
+
+      if (!fcPart) {
+        const textPart = parts.find(
+          (p): p is AiTextPart =>
+            typeof p === 'object' && p !== null && 'text' in p
+        );
+        const rawReplyText =
+          textPart?.text?.trim() || 'Siap, ada lagi yang bisa saya bantu?';
+        let replyText = sanitizeMathFormatting(rawReplyText);
+
+        if (
+          executedMutatingTools.length === 0 &&
+          detectHallucinatedMutationClaim(replyText)
+        ) {
+          console.warn('[ai-agent] blocked hallucinated mutation claim', {
+            model: activeModel,
+            executedTools,
+            replyPreview: replyText.slice(0, 160),
+          });
+          replyText = HALLUCINATED_MUTATION_FALLBACK_TEXT;
+        }
+
+        await persistTurn(supabase, user.id, text, replyText, {
+          replyToMessageId: replyTarget?.id ?? null,
+          userMessageId,
+          modelMessageId,
+        });
+        console.log('[ai-agent]', {
+          latencyMs: Date.now() - startMs,
+          toolCalls: executedTools,
+          status: 'ok',
+          model: activeModel,
+        });
+
+        return {
+          status: 'ok',
+          htmlText: escapeHtml(replyText),
+          plainText: replyText,
+          toolCalls: executedTools,
+        };
+      }
+
+      const fnName = fcPart.functionCall.name;
+      const fnArgs = fcPart.functionCall.args ?? {};
+      executedTools.push(fnName);
+
+      const toolOutcome = await executeAgentTool({
+        fnName,
+        fnArgs,
+        rawUserText: text,
+        user,
+        userNickname: env.USER_NICKNAME || 'Bos',
+        wallets,
+        activeDraft,
+        externalMessageId,
+        timeZone,
+        txService,
+        hasReplyOrReceiptContext,
+      });
+
+      if (didToolMutateDatabase(fnName, toolOutcome)) {
+        executedMutatingTools.push(fnName);
+        // Refresh live wallet balances for any subsequent iteration in this turn
+        wallets = await txService.getUserWallets(user.id).catch(() => wallets);
+        systemInstructionText = buildLiveSystemInstruction();
+      }
+
+      if (toolOutcome.shortCircuit) {
+        const sc = toolOutcome.shortCircuit;
+        const cleanPlain = sanitizeMathFormatting(sc.plainText);
+        const cleanHtml = sanitizeMathFormatting(sc.htmlText);
+        await persistTurn(supabase, user.id, text, cleanPlain, {
+          replyToMessageId: replyTarget?.id ?? null,
+          userMessageId,
+          modelMessageId,
+          splitBillPayload: sc.splitBillPayload ?? null,
+          txMeta: sc.txMeta ?? null,
+        });
+        console.log('[ai-agent]', {
+          latencyMs: Date.now() - startMs,
+          toolCalls: executedTools,
+          status: 'ok_short_circuit',
+          model: activeModel,
+        });
+
+        return {
+          status: 'ok',
+          htmlText: cleanHtml,
+          plainText: cleanPlain,
+          replyMarkup: sc.replyMarkup,
+          ...(sc.splitBillPayload ? { splitBillPayload: sc.splitBillPayload } : {}),
+          ...(sc.txMeta ? { txMeta: sc.txMeta } : {}),
+          ...(sc.reconciliationPreview
+            ? { reconciliationPreview: sc.reconciliationPreview }
+            : {}),
+          toolCalls: executedTools,
+        };
+      }
+
+      contents.push({ role: 'model', parts: [fcPart] });
+      contents.push({
+        role: 'user',
+        parts: [
+          {
+            functionResponse: {
+              name: fnName,
+              response: { result: toolOutcome.responsePayload },
+            },
+          },
+        ],
+      });
+    }
+
+    return { status: 'fallback', reason: 'max_iterations' };
+  } catch (err) {
+    console.log('[ai-agent]', {
+      latencyMs: Date.now() - startMs,
+      toolCalls: executedTools,
+      status: err instanceof Error ? err.name : 'error',
+    });
+    return { status: 'fallback', reason: 'exception' };
+  }
+}

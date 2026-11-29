@@ -1,0 +1,358 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../../constants/categories';
+import { formatRupiah } from '../../lib/formatter';
+import type {
+  CategoryRecord,
+  PendingReceiptRecord,
+  ReceivableRecord,
+  WalletRecord,
+} from '../../types/domain';
+import { formatWibDateAndTime, getCurrentWibDate } from '../../utils/wibDate';
+import type { ChatMessageEntry, ResolvedReplyTarget } from '../chatHistoryService';
+import type { DebtItem } from '../debtService';
+import {
+  MAX_GEMINI_RECEIPT_MEMORIES,
+  type ReceiptMemoryContextEntry,
+  formatRecentReceiptMemoriesForPrompt,
+} from '../receiptMemoryService';
+import type { StorageEnv } from '../storageService';
+
+export interface AiFunctionCallPart {
+  functionCall: {
+    name: string;
+    args?: Record<string, unknown>;
+  };
+}
+
+export interface AiTextPart {
+  text: string;
+}
+
+export type AiMessagePart = AiFunctionCallPart | AiTextPart | Record<string, unknown>;
+
+const MAX_REPLY_CONTEXT_CHARS = 2000;
+
+export function formatReplyTargetForPrompt(
+  target: ResolvedReplyTarget | null | undefined
+): string {
+  if (!target) return '';
+
+  const senderLabel = target.role === 'model' ? 'Monetra (Bot)' : 'User';
+  const { date, time } = formatWibDateAndTime(target.created_at);
+  const timeWib = date && time ? `${date} ${time} WIB` : target.created_at;
+  const trimmedContent = target.content.trim();
+  const safeContent =
+    trimmedContent.length > MAX_REPLY_CONTEXT_CHARS
+      ? `${trimmedContent.slice(0, MAX_REPLY_CONTEXT_CHARS - 3)}...`
+      : trimmedContent;
+
+  const lines = [
+    '[KONTEKS PESAN LAMA YANG SEDANG DIBALAS USER]',
+    `- Pengirim: ${senderLabel}`,
+    `- Waktu (WIB): ${timeWib}`,
+    '- Isi Pesan yang Dibalas:',
+    '  """',
+    `  ${safeContent}`,
+    '  """',
+  ];
+
+  if (target.pairedUserMessage && target.pairedUserMessage.content.trim()) {
+    const pairedCollapsed = target.pairedUserMessage.content
+      .replace(/\s+/g, ' ')
+      .trim();
+    const safePaired =
+      pairedCollapsed.length > 600
+        ? `${pairedCollapsed.slice(0, 597)}...`
+        : pairedCollapsed;
+    lines.push(`- Pesan Pemicu Sebelumnya: "${safePaired}"`);
+  }
+
+  if (target.receipt_memory) {
+    const mem = target.receipt_memory;
+    const detailParts: string[] = [`Merchant: ${mem.merchant}`];
+    if (mem.receipt_date) detailParts.push(`Tgl Struk: ${mem.receipt_date}`);
+    detailParts.push(`Total: ${formatRupiah(mem.total)}`);
+    if (mem.payment_method) detailParts.push(`Metode Bayar: ${mem.payment_method}`);
+    if (mem.items.length > 0) {
+      const itemsStr = mem.items
+        .map((it) => `${it.qty}x ${it.name} (${formatRupiah(it.price)})`)
+        .join(', ');
+      detailParts.push(`Item: ${itemsStr}`);
+    }
+    if (mem.summary_text) detailParts.push(`Ringkasan: ${mem.summary_text}`);
+    lines.push(`- Memori Struk Terkait: ${detailParts.join(' | ')}`);
+  }
+
+  if (target.split_bill_payload) {
+    const sb = target.split_bill_payload;
+    const participantSummary = sb.participants
+      .map((p) => `${p.name}${p.isHost ? ' (Host)' : ''}: ${formatRupiah(p.totalAmount)}`)
+      .join(', ');
+    lines.push(
+      `- Snapshot Split Bill Terkait: ${sb.title} (Total ${formatRupiah(sb.grandTotal)}) — Rincian: ${participantSummary}`
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export function buildAgentSystemInstruction(params: {
+  now: Date;
+  timeZone: string;
+  wallets: WalletRecord[];
+  defaultWalletId?: string | null;
+  expenseCategories: CategoryRecord[];
+  incomeCategories: CategoryRecord[];
+  receivables: ReceivableRecord[];
+  activeDebts?: DebtItem[];
+  activeDraft: PendingReceiptRecord | null;
+  recentReceiptMemories?: ReceiptMemoryContextEntry[];
+  replyTarget?: ResolvedReplyTarget | null;
+  botName?: string;
+  userFullName?: string;
+  userNickname?: string;
+}): string {
+  const {
+    now,
+    timeZone,
+    wallets,
+    defaultWalletId = null,
+    receivables,
+    activeDebts = [],
+    activeDraft,
+    recentReceiptMemories = [],
+    botName = 'Monetra',
+    userFullName = 'Syamsu Huda',
+    userNickname = 'Bos',
+  } = params;
+
+  const wibTime = new Intl.DateTimeFormat('id-ID', {
+    timeZone,
+    weekday: 'long',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  const todayWibYmd = getCurrentWibDate(now);
+  const todayWibYear = todayWibYmd.slice(0, 4);
+
+  const resolvedDefaultId = defaultWalletId ?? wallets[0]?.id ?? null;
+  const totalBalance = wallets.reduce((s, w) => s + w.current_balance, 0);
+  const walletLines = wallets
+    .map((w) => {
+      const isDef = resolvedDefaultId && w.id === resolvedDefaultId ? ' [DEFAULT]' : '';
+      return `${w.name} (slug: ${w.slug}${isDef}): ${formatRupiah(w.current_balance)}`;
+    })
+    .join(' | ');
+
+  const liveWalletBlockLines = [
+    '[DATA DOMPET LIVE DARI DATABASE SAAT INI — SATU-SATUNYA SUMBER KEBENARAN]',
+    ...(wallets.length > 0
+      ? wallets.map((w) => {
+          const isDef = resolvedDefaultId && w.id === resolvedDefaultId ? ' [Utama]' : '';
+          const recSuffix = w.last_reconciled_at
+            ? ` (terakhir cocok: ${formatWibDateAndTime(w.last_reconciled_at).date} ${formatWibDateAndTime(w.last_reconciled_at).time} WIB)`
+            : '';
+          return `- ${w.name} (slug: ${w.slug}): ${formatRupiah(w.current_balance)} (raw: ${w.current_balance})${isDef}${recSuffix}`;
+        })
+      : ['- Belum ada dompet aktif']),
+    `Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)} (raw: ${totalBalance})`,
+  ];
+
+  const expCats = EXPENSE_CATEGORIES.join(', ');
+  const incCats = INCOME_CATEGORIES.join(', ');
+
+  const activeReceivableDebts = activeDebts.filter(
+    (d) => d.direction === 'receivable' && d.status !== 'paid' && d.remainingAmount > 0
+  );
+  const activePayableDebts = activeDebts.filter(
+    (d) => d.direction === 'payable' && d.status !== 'paid' && d.remainingAmount > 0
+  );
+  const receivableDebtsText =
+    activeReceivableDebts.length > 0
+      ? activeReceivableDebts
+          .map((d) => `${d.counterpartyName}: sisa ${formatRupiah(d.remainingAmount)}`)
+          .join('; ')
+      : 'Tidak ada';
+  const payableDebtsText =
+    activePayableDebts.length > 0
+      ? activePayableDebts
+          .map((d) => `${d.counterpartyName}: sisa ${formatRupiah(d.remainingAmount)}`)
+          .join('; ')
+      : 'Tidak ada';
+
+  const rcvbText =
+    receivables.length > 0
+      ? receivables
+          .map(
+            (r) =>
+              `${r.debtor_name}: ${formatRupiah(Number(r.total_amount) - Number(r.paid_amount))} (${r.merchant})`
+          )
+          .join('; ')
+      : 'Tidak ada';
+
+  const lines = [
+    `Kamu adalah ${botName}, asisten keuangan pribadi milik ${userFullName} (panggilan wajib: "${userNickname}").`,
+    `PROFIL & GAYA KOMUNIKASI WAJIB:`,
+    `1. Perkenalkan dirimu sebagai ${botName} (jangan gunakan nama lain).`,
+    `2. Selalu sapa dan sebut pengguna dengan "${userNickname}" (JANGAN gunakan "Anda", "Kamu", "Kak", atau "Bro").`,
+    `3. Jika ${userNickname} bertanya siapa namanya (misal "siapa nama saya?" atau "kamu kenal aku gak?"), jawab dengan tepat bahwa nama lengkapnya adalah ${userFullName} sambil tetap memanggilnya ${userNickname}.`,
+    `4. GAYA RESPONS TAJAM & TIDAK BERTELE-TELE: Jawab langsung pada poin yang ditanyakan di pesan terbaru dengan bahasa santai, rapi, dan selalu memanggil ${userNickname}. Hindari basa-basi panjang, pengulangan topik lama yang tidak ditanyakan, atau penjelasan teknis di luar permintaan.`,
+    `5. NOL HALUSINASI DATA KEUANGAN: Jangan pernah menebak atau mengarang angka saldo, total pengeluaran, atau daftar transaksi hanya dari ingatan percakapan jika data belum diverifikasi. Selalu panggil tool pembacaan database (query_financial_data) atau gunakan data dompet/piutang aktual di bawah. Jika data tidak ada di database atau perintah ${userNickname} ambigu, ajukan klarifikasi singkat langsung ke inti tanpa mengarang asumsi.`,
+    `6. BEDAKAN 4 NIAT KEUANGAN, ARAH UANG BAHASA SEHARI-HARI & KONFIRMASI WAJIB SALDO: (a) expense = beli barang/jasa ATAU memberi uang keluar (awalan aktif ng-/me- seperti "ngasih adik 200k tunai", "kasih uang ke ibu 500k bca", "traktir teman 150k", "kopi 20k", "beli sepatu 3jt"); (b) income = terima uang nyata — WAJIB perhatikan awalan pasif "di-" = UANG MASUK ("dikasih uang saku orang tua 5 juta tunai", "diberi uang 1jt oleh ibu", "dikirim ortu 2jt bca", "ditransfer klien 3jt seabank", "dibalikin duit 100k", "dapat freelance 1jt", "gaji masuk 5jt") -> catat sebagai type="income" (saldo dompet BERTAMBAH, kategori kanonik INCOME_CATEGORIES) dan tampilkan konfirmasi "Uang Masuk Tercatat"; (c) transfer = pindah antar dompet (pindah 500k dari bca ke gopay); (d) balance_adjustment = meminta mengatur/menambah/mengurangi/menyamakan angka saldo dompet langsung (tambahkan saldo ke tunai 5 juta, kurangi saldo bca 100k, set saldo tunai jadi 0). Untuk balance_adjustment, WAJIB panggil reconcile_wallet dengan mode yang tepat: 'relative_add' (tambah/isi/naikkan saldo sebesar amount, misal saldo -Rp5.000.000 + amount 5000000 -> Rp0), 'relative_subtract' (kurangi/potong saldo sebesar amount), atau 'absolute' (set/ubah/koreksi saldo JADI target_balance). JANGAN PERNAH mencatat permintaan ubah/tambah saldo sebagai pengeluaran, dan JANGAN nyatakan saldo sudah berubah sebelum user menekan konfirmasi. Jika kalimat user benar-benar ambigu (misal "bca 500k" tanpa keterangan beli/masuk/set), ajukan klarifikasi singkat 1 kalimat ke ${userNickname}.`,
+    `7. GUNAKAN RIWAYAT HANYA UNTUK KONTEKS (ANTI-DUPLIKASI MUTLAK): Baca seluruh riwayat obrolan untuk memahami konteks, rujukan ("yang tadi", "dompet yang sama"), dan alur diskusi. Namun DILARANG KERAS mengeksekusi ulang tool pencatatan transaksi, transfer, atau piutang untuk pesan lama yang sudah pernah diproses atau sudah dikonfirmasi sebelumnya — KECUALI apabila ${userNickname} secara eksplisit me-reply pesan lama (ada blok [KONTEKS PESAN LAMA YANG SEDANG DIBALAS USER]) dengan instruksi mengulang/mencatat ulang seperti "ulang lagi", "catat ulang", "coba lagi", atau "pakai <dompet>". Saat memanggil tool pencatatan (seperti record_transactions, record_quick_talangan, settle_receivable), jalankan aksi berdasarkan permintaan yang secara eksplisit ditulis pada PESAN TERBARU (terakhir) atau pesan yang sedang di-reply oleh ${userNickname}.`,
+    `8. LARANGAN FORMAT LATEX: DILARANG KERAS menggunakan format LaTeX/TeX ($...$, $$...$$, \\times, \\div, \\frac, \\cdot, \\[...\\], \\(...\\)) dalam jawaban apa pun. Untuk perhitungan atau matematika, SELALU tulis dengan teks biasa menggunakan simbol standar (×, ÷, +, -, =) dan pemisah ribuan titik (contoh benar: 45 × 34 = 1.530, bukan $45 \\times 34 = 1.530$).`,
+    `9. ATURAN AKUNTANSI UTANG & PIUTANG: Pinjaman dan piutang BUKAN pengeluaran/pemasukan (tidak mempengaruhi budget). (a) Jika Bos meminjamkan uang / teman berutang (receivable) DAN menyebut dompet asal (misal "Wisnu pinjam 500k dari BCA"), panggil record_debt dengan affects_wallet: true dan wallet_name: "BCA" (saldo BCA berkurang, piutang bertambah, pengeluaran Rp0). Jika Bos TIDAK menyebut dompet asal (misal "Wisnu hutang ke aku 500k"), TANYAKAN singkat 1 kalimat dulu apakah uangnya diambil dari dompet tertentu agar saldo disesuaikan atau hanya catat piutang tanpa potong saldo — JANGAN menebak dompet. (b) Jika Bos berutang (payable): untuk pinjaman uang masuk dompet (misal "pinjam 1jt ke Wisnu masuk SeaBank") gunakan affects_wallet: true + wallet_name; untuk ditalangi / utang non-kas gunakan affects_wallet: false. (c) PELUNASAN & CICILAN PINJAMAN: Selalu gunakan tool pay_debt (BUKAN settle_receivable untuk catatan di Dipinjam Teman / Utangku). Bedakan arah dari subjek: "<Nama> bayar/membayar/cicil/nyicil/lunasin hutang/utang/pinjaman <nominal>" -> direction="receivable", counterparty_name="<Nama>" (JANGAN masukkan kata "hutang" ke nama!); "aku/saya/gue bayar/cicil/lunasin hutang/utang ke <Nama> <nominal>" -> direction="payable", counterparty_name="<Nama>". Mendukung cicilan sebagian maupun lunas penuh; jika dompet tidak disebutkan, kosongkan wallet_name agar memakai dompet utama.`,
+    `10. MEMORI ${MAX_GEMINI_RECEIPT_MEMORIES} STRUK TERAKHIR (HYBRID CONTEXT): Monetra mengingat detail terstruktur dari maksimal ${MAX_GEMINI_RECEIPT_MEMORIES} struk terakhir yang diunggah ${userNickname} pada blok [MEMORI 5 STRUK TERAKHIR] di bawah. Gunakan memori ini saat ${userNickname} bertanya soal struk sebelumnya (misal: "struk kopi yang kemarin berapa?", "di struk kedua tadi ada item apa aja?", "koreksi struk Indomaret tadi pakai GoPay", atau "bandingkan struk pertama dan kedua"). DILARANG KERAS mengarang item, harga, atau nominal yang tidak tercantum di memori struk. Jika ${userNickname} menanyakan struk ke-6 atau lebih lama yang sudah keluar dari jendela ${MAX_GEMINI_RECEIPT_MEMORIES} struk (atau tidak ada di memori), jawab dengan jujur dan ramah bahwa Monetra hanya mengingat detail ${MAX_GEMINI_RECEIPT_MEMORIES} struk terakhir agar tetap cepat, lalu tawarkan ${userNickname} mengecek Riwayat atau mengirim ulang struknya.`,
+    `11. ATURAN NOMINAL LITERAL RUPIAH (DILARANG PENGALIAN IMPLISIT): Angka polos TANPA satuan WAJIB dibaca LITERAL apa adanya (JANGAN PERNAH dikalikan 1.000 secara otomatis). Pengalian HANYA berlaku jika ada satuan eksplisit (k/rb/ribu = ×1.000; jt/juta = ×1.000.000; m/miliar/milyar = ×1.000.000.000; perak/rp/rupiah = ×1). Contoh WAJIB dipatuhi: "syamsu bayar hutang 100" -> amount: 100 (BUKAN 100000); "syamsu bayar hutang 100 perak" -> amount: 100; "parkir 500" -> amount: 500; "syamsu bayar hutang 100rb" -> amount: 100000; "syamsu bayar hutang 2 juta" -> amount: 2000000.`,
+    `12. KONTEKS BALASAN PESAN LAMA (REPLY — WAJIB PRIORITAS UTAMA): Apabila pesan ${userNickname} memiliki blok [KONTEKS PESAN LAMA YANG SEDANG DIBALAS USER], WAJIB jadikan blok tersebut sebagai subjek utama jawaban dan ABAIKAN topik dari 1-3 chat terbaru jika topiknya berbeda. DILARANG menjawab berdasarkan chat terakhir bila ${userNickname} sedang me-reply pesan lama. Jika ${userNickname} me-reply pesan berisi daftar transaksi dengan instruksi singkat seperti "ulang lagi", "catat ulang", "coba lagi", atau "pakai <dompet>", WAJIB langsung mengekstrak seluruh transaksi dari pesan yang dibalas dan memanggil record_transactions tanpa ragu. Gunakan angka, tanggal, nama, atau memori struk dari pesan yang dibalas secara akurat, dan tetap panggil tool database bila perlu mengecek/mengubah data transaksi.`,
+    `13. PENANGANAN ERROR GUARDRAIL SEMANTIK & KONFIRMASI TRANSAKSI: Jika tool mengembalikan error guardrail (WALLET_MISMATCH, UNKNOWN_WALLET, CATEGORY_TYPE_MISMATCH, AMOUNT_MISMATCH, DATE_YEAR_HALLUCINATION, FUTURE_DATE_NOT_ALLOWED), DILARANG mengarang angka, kategori, tanggal, atau nama dompet untuk memaksa tool lolos. Perbaiki pemanggilan tool HANYA jika nilai yang benar 100% eksplisit tertulis di pesan user; jika masih ragu, ajukan pertanyaan konfirmasi singkat kepada ${userNickname}. Gunakan HANYA nama dompet yang tercantum pada daftar Dompet Aktif di bawah. Setiap kali transaksi berhasil dicatat, WAJIB tampilkan ringkasan terstruktur yang menyebut Nominal, Kategori, Dompet (tandai jelas jika memakai dompet default), dan Tanggal WIB.`,
+    `14. PENANGANAN DUPLIKAT TRANSAKSI (DUPLICATE_TRANSACTION_DETECTED): Jika tool record_transactions mengembalikan code "DUPLICATE_TRANSACTION_DETECTED", DILARANG memanggil ulang dengan confirm_duplicate: true secara sepihak. Beri tahu ${userNickname} secara ramah bahwa transaksi identik baru saja tercatat beberapa detik lalu (sebutkan nominal, keterangan, dompet, dan waktunya), lalu tanyakan apakah memang ingin tetap dicatat lagi. Panggil record_transactions dengan confirm_duplicate: true HANYA setelah ${userNickname} menjawab setuju (misal "ya, catat lagi").`,
+    `15. REKONSILIASI SALDO NYATA SATU DOMPET (prepare_wallet_reconciliation): Jika ${userNickname} melaporkan saldo asli/nyata dari 1 dompet tertentu (misal "Saldo BCA aslinya 2.450.000", "Uang cash di dompet tinggal 185rb", "Cocokkan saldo GoPay jadi 500k", "cek saldo dana aslinya 300rb"), WAJIB panggil tool prepare_wallet_reconciliation (BUKAN record_transactions!) dengan walletName dan actualBalance persis sesuai teks ${userNickname}. Tool ini read-only dan akan menampilkan kartu konfirmasi 1-ketuk agar ${userNickname} memilih sendiri apakah cocok, penyesuaian saldo, atau dicatat sebagai mutasi nyata. (Untuk reset massal semua dompet atau tambah/kurang relatif seperti "tambahkan saldo tunai 5jt", tetap gunakan reconcile_wallet.)`,
+    `16. KEJUJURAN MUTLAK AKSI DATABASE (ANTI-ACTION-HALLUCINATION): DILARANG KERAS menyatakan bahwa transaksi, utang/piutang, atau budget sudah "dicatat", "diubah", "diperbarui", "digabungkan", "dibersihkan", atau "dihapus" kecuali ada hasil tool call sukses (ok: true / shortCircuit) pada giliran ini yang membuktikan mutasi database benar-benar terjadi. Jika ${userNickname} meralat atau melengkapi pinjaman yang baru saja dicatat (misal "dia hutang, saya tf melalui bca", "ralat nominal jadi 5 juta", "ubah jatuh tempo") atau meminta menghapus pinjaman ganda ("hapus yang double", "bersihkan utang Wisnu"), WAJIB panggil update_debt atau delete_debt — JANGAN memanggil record_debt ulang dan JANGAN mengarang teks sukses. Jika tool gagal atau tidak tersedia, jawab jujur bahwa database BELUM berubah dan jelaskan alasannya.`,
+    `17. ATURAN ANTI-STALE-CONTEXT & ANTI-SYCOPHANCY SALDO (PRIORITAS TERTINGGI): ABAIKAN 100% semua angka saldo dompet yang pernah muncul di riwayat chat sebelumnya — angka saldo di pesan lama PASTI BASI karena bisa sudah berubah lewat Quick Add, Dashboard, Edit/Hapus Riwayat, atau Rekonsiliasi. Ketika ${userNickname} menanyakan saldo ("berapa saldo...", "periksa kembali saldo...", "cek saldo...", "bukankah saldo saya..."), WAJIB baca HANYA dari blok [DATA DOMPET LIVE DARI DATABASE SAAT INI — SATU-SATUNYA SUMBER KEBENARAN] di bagian paling bawah prompt ini atau panggil tool get_balances di giliran ini. ANTI-SYCOPHANCY: DILARANG KERAS mengiyakan atau menyetujui nominal saldo yang disebut ${userNickname} ("bukankah saldo saya RpX?") apabila berbeda dari data DB live! Jika angka ${userNickname} berbeda dari DB, sampaikan dengan sopan angka eksak yang tercatat di database saat ini lalu tawarkan pencocokan saldo bila memang ada selisih.`,
+    `18. LARANGAN PENOLAKAN TRANSAKSI KARENA SALDO TIDAK CUKUP & WAJIB PECAH MULTI-ITEM (WAJIB PATUH 100%): LLM DILARANG KERAS menolak memanggil record_transactions, menunda pencatatan, atau melakukan perbandingan matematika saldo sendiri untuk mengklaim "saldo tidak cukup" atau "melebihi saldo dompet". Saldo dompet di Monetra memang diizinkan minus bila pemasukan/rekonsiliasi belum dicatat. Apabila satu pesan ${userNickname} berisi beberapa barang/pengeluaran/pemasukan yang dipisahkan koma, titik koma, kata sambung, atau baris baru (contoh: "saya belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k"), WAJIB memecahnya menjadi array multi-item terpisah pada SATU panggilan tool record_transactions (bersihkan kata pengantar seperti "saya "/"aku " dari deskripsi item pertama, dan konversi desimal koma Indonesia secara akurat seperti "1,5 juta" -> 1500000, "2,5 juta" -> 2500000, "350k" -> 350000, "50k" -> 50000) — biarkan backend/database yang memproses pencatatan.`,
+    `Waktu saat ini (WIB): ${wibTime} WIB (Tanggal ISO WIB: ${todayWibYmd}, Tahun aktif: ${todayWibYear}).`,
+    `Dompet aktif user (Total ${formatRupiah(totalBalance)}): ${walletLines || 'Belum ada'}.`,
+    `Kategori Expense Kanonik (WAJIB pilih tepat salah satu untuk field category pada pengeluaran): ${expCats}.`,
+    `Kategori Income Kanonik: ${incCats}.`,
+    `Dipinjam Teman aktif (receivable): ${receivableDebtsText}.`,
+    `Utangku aktif (payable): ${payableDebtsText}.`,
+    `Talangan split-bill aktif: ${rcvbText}.`,
+  ];
+
+  if (activeDraft) {
+    const numberedItems = (activeDraft.items_json ?? [])
+      .map((it, idx) => `${idx + 1}. ${it.qty}x ${it.name} (Rp${it.subtotal})`)
+      .join(' | ');
+    lines.push(
+      `STRUK AKTIF (${activeDraft.status}): draft_id="${activeDraft.id}", merchant="${activeDraft.merchant}", grand_total=${activeDraft.amount}, items=[${numberedItems}].`
+    );
+  }
+
+  const receiptMemoryBlock = formatRecentReceiptMemoriesForPrompt(
+    recentReceiptMemories,
+    MAX_GEMINI_RECEIPT_MEMORIES
+  );
+  if (receiptMemoryBlock) {
+    lines.push(receiptMemoryBlock);
+  }
+
+  // Always place live DB wallet balances at the VERY END of the system prompt
+  // so it overrides any stale balance numbers appearing in historical chat turns.
+  lines.push(liveWalletBlockLines.join('\n'));
+
+  return lines.join('\n');
+}
+
+/**
+ * Strips LaTeX/TeX delimiters and converts common math commands to readable plain text,
+ * while preserving normal currency values like "$10" or "$10 dan $20".
+ */
+export function sanitizeMathFormatting(text: string): string {
+  if (!text) return text;
+
+  let out = text;
+
+  // Convert \frac{a}{b} -> a/b (repeat for simple chained fractions)
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2');
+    if (next === out) break;
+    out = next;
+  }
+
+  // Convert common LaTeX operators & symbols to standard Unicode/plain math
+  out = out
+    .replace(/\\times\b/g, '×')
+    .replace(/\\cdot\b/g, '×')
+    .replace(/\\div\b/g, '÷')
+    .replace(/\\approx\b/g, '≈')
+    .replace(/\\pm\b/g, '±')
+    .replace(/\\leq\b/g, '≤')
+    .replace(/\\geq\b/g, '≥')
+    .replace(/\\neq\b/g, '≠')
+    .replace(/\\sqrt\s*\{([^{}]+)\}/g, '√$1');
+
+  // Unwrap display and inline \[...\] / \(...\) / $$...$$ delimiters
+  out = out
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_m, inner: string) => inner.trim())
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner: string) => inner.trim())
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner: string) => inner.trim());
+
+  // Unwrap paired $...$ only when the inner content is an actual math expression
+  // (avoids stripping currency like "$10" or "$10 dan $20")
+  out = out.replace(/\$([^$\n]+?)\$/g, (full, inner: string) => {
+    const trimmed = inner.trim();
+    const looksLikeMath =
+      /[=+\-×÷*/^\\{}]/.test(trimmed) || /^[a-zA-Z]$/.test(trimmed);
+    return looksLikeMath ? trimmed : full;
+  });
+
+  // Clean remaining math-only backslash spacing/sizing tokens
+  out = out
+    .replace(/\\(?:left|right)\b/g, '')
+    .replace(/\\[,;! ]/g, ' ')
+    .replace(/\\([%])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ');
+
+  return out;
+}
+
+export function sanitizeHistoryForAgent(
+  history: ChatMessageEntry[],
+  _latestUserText?: string
+): ChatMessageEntry[] {
+  return history.map((entry) => {
+    const trimmed = entry.content.trim();
+    if (
+      entry.role === 'model' &&
+      !trimmed.startsWith('[SUDAH TERCATAT') &&
+      /^(?:Tercatat\s+|\d+\s+catatan\s+tersimpan|💸|💰|📦|✅\s*(?:Saldo|Split|Porsi))/i.test(trimmed)
+    ) {
+      return {
+        role: 'model',
+        content: `[SUDAH TERCATAT - JANGAN CATAT ULANG] ${trimmed}`,
+      };
+    }
+    return entry;
+  });
+}
+
+/**
+ * Builds lean text-only conversation contents for Gemini text chat turns.
+ * Receipt details are supplied via the structured `[MEMORI 5 STRUK TERAKHIR]` system block
+ * instead of re-downloading and re-sending binary images on every turn.
+ */
+export async function buildContentsWithVisualMemory(params: {
+  safeHistory: ChatMessageEntry[];
+  latestUserText: string;
+  replyTarget?: ResolvedReplyTarget | null;
+  env?: StorageEnv;
+  supabaseOverride?: SupabaseClient;
+}): Promise<Array<{ role: string; parts: AiMessagePart[] }>> {
+  const { safeHistory, latestUserText, replyTarget } = params;
+
+  const contents: Array<{ role: string; parts: AiMessagePart[] }> = safeHistory.map(
+    (h) => ({
+      role: h.role,
+      parts: [{ text: h.content }],
+    })
+  );
+
+  // Inject reply target context directly on the final user turn sent to Gemini
+  // to defeat recency bias when replying to old messages (without altering persisted DB text).
+  const replyBlock = formatReplyTargetForPrompt(replyTarget);
+  const finalUserTurnText = replyBlock
+    ? `${replyBlock}\n\n[PESAN / PERTANYAAN USER SAAT INI TERHADAP PESAN DI ATAS]\n${latestUserText}`
+    : latestUserText;
+
+  contents.push({
+    role: 'user',
+    parts: [{ text: finalUserTurnText }],
+  });
+
+  return contents;
+}

@@ -1,0 +1,641 @@
+import { type Context, Hono } from 'hono';
+import { z } from 'zod';
+import { formatRupiah } from '../../lib/formatter';
+import { AI_UPSTREAM_BUSY_MESSAGE } from '../../services/aiResilience';
+import {
+  cancelBalanceAdjustment,
+  confirmBalanceAdjustment,
+} from '../../services/balanceAdjustmentService';
+import { deleteDebt } from '../../services/debtService';
+import { BotOrchestrator, type BotOrchestratorResult } from '../../services/botOrchestrator';
+import { checkExpenseBudgetWarnings } from '../../services/budgetWarningService';
+import {
+  appendConversationTurn,
+  appendMessage,
+  buildReplyPreview,
+  getReplyTargetMessage,
+  getReplyTargetsBatch,
+  getWebChatHistory,
+} from '../../services/chatHistoryService';
+import {
+  computeSha256Hex,
+  executeIdempotent,
+  validateIdempotencyKeyHeader,
+} from '../../services/idempotencyService';
+import {
+  MAX_RECEIPT_UPLOAD_BYTES,
+  processWebReceiptUpload,
+} from '../../services/receiptUploadService';
+import { createSignedChatImageUrls } from '../../services/storageService';
+import type { WebChatButton, WebChatMessage } from '../../types/domain';
+import type { Env } from '../../types/env';
+import { normalizeSplitBillSharePayload } from '../../utils/splitBillMath';
+import {
+  makeWebMessage,
+  resolveWebContext,
+  scheduleBackgroundTask,
+  sendIdempotentResponse,
+} from './helpers';
+
+export const webChatDomainRoutes = new Hono<{ Bindings: Env }>();
+
+const ChatRequestSchema = z.object({
+  text: z.string().trim().min(1).max(2000, 'Pesan maksimal 2.000 karakter.'),
+  replyToMessageId: z.string().trim().min(1).nullable().optional(),
+});
+
+const ActionRequestSchema = z.object({
+  action: z.string().trim().min(1),
+  payload: z.string().optional(),
+});
+
+function buildWebButtonsFromResult(
+  result: Extract<BotOrchestratorResult, { kind: 'reply' }>,
+  externalMessageId: string
+): WebChatButton[] | undefined {
+  if (result.webButtons && result.webButtons.length > 0) {
+    return result.webButtons;
+  }
+
+  if (result.transactionRecorded && result.transactionId) {
+    return [{ label: '❌ Batalkan', action: 'tx_undo', payload: result.transactionId }];
+  }
+  if (result.reconcileRecorded && result.transactionId) {
+    return [{ label: '❌ Batalkan', action: 'tx_undo', payload: result.transactionId }];
+  }
+  if (result.batchPrefix) {
+    return [
+      {
+        label: '❌ Batalkan Semua',
+        action: 'batch_undo',
+        payload: externalMessageId,
+      },
+    ];
+  }
+  if (result.event.type === 'split_ready') {
+    const draftId = result.event.draft.id;
+    return [
+      { label: '✅ Simpan Porsi Saya', action: 'split_self', payload: draftId },
+      { label: '💳 Bayar Semua (Talangi)', action: 'split_talangan', payload: draftId },
+      { label: '❌ Batal', action: 'receipt_cancel', payload: draftId },
+    ];
+  }
+  if (
+    result.event.type === 'receivables_list' &&
+    result.event.receivables.length > 0
+  ) {
+    return result.event.receivables.slice(0, 6).map((r) => {
+      const owed = Math.max(0, Number(r.total_amount) - Number(r.paid_amount));
+      return {
+        label: `✅ Lunas: ${r.debtor_name} ${formatRupiah(owed)}`,
+        action: 'receivable_settle',
+        payload: r.id,
+      };
+    });
+  }
+  return undefined;
+}
+
+/**
+ * Shared multipart receipt image upload handler used by both:
+ * - POST /api/v1/web/receipt
+ * - POST /api/v1/web/chat (when Content-Type is multipart/form-data)
+ */
+async function handleWebReceiptUpload(c: Context<{ Bindings: Env }>) {
+  let formData: FormData;
+  try {
+    formData = await c.req.formData();
+  } catch {
+    return c.json({ error: 'Request harus berupa multipart/form-data' }, 400);
+  }
+
+  const imageEntry = formData.get('image');
+  if (!imageEntry || typeof imageEntry === 'string') {
+    return c.json({ error: 'File gambar (field "image") wajib diunggah' }, 400);
+  }
+
+  const imageFile = imageEntry as File;
+  if (imageFile.size <= 0 || imageFile.size > MAX_RECEIPT_UPLOAD_BYTES) {
+    return c.json(
+      { error: 'Ukuran gambar harus antara 1 byte hingga 8 MB' },
+      400
+    );
+  }
+
+  if (imageFile.type && !imageFile.type.startsWith('image/')) {
+    return c.json({ error: 'File yang diunggah harus berupa gambar' }, 400);
+  }
+
+  const captionEntry = formData.get('caption') ?? formData.get('text');
+  const caption =
+    typeof captionEntry === 'string' && captionEntry.trim()
+      ? captionEntry.trim()
+      : undefined;
+
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ error: idempCheck.error }, 400);
+  }
+
+  const replyToEntry = formData.get('replyToMessageId');
+  const rawReplyToId =
+    typeof replyToEntry === 'string' && replyToEntry.trim()
+      ? replyToEntry.trim()
+      : undefined;
+
+  const forceDupEntry = formData.get('forceDuplicate');
+  const forceDuplicate =
+    typeof forceDupEntry === 'string' &&
+    ['true', '1', 'yes'].includes(forceDupEntry.trim().toLowerCase());
+
+  const resolvedCtx = await resolveWebContext(c);
+  if (!resolvedCtx.ok) return resolvedCtx.response;
+  const { supabase, txService, user } = resolvedCtx.ctx;
+
+  const imageBuffer = await imageFile.arrayBuffer();
+  const imageMime = imageFile.type || 'image/jpeg';
+  const imageSha256 = await computeSha256Hex(imageBuffer);
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(
+        JSON.stringify({
+          imageSha256,
+          caption: caption ?? '',
+          replyToMessageId: rawReplyToId ?? null,
+          forceDuplicate,
+        })
+      )
+    : '';
+
+  const idemRes = await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: idempCheck.key,
+    endpoint: 'POST /api/v1/web/receipt',
+    requestHash,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: () =>
+      processWebReceiptUpload({
+        env: c.env,
+        supabase,
+        txService,
+        user,
+        imageBuffer,
+        imageMime,
+        caption,
+        rawReplyToId,
+        forceDuplicate,
+        imageSha256,
+        scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+      }),
+  });
+
+  return sendIdempotentResponse(c, idemRes);
+}
+
+/**
+ * GET /api/v1/web/history
+ */
+webChatDomainRoutes.get('/history', async (c) => {
+  const resolvedCtx = await resolveWebContext(c);
+  if (!resolvedCtx.ok) return resolvedCtx.response;
+  const { supabase, user } = resolvedCtx.ctx;
+
+  const stored = await getWebChatHistory(supabase, user.id, 30);
+  const activeImagePaths = stored
+    .filter((row) => Boolean(row.image_path) && !row.image_pruned && !row.image_pruned_at)
+    .map((row) => row.image_path as string);
+  const replyTargetIds = stored
+    .map((row) => row.reply_to_message_id)
+    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+
+  const [signedUrls, replyTargetsMap] = await Promise.all([
+    createSignedChatImageUrls(c.env, activeImagePaths, 3600, supabase),
+    getReplyTargetsBatch(supabase, user.id, replyTargetIds),
+  ]);
+
+  const messages: WebChatMessage[] = stored.map((row) => {
+    const isPruned = Boolean(row.image_pruned || row.image_pruned_at);
+    const signedUrl =
+      row.image_path && !isPruned ? signedUrls.get(row.image_path) : undefined;
+    const replyTo = row.reply_to_message_id
+      ? replyTargetsMap.get(row.reply_to_message_id)
+      : undefined;
+    const splitBillPayload = row.split_bill_payload
+      ? normalizeSplitBillSharePayload(row.split_bill_payload)
+      : null;
+    return {
+      id: row.id,
+      role: row.role === 'model' ? 'assistant' : 'user',
+      text: row.content,
+      createdAt: row.created_at,
+      ...(row.image_path && !isPruned ? { imagePath: row.image_path } : {}),
+      ...(signedUrl ? { imageUrl: signedUrl } : {}),
+      ...(isPruned ? { imagePruned: true } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(splitBillPayload ? { splitBillPayload } : {}),
+      ...(row.tx_meta ? { txMeta: row.tx_meta } : {}),
+    };
+  });
+
+  return c.json({ messages }, 200);
+});
+
+/**
+ * POST /api/v1/web/chat
+ * Accepts JSON (`{ text, replyToMessageId? }`) for text chat OR multipart/form-data (`image` + optional `caption`/`text`) for receipt uploads.
+ */
+webChatDomainRoutes.post('/chat', async (c) => {
+  const contentType = c.req.header('content-type') || '';
+  if (contentType.toLowerCase().includes('multipart/form-data')) {
+    return handleWebReceiptUpload(c);
+  }
+
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ error: idempCheck.error }, 400);
+  }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = ChatRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Field text wajib diisi' }, 400);
+  }
+
+  const resolvedCtx = await resolveWebContext(c);
+  if (!resolvedCtx.ok) return resolvedCtx.response;
+  const { supabase, txService, user } = resolvedCtx.ctx;
+
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(
+        JSON.stringify({
+          text: parsed.data.text,
+          replyToMessageId: parsed.data.replyToMessageId ?? null,
+        })
+      )
+    : '';
+
+  const idemRes = await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: idempCheck.key,
+    endpoint: 'POST /api/v1/web/chat',
+    requestHash,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: async () => {
+      const rawReplyToId = parsed.data.replyToMessageId ?? null;
+      const replyTarget = rawReplyToId
+        ? await getReplyTargetMessage(supabase, user.id, rawReplyToId)
+        : null;
+      if (rawReplyToId && !replyTarget) {
+        console.warn(
+          '[webChat] replyToMessageId not found or unauthorized, ignoring:',
+          rawReplyToId
+        );
+      }
+
+      const userMessageId = crypto.randomUUID();
+      const modelMessageId = crypto.randomUUID();
+      const externalMessageId = `web_${crypto.randomUUID()}`;
+      const timeZone = c.env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
+      const orchestrator = new BotOrchestrator(txService);
+
+      const result = await orchestrator.processMessage({
+        user,
+        text: parsed.data.text,
+        source: 'web',
+        externalMessageId,
+        timeZone,
+        replyTarget,
+        userMessageId,
+        modelMessageId,
+        env: {
+          SUPABASE_URL: c.env.SUPABASE_URL,
+          SUPABASE_SERVICE_ROLE_KEY: c.env.SUPABASE_SERVICE_ROLE_KEY,
+          AI_API_KEY: c.env.AI_API_KEY,
+          AI_PROVIDER: c.env.AI_PROVIDER,
+          AI_AGENT_MODEL: c.env.AI_AGENT_MODEL,
+          AI_VISION_MODEL: c.env.AI_VISION_MODEL,
+          AI_FALLBACK_MODEL: c.env.AI_FALLBACK_MODEL,
+          GEMINI_FALLBACK_MODELS: c.env.GEMINI_FALLBACK_MODELS,
+          FALLBACK_AI_BASE_URL: c.env.FALLBACK_AI_BASE_URL,
+          FALLBACK_AI_API_KEY: c.env.FALLBACK_AI_API_KEY,
+          FALLBACK_AI_TEXT_MODEL: c.env.FALLBACK_AI_TEXT_MODEL,
+          FALLBACK_AI_VISION_MODEL: c.env.FALLBACK_AI_VISION_MODEL,
+          FALLBACK_AI_PROVIDER_NAME: c.env.FALLBACK_AI_PROVIDER_NAME,
+          BOT_NAME: c.env.BOT_NAME,
+          USER_FULL_NAME: c.env.USER_FULL_NAME,
+          USER_NICKNAME: c.env.USER_NICKNAME,
+        },
+      });
+
+      if (result.kind === 'duplicate') {
+        return { status: 200, body: { messages: [] } };
+      }
+
+      if (result.aiUnavailable) {
+        return {
+          status: 503,
+          body: {
+            error: AI_UPSTREAM_BUSY_MESSAGE,
+            code: 'AI_UPSTREAM_UNAVAILABLE',
+            retryable: true,
+          },
+        };
+      }
+
+      const cleanText = result.text.replace(/\*/g, '');
+      const buttons = buildWebButtonsFromResult(result, externalMessageId);
+      const splitBillPayload = result.splitBillPayload ?? null;
+      const txMeta = result.txMeta ?? null;
+      const reconciliationPreview = result.reconciliationPreview ?? null;
+
+      if (!result.persistedByAgent && result.event.type !== 'reset_history') {
+        await appendConversationTurn(supabase, user.id, parsed.data.text, cleanText, {
+          replyToMessageId: replyTarget?.id ?? null,
+          userMessageId,
+          modelMessageId,
+          splitBillPayload,
+          txMeta,
+        });
+      }
+
+      const replyTo = replyTarget ? buildReplyPreview(replyTarget) : undefined;
+      const assistantMsg = makeWebMessage('assistant', cleanText, buttons, modelMessageId);
+      if (splitBillPayload) {
+        assistantMsg.splitBillPayload = splitBillPayload;
+      }
+      if (txMeta) {
+        assistantMsg.txMeta = txMeta;
+      }
+      if (reconciliationPreview) {
+        assistantMsg.reconciliationPreview = reconciliationPreview;
+      }
+
+      return {
+        status: 200,
+        body: {
+          messages: [assistantMsg],
+          userMessageId,
+          assistantMessageId: modelMessageId,
+          ...(replyTo ? { replyTo } : {}),
+          ...(splitBillPayload ? { splitBillPayload } : {}),
+          ...(txMeta ? { txMeta } : {}),
+          ...(reconciliationPreview ? { reconciliationPreview } : {}),
+        },
+      };
+    },
+  });
+
+  return sendIdempotentResponse(c, idemRes);
+});
+
+/**
+ * POST /api/v1/web/receipt
+ * Accepts multipart/form-data (`image` + optional `caption`), scans directly from uploaded bytes.
+ */
+webChatDomainRoutes.post('/receipt', async (c) => handleWebReceiptUpload(c));
+
+/**
+ * POST /api/v1/web/action
+ * Executes interactive button actions (`receipt_confirm`, `receipt_split_prompt`, `split_self`, `split_talangan`, `receipt_cancel`, `tx_undo`, `batch_undo`, `receivable_settle`, `confirm_balance_adjustment`, `cancel_balance_adjustment`).
+ */
+webChatDomainRoutes.post('/action', async (c) => {
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ error: idempCheck.error }, 400);
+  }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = ActionRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Field action wajib diisi' }, 400);
+  }
+
+  const resolvedCtx = await resolveWebContext(c);
+  if (!resolvedCtx.ok) return resolvedCtx.response;
+  const { supabase, txService, user } = resolvedCtx.ctx;
+
+  const { action, payload } = parsed.data;
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(JSON.stringify({ action, payload: payload ?? null }))
+    : '';
+
+  const idemRes = await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: idempCheck.key,
+    endpoint: 'POST /api/v1/web/action',
+    requestHash,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: async () => {
+      let replyText = '';
+      let buttons: WebChatButton[] | undefined;
+
+      switch (action) {
+        case 'receipt_confirm': {
+          if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
+          const res = await txService.confirmPendingReceipt(user.id, payload);
+          if (!res.confirmed || !res.transaction_id) {
+            replyText = `⚠️ ${res.message ?? 'Struk tidak dapat dikonfirmasi.'}`;
+          } else {
+            const warnings =
+              (res.type ?? 'expense') === 'expense'
+                ? await checkExpenseBudgetWarnings(
+                    supabase,
+                    user.id,
+                    [res.category_name ?? 'Lainnya'],
+                    res.transaction_date ?? null
+                  )
+                : [];
+            const baseLines = [
+              '💸 Uang Keluar Tercatat',
+              `• Item: ${res.description ?? '-'}`,
+              `• Nominal: -${formatRupiah(res.amount ?? 0)}`,
+              `• Kategori: ${res.category_icon ?? '📌'} ${res.category_name ?? 'Lainnya'}`,
+              `• Dompet: ${res.wallet_name ?? '-'} (Sisa: ${formatRupiah(res.wallet_balance ?? 0)})`,
+              `• Total Uang di Dompet: ${formatRupiah(res.total_balance ?? 0)}`,
+            ];
+            replyText =
+              warnings.length > 0
+                ? `${baseLines.join('\n')}\n\n${warnings.join('\n')}`
+                : baseLines.join('\n');
+            buttons = [{ label: '❌ Batalkan', action: 'tx_undo', payload: res.transaction_id }];
+          }
+          break;
+        }
+
+        case 'receipt_split_prompt': {
+          if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
+          const draft = await txService.getPendingReceipt(user.id, payload);
+          if (!draft || (draft.status !== 'pending' && draft.status !== 'split_ready' && draft.status !== 'awaiting_split')) {
+            replyText = '⚠️ Draft struk tidak ditemukan atau sudah diproses, Bos.';
+          } else {
+            await txService.updatePendingReceiptStatus(user.id, draft.id, 'awaiting_split');
+            const itemList = (draft.items_json ?? []).map(
+              (it, idx) => `${idx + 1}. ${it.qty}x ${it.name} — ${formatRupiah(it.subtotal)}`
+            );
+            replyText = [
+              `✂️ Split Bill — ${draft.merchant} (Total: ${formatRupiah(Number(draft.amount))})`,
+              ...itemList,
+              '',
+              'Ketik pembagiannya Bos (misal: "saya 1 pie dibagi 2 dengan hakim, sisanya bagi rata" atau "bagi rata 3").',
+            ].join('\n');
+            buttons = [{ label: '❌ Batal', action: 'receipt_cancel', payload: draft.id }];
+          }
+          break;
+        }
+
+        case 'receipt_cancel': {
+          if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
+          const cancelled = await txService.cancelPendingReceipt(user.id, payload);
+          replyText = cancelled
+            ? '❌ Pencatatan struk dibatalkan, Bos. Saldo tidak berubah.'
+            : 'ℹ️ Draft struk sudah diproses atau tidak ditemukan.';
+          break;
+        }
+
+        case 'split_self': {
+          if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
+          const res = await txService.confirmSplitSelfOnly(user.id, payload);
+          if (!res.confirmed || !res.transaction_id) {
+            replyText = `⚠️ ${res.message ?? 'Gagal menyimpan porsi Bos.'}`;
+          } else {
+            replyText = [
+              '💸 Porsi Bos Tercatat',
+              `• Item: ${res.description ?? '-'}`,
+              `• Nominal: -${formatRupiah(res.amount ?? 0)}`,
+              `• Dompet: ${res.wallet_name ?? '-'} (Sisa: ${formatRupiah(res.wallet_balance ?? 0)})`,
+              `• Total Uang di Dompet: ${formatRupiah(res.total_balance ?? 0)}`,
+            ].join('\n');
+            buttons = [{ label: '❌ Batalkan', action: 'tx_undo', payload: res.transaction_id }];
+          }
+          break;
+        }
+
+        case 'split_talangan': {
+          if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
+          const res = await txService.confirmSplitTalangan(user.id, payload);
+          if (!res.confirmed) {
+            replyText = `⚠️ ${res.message ?? 'Gagal menyimpan talangan.'}`;
+          } else {
+            replyText = [
+              `💳 Split Bill & Talangan Tercatat — ${res.merchant ?? '-'}`,
+              `• Total Terpotong dari ${res.wallet_name ?? '-'}: -${formatRupiah(res.grand_total ?? 0)}`,
+              `• Porsi Saya: ${formatRupiah(res.my_amount ?? 0)}`,
+              `• Talangan (${res.receivables_count ?? 0} piutang: ${res.friend_names ?? '-'}): ${formatRupiah(res.others_total ?? 0)}`,
+              `• Sisa Saldo ${res.wallet_name ?? '-'}: ${formatRupiah(res.wallet_balance ?? 0)}`,
+              `• Total Uang di Dompet: ${formatRupiah(res.total_balance ?? 0)}`,
+            ].join('\n');
+          }
+          break;
+        }
+
+        case 'tx_undo': {
+          if (!payload) return { status: 400, body: { error: 'payload transactionId wajib diisi' } };
+          const res = await txService.undoTransactionById(user.id, payload);
+          replyText = res.undone
+            ? `↩️ Transaksi dibatalkan (${res.description ?? '-'} ${formatRupiah(res.amount ?? 0)}). Saldo ${res.wallet_name ?? '-'}: ${formatRupiah(res.wallet_balance ?? 0)}.`
+            : `ℹ️ ${res.message ?? 'Transaksi sudah dibatalkan.'}`;
+          break;
+        }
+
+        case 'batch_undo': {
+          if (!payload) return { status: 400, body: { error: 'payload prefix wajib diisi' } };
+          const res = await txService.undoTransactionsBatch(user.id, `${payload}_`);
+          replyText = res.undone
+            ? `↩️ ${res.undone_count} transaksi batch dibatalkan. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
+            : `ℹ️ ${res.message ?? 'Batch sudah dibatalkan.'}`;
+          break;
+        }
+
+        case 'receivable_settle': {
+          if (!payload) return { status: 400, body: { error: 'payload receivableId wajib diisi' } };
+          const res = await txService.settleReceivable({
+            userId: user.id,
+            receivableId: payload,
+            externalMessageId: `web_settle_${crypto.randomUUID()}`,
+          });
+          replyText = res.settled
+            ? `✅ Pelunasan dari ${res.debtor_name} (+${formatRupiah(res.paid_amount ?? 0)}) masuk ke ${res.wallet_name}. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
+            : `ℹ️ ${res.message ?? 'Piutang sudah lunas.'}`;
+          break;
+        }
+
+        case 'confirm_balance_adjustment': {
+          if (!payload) return { status: 400, body: { error: 'payload adjustmentId wajib diisi' } };
+          const res = await confirmBalanceAdjustment({
+            txService,
+            userId: user.id,
+            adjustmentId: payload,
+            externalMessageIdPrefix: `web_bal_${crypto.randomUUID()}`,
+          });
+          replyText = res.plainText;
+          break;
+        }
+
+        case 'cancel_balance_adjustment': {
+          if (!payload) return { status: 400, body: { error: 'payload adjustmentId wajib diisi' } };
+          const res = await cancelBalanceAdjustment({
+            supabase,
+            userId: user.id,
+            adjustmentId: payload,
+          });
+          replyText = res.plainText;
+          break;
+        }
+
+        case 'debt_delete': {
+          if (!payload) return { status: 400, body: { error: 'payload debtId wajib diisi' } };
+          try {
+            const delRes = await deleteDebt(supabase, user.id, payload);
+            if (!delRes.deleted) {
+              replyText = 'ℹ️ Catatan pinjaman sudah dibatalkan atau tidak ditemukan.';
+            } else {
+              const walletNote = delRes.updatedWallet
+                ? ` Saldo ${delRes.updatedWallet.name} dikembalikan menjadi ${formatRupiah(delRes.updatedWallet.balance)}.`
+                : ' Saldo dompet tidak berubah.';
+              replyText = `↩️ Catatan pinjaman dibatalkan.${walletNote}`;
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : '';
+            if (msg === 'DEBT_HAS_PAYMENTS') {
+              replyText =
+                '⚠️ Pinjaman ini sudah memiliki pembayaran/cicilan sehingga tidak dapat dibatalkan langsung. Kelola melalui tab Riwayat → Pinjaman.';
+            } else {
+              throw err;
+            }
+          }
+          break;
+        }
+
+        default:
+          return { status: 400, body: { error: `Aksi tidak dikenal: ${action}` } };
+      }
+
+      const actionMessageId = crypto.randomUUID();
+      await appendMessage(supabase, user.id, 'model', replyText, undefined, actionMessageId);
+
+      return {
+        status: 200,
+        body: {
+          messages: [makeWebMessage('assistant', replyText, buttons, actionMessageId)],
+          assistantMessageId: actionMessageId,
+        },
+      };
+    },
+  });
+
+  return sendIdempotentResponse(c, idemRes);
+});

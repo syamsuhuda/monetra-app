@@ -1,0 +1,386 @@
+import { EXPENSE_CATEGORIES } from '../../constants/categories';
+
+export const AI_AGENT_TOOLS = [
+  {
+    name: 'record_transactions',
+    description:
+      'Mencatat 1 atau beberapa transaksi keuangan (pengeluaran, pemasukan, atau transfer antar dompet) sekaligus.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        transactions: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              type: { type: 'STRING', enum: ['expense', 'income', 'transfer'] },
+              description: { type: 'STRING' },
+              amount: { type: 'NUMBER' },
+              wallet_name: { type: 'STRING' },
+              target_wallet_name: { type: 'STRING' },
+              category: {
+                type: 'STRING',
+                enum: [...EXPENSE_CATEGORIES],
+                description:
+                  'Kategori pengeluaran kanonik. WAJIB pilih dari enum EXPENSE_CATEGORIES untuk transaksi expense.',
+              },
+              category_name: { type: 'STRING' },
+              date_iso: {
+                type: 'STRING',
+                description: 'Opsional ISO 8601 WIB (YYYY-MM-DDTHH:mm:ss+07:00) jika tanggal lampau',
+              },
+            },
+            required: ['type', 'description', 'amount', 'wallet_name'],
+          },
+        },
+        confirm_duplicate: {
+          type: 'BOOLEAN',
+          description:
+            'Set true HANYA jika user secara eksplisit mengonfirmasi ingin mencatat ulang transaksi identik setelah sebelumnya muncul peringatan DUPLICATE_TRANSACTION_DETECTED.',
+        },
+      },
+      required: ['transactions'],
+    },
+  },
+  {
+    name: 'apply_split_bill',
+    description:
+      'Memetakan pembagian item untuk draft struk aktif. PENTING: jika 1 item dibagi 2 orang (misal "pie dibagi 2 dengan hakim"), kirim share_ratio: 0.5 untuk Saya dan share_ratio: 0.5 untuk Hakim. Jika dibagi 3, kirim share_ratio: 0.333333.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        draft_id: { type: 'STRING' },
+        mode: { type: 'STRING', enum: ['by_item', 'equal'] },
+        equal_count: { type: 'NUMBER' },
+        assignments: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              person_name: { type: 'STRING' },
+              is_self: { type: 'BOOLEAN' },
+              items: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    item_index: {
+                      type: 'NUMBER',
+                      description: 'Nomor urut item (1-based) dari daftar item struk aktif',
+                    },
+                    qty: { type: 'NUMBER' },
+                    share_ratio: { type: 'NUMBER' },
+                  },
+                  required: ['item_index'],
+                },
+              },
+            },
+            required: ['person_name', 'is_self', 'items'],
+          },
+        },
+      },
+      required: ['draft_id', 'mode'],
+    },
+  },
+  {
+    name: 'reconcile_wallet',
+    description:
+      'Membuat permintaan konfirmasi perubahan/koreksi/reset saldo dompet secara langsung di luar transaksi normal (WAJIB konfirmasi user, belum mengubah saldo secara langsung). Mendukung 1 dompet, beberapa dompet, atau semua dompet.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        mode: {
+          type: 'STRING',
+          enum: ['absolute', 'relative_add', 'relative_subtract'],
+          description:
+            'absolute: ubah saldo MENJADI target_balance; relative_add: tambahkan saldo saat ini sebesar amount (misal saldo -5jt + 5jt = 0); relative_subtract: kurangi saldo saat ini sebesar amount.',
+        },
+        wallet_name: {
+          type: 'STRING',
+          description: 'Nama dompet target, atau "semua" jika mereset/mengubah seluruh dompet.',
+        },
+        amount: {
+          type: 'NUMBER',
+          description: 'Nominal delta positif untuk mode relative_add atau relative_subtract.',
+        },
+        target_balance: {
+          type: 'NUMBER',
+          description: 'Nominal saldo akhir untuk mode absolute.',
+        },
+        all_wallets: { type: 'BOOLEAN' },
+        adjustments: {
+          type: 'ARRAY',
+          description: 'Opsional daftar perubahan jika lebih dari 1 dompet dengan nominal berbeda.',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              wallet_name: { type: 'STRING' },
+              target_balance: { type: 'NUMBER' },
+            },
+            required: ['wallet_name', 'target_balance'],
+          },
+        },
+        reason: { type: 'STRING', description: 'Opsional alasan perubahan saldo.' },
+      },
+    },
+  },
+  {
+    name: 'settle_receivable',
+    description: 'Mencatat pelunasan piutang/talangan dari teman.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        debtor_name: { type: 'STRING' },
+        amount: { type: 'NUMBER' },
+        wallet_name: { type: 'STRING' },
+      },
+      required: ['debtor_name'],
+    },
+  },
+  {
+    name: 'record_quick_talangan',
+    description: 'Mencatat talangan/piutang cepat ke teman tanpa foto struk.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        debtor_name: { type: 'STRING' },
+        amount: { type: 'NUMBER' },
+        description: { type: 'STRING' },
+        wallet_name: { type: 'STRING' },
+      },
+      required: ['debtor_name', 'amount', 'description', 'wallet_name'],
+    },
+  },
+  {
+    name: 'get_balances',
+    description:
+      'Membaca saldo dompet aktif LIVE terbaru langsung dari database Supabase (sumber kebenaran tunggal). Gunakan saat user meminta memeriksa ulang saldo, menanyakan saldo dompet tertentu, atau memverifikasi angka saldo.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        wallet_name: {
+          type: 'STRING',
+          description:
+            'Opsional nama/slug dompet spesifik (misal "BCA", "GoPay", "Tunai"). Kosongkan untuk melihat semua dompet aktif beserta totalnya.',
+        },
+      },
+    },
+  },
+  {
+    name: 'query_financial_data',
+    description:
+      'Mengambil ringkasan & riwayat transaksi untuk menjawab pertanyaan analitis (kategori paling boros, total pengeluaran, pencarian transaksi).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        period: {
+          type: 'STRING',
+          enum: ['today', 'this_week', 'this_month', 'last_month', 'custom'],
+        },
+        start_date: { type: 'STRING' },
+        end_date: { type: 'STRING' },
+        category_name: { type: 'STRING' },
+        wallet_name: { type: 'STRING' },
+        search_keyword: { type: 'STRING' },
+        limit: { type: 'NUMBER' },
+      },
+    },
+  },
+  {
+    name: 'cancel_pending_receipt',
+    description: 'Membatalkan draft struk aktif atau keluar dari mode split bill.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        draft_id: { type: 'STRING' },
+      },
+      required: ['draft_id'],
+    },
+  },
+  {
+    name: 'set_category_budget',
+    description:
+      'Mengatur atau memperbarui batas anggaran (budget) bulanan untuk satu kategori pengeluaran kanonik.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        category: {
+          type: 'STRING',
+          enum: [...EXPENSE_CATEGORIES],
+          description: 'Kategori pengeluaran kanonik dari EXPENSE_CATEGORIES.',
+        },
+        monthly_limit: {
+          type: 'NUMBER',
+          description: 'Batas nominal budget bulanan dalam Rupiah (bilangan bulat positif).',
+        },
+      },
+      required: ['category', 'monthly_limit'],
+    },
+  },
+  {
+    name: 'get_budget_status',
+    description:
+      'Melihat daftar budget bulanan beserta pengeluaran aktual, sisa anggaran, dan persentase pemakaian.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        month: {
+          type: 'STRING',
+          description: 'Opsional format YYYY-MM (default bulan WIB saat ini).',
+        },
+      },
+    },
+  },
+  {
+    name: 'record_debt',
+    description:
+      'Mencatat utang baru (payable = Bos berutang ke orang lain) atau piutang baru (receivable = orang lain berutang ke Bos) secara atomik. PENTING: Pinjaman & piutang BUKAN pengeluaran/pemasukan. Jika affects_wallet = true, saldo dompet otomatis disesuaikan (receivable: kurangi saldo dompet; payable: tambah saldo dompet). JANGAN menebak dompet jika user belum menyebutkannya.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        direction: {
+          type: 'STRING',
+          enum: ['payable', 'receivable'],
+          description: 'payable jika Bos yang berutang; receivable jika orang lain yang berutang ke Bos.',
+        },
+        counterparty_name: { type: 'STRING' },
+        total_amount: { type: 'NUMBER' },
+        due_date: {
+          type: 'STRING',
+          description: 'Opsional tanggal jatuh tempo YYYY-MM-DD.',
+        },
+        affects_wallet: {
+          type: 'BOOLEAN',
+          description:
+            'true jika uang keluar dari dompet (meminjamkan/receivable) atau masuk ke dompet (pinjaman tunai/payable); false jika ditalangi/non-kas atau mencatat tanpa ubah saldo.',
+        },
+        wallet_name: {
+          type: 'STRING',
+          description: 'WAJIB diisi jika affects_wallet = true. Jangan menebak dompet.',
+        },
+        note: { type: 'STRING' },
+      },
+      required: ['direction', 'counterparty_name', 'total_amount', 'affects_wallet'],
+    },
+  },
+  {
+    name: 'update_debt',
+    description:
+      'Memperbarui atau meralat catatan utang/piutang aktif milik user (nominal, dompet asal/tujuan, affectsWallet, catatan, atau jatuh tempo) secara atomik. WAJIB panggil tool ini (BUKAN record_debt!) saat user meralat atau melengkapi detail dompet/nominal dari pinjaman yang baru saja dicatat (misal "saya tf melalui bca", "ralat nominal jadi 5 juta", "ubah jatuh tempo ke 2026-12-01").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        personName: {
+          type: 'STRING',
+          description: 'Nama orang/pihak pada catatan utang/piutang yang ingin diubah.',
+        },
+        debtId: {
+          type: 'STRING',
+          description: 'Opsional UUID catatan pinjaman jika user memilih item spesifik.',
+        },
+        amount: {
+          type: 'NUMBER',
+          description: 'Opsional nominal total baru dalam Rupiah LITERAL.',
+        },
+        walletName: {
+          type: 'STRING',
+          description:
+            'Opsional nama dompet aktif (misal BCA, GoPay, Tunai) jika user menyebut dompet transfer/asal.',
+        },
+        affectsWallet: {
+          type: 'BOOLEAN',
+          description:
+            'Opsional true jika pinjaman memengaruhi saldo dompet, false jika non-kas.',
+        },
+        note: { type: 'STRING', description: 'Opsional catatan baru.' },
+        dueDate: {
+          type: 'STRING',
+          description: 'Opsional tanggal jatuh tempo baru format YYYY-MM-DD.',
+        },
+      },
+      required: ['personName'],
+    },
+  },
+  {
+    name: 'delete_debt',
+    description:
+      'Menghapus atau membatalkan catatan utang/piutang aktif milik user secara atomik (dan mengembalikan saldo dompet bila affects_wallet = true). WAJIB panggil tool ini saat user meminta menghapus, membatalkan, atau membersihkan catatan utang/piutang ganda. DILARANG mengklaim sudah menghapus tanpa memanggil tool ini.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        personName: {
+          type: 'STRING',
+          description: 'Nama orang/pihak pada catatan utang/piutang yang ingin dihapus.',
+        },
+        debtId: {
+          type: 'STRING',
+          description: 'Opsional UUID catatan pinjaman jika sudah diketahui secara spesifik.',
+        },
+        noteKeyword: {
+          type: 'STRING',
+          description:
+            'Opsional kata kunci catatan/dompet (misal "BCA" atau "non-kas") untuk membedakan bila ada >1 catatan aktif.',
+        },
+        reason: { type: 'STRING', description: 'Opsional alasan penghapusan.' },
+      },
+      required: ['personName'],
+    },
+  },
+  {
+    name: 'pay_debt',
+    description:
+      'Mencatat pembayaran cicilan (parsial) atau pelunasan penuh utang (payable = Utangku) maupun piutang (receivable = Dipinjam Teman) secara atomik dan memperbarui saldo dompet. Jika user tidak menyebut dompet, kosongkan wallet_name (backend akan memakai dompet utama Bos secara otomatis). WAJIB ekstrak counterparty_name hanya berupa nama orang/pihak saja (JANGAN sertakan kata "hutang"/"utang").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        counterparty_name: {
+          type: 'STRING',
+          description: 'Nama orang/pihak saja (contoh: "Syamsu", "Budi").',
+        },
+        direction: {
+          type: 'STRING',
+          enum: ['receivable', 'payable'],
+          description:
+            'receivable jika teman membayar/mencicil utangnya ke Bos (misal "syamsu bayar hutang 2 juta"); payable jika Bos membayar utang ke teman (misal "aku bayar hutang ke budi 50rb").',
+        },
+        wallet_name: {
+          type: 'STRING',
+          description:
+            'Opsional nama dompet yang disebut user (misal BCA, GoPay, Tunai). Kosongkan jika tidak disebut agar otomatis memakai dompet utama.',
+        },
+        amount: {
+          type: 'NUMBER',
+          description:
+            'Nominal pembayaran dalam Rupiah LITERAL (contoh: "100" -> 100, "100rb" -> 100000, "2 juta" -> 2000000). Kosongkan hanya jika pelunasan penuh tanpa nominal.',
+        },
+        note: { type: 'STRING' },
+      },
+      required: ['counterparty_name'],
+    },
+  },
+  {
+    name: 'prepare_wallet_reconciliation',
+    description:
+      'Menyiapkan kartu pratinjau rekonsiliasi saldo untuk 1 dompet saat user menyebutkan saldo nyata/asli saat ini (misal "Saldo BCA aslinya 2.450.000", "Uang cash di dompet tinggal 185rb", "Cocokkan saldo GoPay jadi 500k"). READ-ONLY: TIDAK mengubah saldo secara langsung sebelum user menekan tombol konfirmasi pada kartu chat.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        walletName: {
+          type: 'STRING',
+          description:
+            'Nama dompet persis dari daftar Dompet Aktif yang disebut user (contoh: "BCA", "Tunai", "GoPay"). JANGAN menebak jika tidak disebut.',
+        },
+        actualBalance: {
+          type: 'NUMBER',
+          description:
+            'Nominal saldo nyata saat ini dalam Rupiah LITERAL sesuai teks user (boleh 0 jika user menyebut saldo 0/habis/kosong).',
+        },
+        note: {
+          type: 'STRING',
+          description: 'Opsional catatan singkat dari user.',
+        },
+      },
+      required: ['walletName', 'actualBalance'],
+    },
+  },
+];

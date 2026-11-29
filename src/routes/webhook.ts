@@ -1,0 +1,157 @@
+import { Hono } from 'hono';
+import { verifyMetaSignature } from '../lib/crypto';
+import { createSupabaseAdmin } from '../lib/supabase';
+import { BotOrchestrator } from '../services/botOrchestrator';
+import { TransactionService } from '../services/transactionService';
+import {
+  WhatsAppService,
+  formatUnsupportedMessageReply,
+} from '../services/whatsappService';
+import type { Env } from '../types/env';
+import {
+  type ExtractedWhatsAppMessage,
+  WhatsAppWebhookPayloadSchema,
+  extractInboundMessages,
+} from '../types/whatsapp';
+
+export const webhookRoutes = new Hono<{ Bindings: Env }>();
+
+function parseAllowedNumbers(raw: string | undefined): Set<string> {
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(',')
+      .map((n) => n.trim().replace(/^\+/, ''))
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Meta Cloud API Webhook Verification (GET /api/v1/webhook/whatsapp)
+ */
+webhookRoutes.get('/webhook/whatsapp', (c) => {
+  const mode = c.req.query('hub.mode');
+  const token = c.req.query('hub.verify_token');
+  const challenge = c.req.query('hub.challenge');
+
+  if (
+    mode === 'subscribe' &&
+    token &&
+    c.env.META_VERIFY_TOKEN &&
+    token === c.env.META_VERIFY_TOKEN &&
+    challenge
+  ) {
+    return c.text(challenge, 200);
+  }
+
+  return c.json({ error: 'Forbidden: Invalid verify token' }, 403);
+});
+
+/**
+ * Meta Cloud API Inbound Messages (POST /api/v1/webhook/whatsapp)
+ */
+webhookRoutes.post('/webhook/whatsapp', async (c) => {
+  const rawBody = await c.req.raw.arrayBuffer();
+  const signature = c.req.header('X-Hub-Signature-256');
+
+  const isValidSignature = await verifyMetaSignature(
+    rawBody,
+    signature,
+    c.env.META_APP_SECRET
+  );
+
+  if (!isValidSignature) {
+    return c.json({ error: 'Unauthorized: Invalid webhook signature' }, 401);
+  }
+
+  let jsonPayload: unknown;
+  try {
+    const bodyText = new TextDecoder().decode(rawBody);
+    jsonPayload = JSON.parse(bodyText);
+  } catch {
+    return c.json({ error: 'Bad Request: Invalid JSON' }, 400);
+  }
+
+  const parsedPayload = WhatsAppWebhookPayloadSchema.safeParse(jsonPayload);
+  if (!parsedPayload.success) {
+    return c.json(
+      {
+        error: 'Bad Request: Invalid WhatsApp webhook payload',
+      },
+      400
+    );
+  }
+
+  const inboundMessages = extractInboundMessages(parsedPayload.data);
+  if (inboundMessages.length === 0) {
+    return c.json({ status: 'ignored' }, 200);
+  }
+
+  const allowedNumbers = parseAllowedNumbers(c.env.ALLOWED_WA_NUMBERS);
+  const processPromise = handleInboundMessages(
+    inboundMessages,
+    allowedNumbers,
+    c.env
+  );
+
+  try {
+    c.executionCtx.waitUntil(processPromise);
+  } catch {
+    await processPromise;
+  }
+
+  return c.json({ status: 'accepted' }, 200);
+});
+
+async function handleInboundMessages(
+  messages: ExtractedWhatsAppMessage[],
+  allowedNumbers: Set<string>,
+  env: Env
+): Promise<void> {
+  const supabase = createSupabaseAdmin(env);
+  const txService = new TransactionService(supabase);
+  const orchestrator = new BotOrchestrator(txService);
+  const waService = new WhatsAppService(env);
+  const timeZone = env.DEFAULT_TIMEZONE || 'Asia/Jakarta';
+
+  await Promise.all(
+    messages.map(async (msg) => {
+      try {
+        // Strict Whitelisting + Silent Drop
+        if (!allowedNumbers.has(msg.from)) {
+          return;
+        }
+
+        const user = await txService.findWhitelistedUser(msg.from);
+        if (!user) {
+          return;
+        }
+
+        if (msg.kind === 'unsupported') {
+          await waService.sendTextMessage(
+            msg.from,
+            formatUnsupportedMessageReply()
+          );
+          return;
+        }
+
+        const result = await orchestrator.processMessage({
+          user,
+          text: msg.text,
+          source: 'whatsapp',
+          externalMessageId: msg.waMessageId,
+          timeZone,
+        });
+
+        if (result.kind === 'duplicate') {
+          return;
+        }
+
+        await waService.sendTextMessage(msg.from, result.text);
+      } catch (err) {
+        const errCode = err instanceof Error ? err.message : 'Unknown error';
+        console.error('[webhook] Processing failed:', errCode);
+      }
+    })
+  );
+}

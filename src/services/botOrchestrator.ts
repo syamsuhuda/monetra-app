@@ -1,0 +1,1569 @@
+import { normalizeExpenseCategory } from '../constants/categories';
+import { formatDateTimeWIB, formatDateWIB, formatRupiah } from '../lib/formatter';
+import {
+  countMonetaryAmountTokens,
+  hasNonExpenseIntentKeywords,
+  type NaturalBalanceQuery,
+  parseMessage,
+  parseNaturalBalanceQuery,
+  resolveWalletAlias,
+  splitMultiItemTransactionLines,
+} from '../parser/messageParser';
+import type {
+  BatchFailureItem,
+  BatchSuccessItem,
+  BotCommand,
+  BotEvent,
+  CategoryRecord,
+  ChatTransactionMeta,
+  ParsedMessage,
+  PendingReceiptRecord,
+  PeriodSummaryRpcResult,
+  ReceivableRecord,
+  ReconcileBalanceRpcResult,
+  ReconciliationPreviewPayload,
+  SettleReceivableResult,
+  SplitBillSharePayload,
+  TransferRpcResult,
+  UndoTransactionRpcResult,
+  UserRecord,
+  WalletRecord,
+  WebChatButton,
+} from '../types/domain';
+import { buildSplitBillSharePayloadFromDraft } from '../utils/splitBillMath';
+import type { Env } from '../types/env';
+import type { TelegramReplyMarkup } from '../types/telegram';
+import {
+  formatBalanceReply,
+  formatHelpReply,
+  formatParseErrorReply,
+  formatReconcileReply,
+  formatRecordReply,
+  formatSummaryReply,
+  formatTransferReply,
+  formatUndoReply,
+  formatWalletNotFoundReply,
+} from '../lib/replyFormatter';
+import { AI_UPSTREAM_BUSY_MESSAGE } from './aiResilience';
+import { runAiAgent } from './aiAgentService';
+import {
+  cancelBalanceAdjustment,
+  confirmBalanceAdjustment,
+  createPendingBalanceAdjustment,
+  getActivePendingBalanceAdjustment,
+  isCancelBalanceReply,
+  isConfirmBalanceReply,
+} from './balanceAdjustmentService';
+import {
+  type ResolvedReplyTarget,
+  resetUserSession,
+} from './chatHistoryService';
+import { mapSplitInstructions } from './receiptOcrService';
+import {
+  type SplitBillResult,
+  SplitBillValidationError,
+  calculateSplitBill,
+} from './splitBillService';
+import { checkExpenseBudgetWarnings } from './budgetWarningService';
+import { listDebts, settleDebtByCounterparty } from './debtService';
+import { TransactionService } from './transactionService';
+
+export type { BatchFailureItem, BatchSuccessItem, BotEvent };
+
+export interface BotOrchestratorInput {
+  user: UserRecord;
+  text: string;
+  source: 'whatsapp' | 'telegram' | 'web';
+  externalMessageId: string;
+  timeZone?: string;
+  replyTarget?: ResolvedReplyTarget | null;
+  userMessageId?: string;
+  modelMessageId?: string;
+  env?: Pick<
+    Env,
+    | 'AI_API_KEY'
+    | 'AI_PROVIDER'
+    | 'AI_AGENT_MODEL'
+    | 'AI_VISION_MODEL'
+    | 'AI_FALLBACK_MODEL'
+    | 'GEMINI_FALLBACK_MODELS'
+    | 'FALLBACK_AI_BASE_URL'
+    | 'FALLBACK_AI_API_KEY'
+    | 'FALLBACK_AI_TEXT_MODEL'
+    | 'FALLBACK_AI_VISION_MODEL'
+    | 'FALLBACK_AI_PROVIDER_NAME'
+    | 'BOT_NAME'
+    | 'USER_FULL_NAME'
+    | 'USER_NICKNAME'
+  > &
+    Partial<Pick<Env, 'SUPABASE_URL' | 'SUPABASE_SERVICE_ROLE_KEY'>>;
+}
+
+export type BotOrchestratorResult =
+  | { kind: 'duplicate' }
+  | {
+      kind: 'reply';
+      text: string;
+      htmlText?: string;
+      replyMarkup?: TelegramReplyMarkup;
+      webButtons?: WebChatButton[];
+      splitBillPayload?: SplitBillSharePayload;
+      txMeta?: ChatTransactionMeta;
+      reconciliationPreview?: ReconciliationPreviewPayload;
+      persistedByAgent?: boolean;
+      aiUnavailable?: boolean;
+      transactionId?: string;
+      transactionRecorded: boolean;
+      reconcileRecorded?: boolean;
+      batchPrefix?: string;
+      event: BotEvent;
+    };
+
+/**
+ * Channel-agnostic core bot orchestrator shared by WhatsApp & Telegram webhooks.
+ * Supports single messages, multi-line batch input, backdating, transfer, and /setsaldo.
+ */
+export class BotOrchestrator {
+  constructor(private readonly txService: TransactionService) {}
+
+  async processMessage(
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const trimmedText = input.text.trim();
+
+    // 1. Fast-path /reset
+    if (/^\/?reset$/i.test(trimmedText)) {
+      await resetUserSession(this.txService.getClient(), input.user.id);
+      const nick = input.env?.USER_NICKNAME || 'Bos';
+      return {
+        kind: 'reply',
+        text: `🧹 Memori obrolan sudah dibersihkan, ${nick}. Ada yang bisa dibantu?`,
+        transactionRecorded: false,
+        event: { type: 'reset_history' },
+      };
+    }
+
+    // When user is replying to a specific historical message and AI is available,
+    // bypass local regex/command shortcuts (except /reset) so Gemini ALWAYS receives the reply context.
+    const shouldRouteReplyToAi = Boolean(input.replyTarget && input.env?.AI_API_KEY);
+
+    // 2. Fast-path /start and /help (0 AI quota)
+    if (!shouldRouteReplyToAi && /^\/?start$/i.test(trimmedText)) {
+      const nick = input.env?.USER_NICKNAME || 'Bos';
+      const botName = input.env?.BOT_NAME || 'Monetra';
+      const welcome = `👋 Halo ${nick}! ${botName} siap bantu catat keuangan. Ketik /help untuk panduan cepat.`;
+      return {
+        kind: 'reply',
+        text: welcome,
+        htmlText: welcome,
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: welcome },
+      };
+    }
+
+    if (!shouldRouteReplyToAi && /^\/?(?:help|bantuan)$/i.test(trimmedText)) {
+      return {
+        kind: 'reply',
+        text: formatHelpReply(),
+        transactionRecorded: false,
+        event: { type: 'help' },
+      };
+    }
+
+    // 2b. Check active pending balance adjustment confirmation/cancellation replies
+    const supabaseClient =
+      typeof this.txService.getClient === 'function'
+        ? this.txService.getClient()
+        : null;
+    if (
+      !shouldRouteReplyToAi &&
+      supabaseClient &&
+      (isConfirmBalanceReply(trimmedText) || isCancelBalanceReply(trimmedText))
+    ) {
+      const activeAdj = await getActivePendingBalanceAdjustment(
+        supabaseClient,
+        input.user.id
+      );
+      if (activeAdj) {
+        if (isConfirmBalanceReply(trimmedText)) {
+          const confirmed = await confirmBalanceAdjustment({
+            txService: this.txService,
+            userId: input.user.id,
+            adjustmentId: activeAdj.id,
+            externalMessageIdPrefix: input.externalMessageId,
+          });
+          return {
+            kind: 'reply',
+            text: confirmed.plainText,
+            htmlText: confirmed.htmlText,
+            transactionRecorded: false,
+            event: { type: 'agent_reply', htmlText: confirmed.htmlText },
+          };
+        }
+
+        const cancelled = await cancelBalanceAdjustment({
+          supabase: supabaseClient,
+          userId: input.user.id,
+          adjustmentId: activeAdj.id,
+        });
+        return {
+          kind: 'reply',
+          text: cancelled.plainText,
+          htmlText: cancelled.htmlText,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: cancelled.htmlText },
+        };
+      }
+    }
+
+    // 2c. Deterministic interception for direct balance commands & fast-path commands (0 AI quota)
+    const fastParsed = parseMessage(trimmedText);
+    const naturalBalanceQuery = !shouldRouteReplyToAi
+      ? parseNaturalBalanceQuery(trimmedText)
+      : null;
+    if (!shouldRouteReplyToAi) {
+      if (fastParsed.kind === 'reconcile') {
+        return this.proposeReconcileAdjustment(fastParsed, input);
+      }
+      if (fastParsed.kind === 'command') {
+        return this.executeCommand(fastParsed.command, input);
+      }
+      if (naturalBalanceQuery) {
+        return this.handleLiveBalanceQuery(naturalBalanceQuery, input);
+      }
+      if (fastParsed.kind === 'pay_debt') {
+        return this.handleDebtPaymentFromChat({
+          counterpartyQuery: fastParsed.counterpartyQuery,
+          direction: fastParsed.direction,
+          amount: fastParsed.amount,
+          walletSlug: fastParsed.walletSlug,
+          input,
+          allowLegacyReceivableFallback: fastParsed.direction === 'receivable',
+        });
+      }
+      if (fastParsed.kind === 'settle_receivable') {
+        return this.handleDebtPaymentFromChat({
+          counterpartyQuery: fastParsed.debtorQuery,
+          direction: 'receivable',
+          amount: fastParsed.amount,
+          walletSlug: fastParsed.walletSlug,
+          input,
+          allowLegacyReceivableFallback: true,
+        });
+      }
+    }
+
+    // 2d. Deterministic fast-path for unambiguous single-line transactions & transfers
+    // Prevents unnecessary AI calls and eliminates history-duplication risk (e.g. "sepatu 3 juta seabank").
+    // Bypass when user is replying to a specific message so Gemini always receives the reply context.
+    if (!shouldRouteReplyToAi && !input.replyTarget && isSafeDirectTransactionFastPath(trimmedText, fastParsed)) {
+      const awaitingDraft =
+        typeof this.txService.getAwaitingSplitReceipt === 'function'
+          ? await this.txService.getAwaitingSplitReceipt(input.user.id)
+          : null;
+      if (!awaitingDraft) {
+        return this.processSingleLine(trimmedText, input);
+      }
+    }
+
+    // 3. Full AI Agent routing (with automatic fallback to local parser)
+    let aiTransientUnavailable = false;
+    if (input.env?.AI_API_KEY) {
+      const agentRes = await runAiAgent({
+        env: {
+          SUPABASE_URL: input.env.SUPABASE_URL,
+          SUPABASE_SERVICE_ROLE_KEY: input.env.SUPABASE_SERVICE_ROLE_KEY,
+          AI_API_KEY: input.env.AI_API_KEY,
+          AI_PROVIDER: input.env.AI_PROVIDER,
+          AI_AGENT_MODEL: input.env.AI_AGENT_MODEL,
+          AI_FALLBACK_MODEL: input.env.AI_FALLBACK_MODEL,
+          GEMINI_FALLBACK_MODELS: input.env.GEMINI_FALLBACK_MODELS,
+          FALLBACK_AI_BASE_URL: input.env.FALLBACK_AI_BASE_URL,
+          FALLBACK_AI_API_KEY: input.env.FALLBACK_AI_API_KEY,
+          FALLBACK_AI_TEXT_MODEL: input.env.FALLBACK_AI_TEXT_MODEL,
+          FALLBACK_AI_VISION_MODEL: input.env.FALLBACK_AI_VISION_MODEL,
+          FALLBACK_AI_PROVIDER_NAME: input.env.FALLBACK_AI_PROVIDER_NAME,
+          DEFAULT_TIMEZONE: input.timeZone ?? 'Asia/Jakarta',
+          BOT_NAME: input.env.BOT_NAME,
+          USER_FULL_NAME: input.env.USER_FULL_NAME,
+          USER_NICKNAME: input.env.USER_NICKNAME,
+        },
+        user: input.user,
+        text: trimmedText,
+        externalMessageId: input.externalMessageId,
+        txService: this.txService,
+        replyTarget: input.replyTarget ?? null,
+        userMessageId: input.userMessageId,
+        modelMessageId: input.modelMessageId,
+      });
+
+      if (agentRes.status === 'ok') {
+        const webButtons = mapTelegramMarkupToWebButtons(agentRes.replyMarkup);
+        return {
+          kind: 'reply',
+          text: agentRes.plainText,
+          htmlText: agentRes.htmlText,
+          replyMarkup: agentRes.replyMarkup,
+          webButtons,
+          ...(agentRes.splitBillPayload
+            ? { splitBillPayload: agentRes.splitBillPayload }
+            : {}),
+          ...(agentRes.txMeta ? { txMeta: agentRes.txMeta } : {}),
+          ...(agentRes.reconciliationPreview
+            ? { reconciliationPreview: agentRes.reconciliationPreview }
+            : {}),
+          persistedByAgent: true,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: agentRes.htmlText },
+        };
+      }
+
+      if (agentRes.transientUnavailable) {
+        aiTransientUnavailable = true;
+      }
+    }
+
+    // 4. Local deterministic fallback (when GEMINI_API_KEY unset or Gemini API error/timeout)
+    const fallbackBalanceQuery = parseNaturalBalanceQuery(trimmedText);
+    if (fallbackBalanceQuery) {
+      return this.handleLiveBalanceQuery(fallbackBalanceQuery, input);
+    }
+
+    if (typeof this.txService.getAwaitingSplitReceipt === 'function') {
+      const awaitingDraft = await this.txService.getAwaitingSplitReceipt(
+        input.user.id
+      );
+      if (awaitingDraft) {
+        const isBotCmd =
+          trimmedText.startsWith('/') ||
+          /^(saldo|rekap|ringkasan|hari ini|bulan ini|piutang|pinjaman|utang|hutang|undo|help|bantuan|batal)$/i.test(
+            trimmedText
+          );
+
+        if (isBotCmd && /^\/?batal$/i.test(trimmedText)) {
+          await this.txService.updatePendingReceiptStatus(
+            input.user.id,
+            awaitingDraft.id,
+            'pending'
+          );
+          return {
+            kind: 'reply',
+            text: '↩️ Mode Split Bill dibatalkan. Draft struk kembali ke status pending.',
+            transactionRecorded: false,
+            event: { type: 'split_cancelled' },
+          };
+        }
+
+        if (!isBotCmd) {
+          return this.processSplitInstruction(awaitingDraft, trimmedText, input);
+        }
+      }
+    }
+
+    const hasNewline = /\r?\n/.test(input.text);
+    const lines = splitMultiItemTransactionLines(input.text);
+    const amountSegmentCount = lines.filter(
+      (seg) => countMonetaryAmountTokens(seg) >= 1
+    ).length;
+
+    if (lines.length > 1 && (hasNewline || amountSegmentCount >= 2)) {
+      return this.processBatchLines(lines, input);
+    }
+
+    const singleRes = await this.processSingleLine(lines[0] ?? input.text, input);
+    if (
+      aiTransientUnavailable &&
+      singleRes.kind === 'reply' &&
+      singleRes.event.type === 'parse_error'
+    ) {
+      return {
+        ...singleRes,
+        text: AI_UPSTREAM_BUSY_MESSAGE,
+        aiUnavailable: true,
+      };
+    }
+    return singleRes;
+  }
+
+  private async processSplitInstruction(
+    draft: PendingReceiptRecord,
+    instruction: string,
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const items = (draft.items_json ?? []).map((it) => ({
+      name: it.name,
+      qty: it.qty || 1,
+      unit_price:
+        it.unit_price && it.unit_price > 0
+          ? it.unit_price
+          : it.subtotal / Math.max(it.qty || 1, 1),
+      subtotal: it.subtotal,
+    }));
+
+    // Fast-path only for simple "bagi rata N" without extra instructions;
+    // all other natural Indonesian instructions go through gemini-flash-lite-latest.
+    const simpleEqualMatch = instruction.match(/^bagi\s+rata\s+(\d+)$/i);
+    let mappingMode: 'by_item' | 'equal' = 'by_item';
+    let equalCount = 2;
+    let people: Array<{
+      name: string;
+      is_self: boolean;
+      items: Array<{
+        item_index: number;
+        qty: number;
+        share_ratio?: number;
+        share_numerator?: number;
+        share_denominator?: number;
+      }>;
+    }> = [];
+
+    if (simpleEqualMatch) {
+      mappingMode = 'equal';
+      equalCount = Math.max(2, Number.parseInt(simpleEqualMatch[1], 10));
+    } else {
+      const mapped = await mapSplitInstructions(
+        input.env ?? {},
+        items,
+        Number(draft.amount),
+        instruction
+      );
+
+      if (!mapped.ok) {
+        return {
+          kind: 'reply',
+          text: mapped.userMessage,
+          transactionRecorded: false,
+          event: { type: 'split_error', message: mapped.userMessage },
+        };
+      }
+
+      mappingMode = mapped.mapping.mode;
+      equalCount = mapped.mapping.equal_count;
+      people = mapped.mapping.people;
+    }
+
+    let split: SplitBillResult;
+    try {
+      split = calculateSplitBill({
+        merchant: draft.merchant,
+        items,
+        grand_total: Number(draft.amount),
+        mode: mappingMode,
+        equal_count: equalCount,
+        people,
+      });
+    } catch (err) {
+      if (err instanceof SplitBillValidationError) {
+        // Keep status as 'awaiting_split' so user can reply immediately without re-clicking Split Bill
+        if (err.code === 'UNASSIGNED_ITEMS') {
+          const itemLines = err.items.map(
+            (it) =>
+              `• ${it.index}. ${it.qtyDiff}x ${it.name} (${formatRupiah(it.subtotal)})`
+          );
+          const msg = [
+            '⚠️ Masih ada item yang belum dibagi:',
+            ...itemLines,
+            'Balas ulang dengan melengkapi item tersebut, atau tambahkan "sisanya <nama>" / "sisanya bagi rata".',
+          ].join('\n');
+          return {
+            kind: 'reply',
+            text: msg,
+            transactionRecorded: false,
+            event: { type: 'split_error', message: msg },
+          };
+        }
+
+        const itemLines = err.items.map(
+          (it) => `• ${it.index}. ${it.name} (kelebihan ${it.qtyDiff}x)`
+        );
+        const msg = [
+          '⚠️ Jumlah pembagian melebihi jumlah di struk:',
+          ...itemLines,
+          'Silakan balas ulang pembagian yang sesuai.',
+        ].join('\n');
+        return {
+          kind: 'reply',
+          text: msg,
+          transactionRecorded: false,
+          event: { type: 'split_error', message: msg },
+        };
+      }
+
+      const fallbackMsg =
+        err instanceof Error ? err.message : 'Gagal menghitung split bill.';
+      return {
+        kind: 'reply',
+        text: `⚠️ ${fallbackMsg}`,
+        transactionRecorded: false,
+        event: { type: 'split_error', message: `⚠️ ${fallbackMsg}` },
+      };
+    }
+
+    const updatedDraft = await this.txService.updatePendingReceiptStatus(
+      input.user.id,
+      draft.id,
+      'split_ready',
+      split
+    );
+
+    const [wallets, categories] = await Promise.all([
+      this.txService.getUserWallets(input.user.id),
+      this.txService.getCategoriesByType(input.user.id, draft.type),
+    ]);
+    const wallet = wallets.find((w) => w.id === draft.wallet_id) ?? wallets[0];
+    const cat =
+      categories.find((c) => c.id === draft.category_id) ?? categories[0];
+
+    const splitBillPayload = buildSplitBillSharePayloadFromDraft({
+      merchant: draft.merchant,
+      occurredAt: draft.occurred_at,
+      split,
+      draftItems: draft.items_json ?? [],
+      extraAmount: draft.extra_amount ?? undefined,
+    });
+
+    return {
+      kind: 'reply',
+      text: split.share_text,
+      splitBillPayload,
+      transactionRecorded: false,
+      event: {
+        type: 'split_ready',
+        draft: updatedDraft ?? draft,
+        split,
+        splitBillPayload,
+        walletName: wallet?.name ?? 'Tunai',
+        categoryIcon: cat?.icon ?? '📌',
+        categoryName: cat?.name ?? 'Lainnya',
+      },
+    };
+  }
+
+  private async processBatchLines(
+    lines: string[],
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const timeZone = input.timeZone || input.user.timezone || 'Asia/Jakarta';
+    const items: BatchSuccessItem[] = [];
+    const errors: BatchFailureItem[] = [];
+    const affectedWalletNames = new Set<string>();
+    const batchPrefix = `${input.externalMessageId}_`;
+
+    for (let i = 0; i < lines.length; i++) {
+      const lineText = lines[i];
+      const lineNumber = i + 1;
+      const lineExternalId = `${batchPrefix}${lineNumber}`;
+
+      try {
+        const singleRes = await this.processSingleLine(lineText, {
+          ...input,
+          text: lineText,
+          externalMessageId: lineExternalId,
+        });
+
+        if (singleRes.kind === 'duplicate') {
+          continue;
+        }
+
+        const ev = singleRes.event;
+        if (ev.type === 'transaction_recorded') {
+          affectedWalletNames.add(ev.walletName);
+          items.push({
+            lineNumber,
+            kind: 'transaction',
+            transactionId: ev.transactionId,
+            summaryText: `${ev.category.icon} ${ev.description} (${ev.txType === 'income' ? '+' : '-'}${formatRupiah(ev.amount)} • ${ev.walletName})`,
+            icon: ev.category.icon,
+            description: ev.description,
+            amount: ev.amount,
+            walletName: ev.walletName,
+            isBackdated: ev.isBackdated,
+            occurredAt: ev.occurredAt,
+          });
+        } else if (ev.type === 'transfer_recorded') {
+          if (ev.result.from_wallet_name) affectedWalletNames.add(ev.result.from_wallet_name);
+          if (ev.result.to_wallet_name) affectedWalletNames.add(ev.result.to_wallet_name);
+          items.push({
+            lineNumber,
+            kind: 'transfer',
+            transactionId: ev.result.transaction_id,
+            summaryText: `🔄 Transfer ${ev.result.from_wallet_name ?? '-'} -> ${ev.result.to_wallet_name ?? '-'} (${formatRupiah(ev.result.amount ?? 0)})`,
+            icon: '🔄',
+            description: `Transfer ${ev.result.from_wallet_name ?? '-'} -> ${ev.result.to_wallet_name ?? '-'}`,
+            amount: ev.result.amount ?? 0,
+            walletName: ev.result.from_wallet_name ?? '-',
+            isBackdated: ev.isBackdated,
+            occurredAt: ev.occurredAt,
+          });
+        } else if (ev.type === 'wallet_not_found') {
+          errors.push({
+            lineNumber,
+            rawLine: lineText,
+            reason: `Dompet @${ev.walletQuery} tidak ditemukan`,
+          });
+        } else if (ev.type === 'same_wallet_transfer') {
+          errors.push({
+            lineNumber,
+            rawLine: lineText,
+            reason: 'Dompet asal dan tujuan sama',
+          });
+        } else {
+          errors.push({
+            lineNumber,
+            rawLine: lineText,
+            reason: 'Format baris tidak dikenali sebagai transaksi',
+          });
+        }
+      } catch (err) {
+        errors.push({
+          lineNumber,
+          rawLine: lineText,
+          reason: err instanceof Error ? err.message : 'Gagal memproses baris',
+        });
+      }
+    }
+
+    if (items.length === 0 && errors.length === 0) {
+      return { kind: 'duplicate' };
+    }
+
+    const allWallets = await this.txService.getUserWallets(input.user.id);
+    const totalBalance = allWallets.reduce((s, w) => s + w.current_balance, 0);
+    const affectedWallets = allWallets.filter((w) =>
+      affectedWalletNames.has(w.name)
+    );
+
+    const textLines: string[] = [
+      `📦 *${items.length} catatan tersimpan, Bos:${errors.length > 0 ? ` (${errors.length} gagal)` : ''}*`,
+    ];
+
+    for (const item of items) {
+      const dateNote =
+        item.isBackdated && item.occurredAt
+          ? ` [${formatDateWIB(item.occurredAt, timeZone)}]`
+          : '';
+      textLines.push(`${item.lineNumber}. ${item.summaryText}${dateNote}`);
+    }
+
+    if (errors.length > 0) {
+      textLines.push('', '⚠️ *Baris Gagal:*');
+      for (const err of errors) {
+        textLines.push(`• Baris ${err.lineNumber} ("${err.rawLine}"): ${err.reason}`);
+      }
+    }
+
+    if (affectedWallets.length > 0) {
+      textLines.push('', '💳 *Saldo Dompet Terdampak:*');
+      for (const w of affectedWallets) {
+        textLines.push(`• ${w.name}: *${formatRupiah(w.current_balance)}*`);
+      }
+      textLines.push(`• Total Uang di Dompet: *${formatRupiah(totalBalance)}*`);
+    }
+
+    return {
+      kind: 'reply',
+      text: textLines.join('\n'),
+      transactionRecorded: false,
+      batchPrefix: items.length > 0 ? batchPrefix : undefined,
+      event: {
+        type: 'batch_recorded',
+        items,
+        errors,
+        affectedWallets,
+        totalBalance,
+        batchPrefix,
+      },
+    };
+  }
+
+  private async processSingleLine(
+    lineText: string,
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const timeZone = input.timeZone || input.user.timezone || 'Asia/Jakarta';
+    const parsed = parseMessage(lineText);
+
+    if (parsed.kind === 'command') {
+      return this.executeCommand(parsed.command, input);
+    }
+
+    if (parsed.kind === 'pay_debt') {
+      return this.handleDebtPaymentFromChat({
+        counterpartyQuery: parsed.counterpartyQuery,
+        direction: parsed.direction,
+        amount: parsed.amount,
+        walletSlug: parsed.walletSlug,
+        input,
+        allowLegacyReceivableFallback: parsed.direction === 'receivable',
+      });
+    }
+
+    if (parsed.kind === 'settle_receivable') {
+      return this.handleDebtPaymentFromChat({
+        counterpartyQuery: parsed.debtorQuery,
+        direction: 'receivable',
+        amount: parsed.amount,
+        walletSlug: parsed.walletSlug,
+        input,
+        allowLegacyReceivableFallback: true,
+      });
+    }
+
+    if (parsed.kind === 'reconcile') {
+      return this.proposeReconcileAdjustment(parsed, input);
+    }
+
+    if (parsed.kind === 'transfer') {
+      const { wallet: fromWallet, availableWallets } =
+        await this.txService.resolveWallet(input.user, parsed.fromWalletSlug);
+
+      if (!fromWallet) {
+        return {
+          kind: 'reply',
+          text: formatWalletNotFoundReply(
+            parsed.fromWalletSlug,
+            availableWallets
+          ),
+          transactionRecorded: false,
+          event: {
+            type: 'wallet_not_found',
+            walletQuery: parsed.fromWalletSlug,
+            availableWallets,
+          },
+        };
+      }
+
+      const { wallet: toWallet } = await this.txService.resolveWallet(
+        input.user,
+        parsed.toWalletSlug
+      );
+
+      if (!toWallet) {
+        return {
+          kind: 'reply',
+          text: formatWalletNotFoundReply(
+            parsed.toWalletSlug,
+            availableWallets
+          ),
+          transactionRecorded: false,
+          event: {
+            type: 'wallet_not_found',
+            walletQuery: parsed.toWalletSlug,
+            availableWallets,
+          },
+        };
+      }
+
+      if (fromWallet.id === toWallet.id) {
+        return {
+          kind: 'reply',
+          text: '⚠️ Dompet asal dan tujuan transfer tidak boleh sama.',
+          transactionRecorded: false,
+          event: { type: 'same_wallet_transfer' },
+        };
+      }
+
+      const transferResult = await this.txService.transferBetweenWallets({
+        userId: input.user.id,
+        fromWalletId: fromWallet.id,
+        toWalletId: toWallet.id,
+        amount: parsed.amount,
+        adminFee: parsed.adminFee,
+        description: `Transfer ${fromWallet.name} -> ${toWallet.name}`,
+        source: input.source,
+        externalMessageId: input.externalMessageId,
+        transactionDate: parsed.occurredAt ?? null,
+      });
+
+      if (transferResult.duplicate) {
+        return { kind: 'duplicate' };
+      }
+
+      const occurredAt = parsed.occurredAt
+        ? new Date(parsed.occurredAt)
+        : new Date();
+
+      return {
+        kind: 'reply',
+        text: formatTransferReply(transferResult, timeZone),
+        transactionRecorded: false,
+        event: {
+          type: 'transfer_recorded',
+          result: transferResult,
+          occurredAt,
+          isBackdated: Boolean(parsed.isBackdated),
+        },
+      };
+    }
+
+    if (parsed.kind === 'transaction') {
+      const { wallet, availableWallets } = await this.txService.resolveWallet(
+        input.user,
+        parsed.walletSlug
+      );
+
+      if (!wallet) {
+        if (parsed.walletSlug) {
+          return {
+            kind: 'reply',
+            text: formatWalletNotFoundReply(parsed.walletSlug, availableWallets),
+            transactionRecorded: false,
+            event: {
+              type: 'wallet_not_found',
+              walletQuery: parsed.walletSlug,
+              availableWallets,
+            },
+          };
+        }
+
+        return {
+          kind: 'reply',
+          text: '⚠️ Anda belum memiliki dompet aktif. Silakan tambahkan dompet terlebih dahulu.',
+          transactionRecorded: false,
+          event: { type: 'no_active_wallet' },
+        };
+      }
+
+      const rawCategory = await this.txService.resolveCategory(
+        input.user.id,
+        parsed.type,
+        parsed.type === 'expense' && parsed.categorySlug
+          ? normalizeExpenseCategory(parsed.categorySlug)
+          : parsed.categorySlug,
+        parsed.description
+      );
+      const canonicalCatName =
+        parsed.type === 'expense'
+          ? normalizeExpenseCategory(rawCategory.name)
+          : rawCategory.name;
+      const category =
+        canonicalCatName === rawCategory.name
+          ? rawCategory
+          : { ...rawCategory, name: canonicalCatName };
+
+      const rpcResult = await this.txService.recordTransaction({
+        userId: input.user.id,
+        walletId: wallet.id,
+        categoryId: category.id,
+        type: parsed.type,
+        amount: parsed.amount,
+        description: parsed.description,
+        source: input.source,
+        externalMessageId: input.externalMessageId,
+        transactionDate: parsed.occurredAt ?? null,
+      });
+
+      if (rpcResult.duplicate) {
+        return { kind: 'duplicate' };
+      }
+
+      const occurredAt = parsed.occurredAt
+        ? new Date(parsed.occurredAt)
+        : new Date();
+
+      const budgetWarnings =
+        parsed.type === 'expense'
+          ? await checkExpenseBudgetWarnings(
+              typeof this.txService.getSupabaseClient === 'function'
+                ? this.txService.getSupabaseClient()
+                : null,
+              input.user.id,
+              [category.name],
+              occurredAt.toISOString()
+            )
+          : [];
+
+      const baseReply = formatRecordReply({
+        type: parsed.type,
+        description: parsed.description,
+        amount: parsed.amount,
+        category,
+        rpcResult,
+        timeZone,
+        occurredAt,
+        isBackdated: Boolean(parsed.isBackdated),
+      });
+
+      const finalReply =
+        budgetWarnings.length > 0
+          ? `${baseReply}\n\n${budgetWarnings.join('\n')}`
+          : baseReply;
+
+      const resolvedWalletName = rpcResult.wallet_name ?? wallet.name;
+      const usedDefaultWallet = !parsed.walletSlug;
+      const txMeta: ChatTransactionMeta = {
+        transactionId: rpcResult.transaction_id,
+        type: parsed.type,
+        amount: parsed.amount,
+        description: parsed.description,
+        categoryId: category.id,
+        categoryName: category.name,
+        walletId: wallet.id,
+        walletName: resolvedWalletName,
+        transactionDate: rpcResult.transaction_date ?? occurredAt.toISOString(),
+        usedDefaultWallet,
+        ...(usedDefaultWallet
+          ? { warnings: [`Pakai dompet default: ${resolvedWalletName}`] }
+          : {}),
+      };
+
+      return {
+        kind: 'reply',
+        text: finalReply,
+        transactionId: rpcResult.transaction_id,
+        transactionRecorded: true,
+        txMeta,
+        event: {
+          type: 'transaction_recorded',
+          transactionId: rpcResult.transaction_id,
+          txType: parsed.type,
+          description: parsed.description,
+          amount: parsed.amount,
+          category,
+          walletName: resolvedWalletName,
+          walletBalance: rpcResult.wallet_balance ?? wallet.current_balance,
+          totalBalance: rpcResult.total_balance ?? wallet.current_balance,
+          occurredAt,
+          isBackdated: Boolean(parsed.isBackdated),
+        },
+      };
+    }
+
+    return {
+      kind: 'reply',
+      text: formatParseErrorReply(),
+      transactionRecorded: false,
+      event: { type: 'parse_error' },
+    };
+  }
+
+  private async handleDebtPaymentFromChat(params: {
+    counterpartyQuery: string;
+    direction: 'receivable' | 'payable';
+    amount: number | null;
+    walletSlug: string | null;
+    input: BotOrchestratorInput;
+    allowLegacyReceivableFallback: boolean;
+  }): Promise<BotOrchestratorResult> {
+    const {
+      counterpartyQuery,
+      direction,
+      amount,
+      walletSlug,
+      input,
+      allowLegacyReceivableFallback,
+    } = params;
+
+    const { wallet, availableWallets } = await this.txService.resolveWallet(
+      input.user,
+      walletSlug
+    );
+    if (!wallet) {
+      if (walletSlug) {
+        return {
+          kind: 'reply',
+          text: formatWalletNotFoundReply(walletSlug, availableWallets),
+          transactionRecorded: false,
+          event: {
+            type: 'wallet_not_found',
+            walletQuery: walletSlug,
+            availableWallets,
+          },
+        };
+      }
+      return {
+        kind: 'reply',
+        text: '⚠️ Anda belum memiliki dompet aktif. Silakan tambahkan dompet terlebih dahulu.',
+        transactionRecorded: false,
+        event: { type: 'no_active_wallet' },
+      };
+    }
+
+    const supabase =
+      typeof this.txService.getSupabaseClient === 'function'
+        ? this.txService.getSupabaseClient()
+        : typeof this.txService.getClient === 'function'
+          ? this.txService.getClient()
+          : null;
+
+    let debtResult = null;
+    if (supabase && typeof supabase.from === 'function') {
+      try {
+        debtResult = await settleDebtByCounterparty(supabase, input.user.id, {
+          counterpartyQuery,
+          direction,
+          amount,
+          walletId: wallet.id,
+          walletName: wallet.name,
+          idempotencyKey: input.externalMessageId,
+        });
+      } catch (err) {
+        if (!allowLegacyReceivableFallback) {
+          throw err;
+        }
+      }
+    }
+
+    if (debtResult && debtResult.ok) {
+      const isReceivable = debtResult.direction === 'receivable';
+      const dirTitle = isReceivable
+        ? debtResult.isFullyPaid
+          ? '✅ Pelunasan Dipinjam Teman (Lunas)'
+          : '✅ Cicilan Dipinjam Teman Tercatat'
+        : debtResult.isFullyPaid
+          ? '✅ Pelunasan Utangku (Lunas)'
+          : '✅ Cicilan Utangku Tercatat';
+      const sign = isReceivable ? '+' : '-';
+      const statusLabel = debtResult.isFullyPaid
+        ? 'Lunas Sepenuhnya 🎉'
+        : `Masih ada sisa ${formatRupiah(debtResult.remainingTotalAfter)}`;
+
+      const lines = [
+        dirTitle,
+        `• Nama: *${debtResult.counterpartyName}*`,
+        `• Nominal Dibayar: *${sign}${formatRupiah(debtResult.paidAmount)}*`,
+        `• Dompet: ${debtResult.walletName} (Saldo terbaru: *${formatRupiah(debtResult.updatedWalletBalance)}*)`,
+        `• Sisa Pinjaman: *${formatRupiah(debtResult.remainingTotalAfter)}*`,
+        `• Status: ${statusLabel}`,
+      ];
+      const text = lines.join('\n');
+      return {
+        kind: 'reply',
+        text,
+        htmlText: text.replace(/\*/g, ''),
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: text.replace(/\*/g, '') },
+      };
+    }
+
+    // Only fall back to legacy `receivables` table when not found in `debts` (split-bill talangan)
+    if (
+      allowLegacyReceivableFallback &&
+      (!debtResult || debtResult.code === 'NOT_FOUND') &&
+      typeof this.txService.settleReceivable === 'function'
+    ) {
+      const legacyRes = await this.txService.settleReceivable({
+        userId: input.user.id,
+        debtorQuery: counterpartyQuery,
+        amount,
+        walletId: walletSlug ? wallet.id : null,
+        externalMessageId: input.externalMessageId,
+      });
+
+      if (legacyRes.duplicate) {
+        return { kind: 'duplicate' };
+      }
+
+      if (legacyRes.settled) {
+        return {
+          kind: 'reply',
+          text: `✅ Pelunasan piutang ${legacyRes.debtor_name} sebesar ${formatRupiah(legacyRes.paid_amount ?? 0)} masuk ke ${legacyRes.wallet_name}.`,
+          transactionRecorded: false,
+          event: { type: 'receivable_settled', result: legacyRes },
+        };
+      }
+
+      if (!debtResult) {
+        return {
+          kind: 'reply',
+          text: `ℹ️ ${legacyRes.message ?? 'Piutang tidak ditemukan.'}`,
+          transactionRecorded: false,
+          event: { type: 'receivable_settled', result: legacyRes },
+        };
+      }
+    }
+
+    const failMsg =
+      debtResult && !debtResult.ok
+        ? debtResult.message
+        : `Tidak ditemukan pinjaman aktif atas nama "${counterpartyQuery}".`;
+
+    return {
+      kind: 'reply',
+      text: `⚠️ ${failMsg}`,
+      htmlText: `⚠️ ${failMsg}`,
+      transactionRecorded: false,
+      event: { type: 'agent_reply', htmlText: `⚠️ ${failMsg}` },
+    };
+  }
+
+  private async executeCommand(
+    command: BotCommand,
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const nick = input.env?.USER_NICKNAME || 'Bos';
+
+    switch (command) {
+      case 'help':
+        return {
+          kind: 'reply',
+          text: formatHelpReply(),
+          transactionRecorded: false,
+          event: { type: 'help' },
+        };
+
+      case 'reset':
+        await resetUserSession(this.txService.getClient(), input.user.id);
+        return {
+          kind: 'reply',
+          text: `🧹 Memori obrolan sudah dibersihkan, ${nick}. Ada yang bisa dibantu?`,
+          transactionRecorded: false,
+          event: { type: 'reset_history' },
+        };
+
+      case 'undo': {
+        const result = await this.txService.undoLastTransaction(input.user.id);
+        return {
+          kind: 'reply',
+          text: formatUndoReply(result),
+          transactionRecorded: false,
+          event: { type: 'undo', result },
+        };
+      }
+
+      case 'saldo': {
+        const wallets = await this.txService.getUserWallets(input.user.id);
+        return {
+          kind: 'reply',
+          text: formatBalanceReply(wallets),
+          transactionRecorded: false,
+          event: { type: 'balance', wallets },
+        };
+      }
+
+      case 'hari ini': {
+        const summary = await this.txService.getPeriodSummary(
+          input.user.id,
+          'today'
+        );
+        return {
+          kind: 'reply',
+          text: formatSummaryReply('today', summary),
+          transactionRecorded: false,
+          event: { type: 'summary', period: 'today', summary },
+        };
+      }
+
+      case 'bulan ini': {
+        const summary = await this.txService.getPeriodSummary(
+          input.user.id,
+          'month'
+        );
+        return {
+          kind: 'reply',
+          text: formatSummaryReply('month', summary),
+          transactionRecorded: false,
+          event: { type: 'summary', period: 'month', summary },
+        };
+      }
+
+      case 'piutang': {
+        const receivables = await this.txService.listUnpaidReceivables(
+          input.user.id
+        );
+
+        let payablesList: Array<{
+          counterpartyName: string;
+          remainingAmount: number;
+          dueDate: string | null;
+        }> = [];
+        let receivablesFromDebts: Array<{
+          id: string;
+          counterpartyName: string;
+          remainingAmount: number;
+          dueDate: string | null;
+          note: string | null;
+        }> = [];
+
+        if (typeof this.txService.getSupabaseClient === 'function') {
+          try {
+            const debtRes = await listDebts(
+              this.txService.getSupabaseClient(),
+              input.user.id,
+              { direction: 'all', status: 'active' }
+            );
+            payablesList = debtRes.debts
+              .filter((d) => d.direction === 'payable')
+              .map((d) => ({
+                counterpartyName: d.counterpartyName,
+                remainingAmount: d.remainingAmount,
+                dueDate: d.dueDate,
+              }));
+            receivablesFromDebts = debtRes.debts
+              .filter((d) => d.direction === 'receivable')
+              .map((d) => ({
+                id: d.id,
+                counterpartyName: d.counterpartyName,
+                remainingAmount: d.remainingAmount,
+                dueDate: d.dueDate,
+                note: d.note,
+              }));
+          } catch {
+            // Fail-open to legacy receivables if debts table is unavailable
+          }
+        }
+
+        const existingDebtIds = new Set(receivablesFromDebts.map((d) => d.id));
+        const combinedReceivables = [
+          ...receivablesFromDebts.map((d) => ({
+            name: d.counterpartyName,
+            owed: d.remainingAmount,
+            extra: d.dueDate ? `jt ${d.dueDate}` : d.note ?? '',
+          })),
+          ...receivables
+            .filter((r) => !existingDebtIds.has(r.id))
+            .map((r) => ({
+              name: r.debtor_name,
+              owed: Math.max(0, Number(r.total_amount) - Number(r.paid_amount)),
+              extra: r.merchant,
+            })),
+        ];
+
+        const totalPayable = payablesList.reduce(
+          (s, p) => s + p.remainingAmount,
+          0
+        );
+        const totalReceivable = combinedReceivables.reduce(
+          (s, r) => s + r.owed,
+          0
+        );
+
+        if (payablesList.length === 0 && combinedReceivables.length === 0) {
+          return {
+            kind: 'reply',
+            text: '✅ Tidak ada catatan pinjaman aktif saat ini.',
+            transactionRecorded: false,
+            event: { type: 'receivables_list', receivables },
+          };
+        }
+
+        const sections: string[] = [];
+        if (payablesList.length > 0) {
+          sections.push(
+            `💸 *Harus Kubayar (Utangku):* Total ${formatRupiah(totalPayable)}`,
+            ...payablesList.map(
+              (p, i) =>
+                `${i + 1}. ${p.counterpartyName}: ${formatRupiah(p.remainingAmount)}${p.dueDate ? ` (jt ${p.dueDate})` : ''}`
+            )
+          );
+        }
+        if (combinedReceivables.length > 0) {
+          if (sections.length > 0) sections.push('');
+          sections.push(
+            `📒 *Uangku di Teman (Dipinjam Teman):* Total ${formatRupiah(totalReceivable)}`,
+            ...combinedReceivables.map(
+              (r, i) =>
+                `${i + 1}. ${r.name}: ${formatRupiah(r.owed)}${r.extra ? ` (${r.extra})` : ''}`
+            )
+          );
+        }
+
+        return {
+          kind: 'reply',
+          text: sections.join('\n'),
+          transactionRecorded: false,
+          event: { type: 'receivables_list', receivables },
+        };
+      }
+    }
+  }
+
+  private async proposeReconcileAdjustment(
+    parsed: {
+      walletSlug: string;
+      targetBalance: number;
+      mode?: 'absolute' | 'relative_add' | 'relative_subtract';
+    },
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const mode = parsed.mode ?? 'absolute';
+    const isAllWallets = /^(?:semua|all|seluruh)$/i.test(parsed.walletSlug);
+    const targets: Array<{ wallet: WalletRecord; targetBalance: number }> = [];
+
+    const computeTarget = (currentBalance: number): number => {
+      if (mode === 'relative_add') return currentBalance + parsed.targetBalance;
+      if (mode === 'relative_subtract') return currentBalance - parsed.targetBalance;
+      return parsed.targetBalance;
+    };
+
+    if (isAllWallets) {
+      const wallets = await this.txService.getUserWallets(input.user.id);
+      if (wallets.length === 0) {
+        return {
+          kind: 'reply',
+          text: '⚠️ Belum ada dompet aktif, Bos.',
+          transactionRecorded: false,
+          event: { type: 'no_active_wallet' },
+        };
+      }
+      for (const w of wallets) {
+        targets.push({ wallet: w, targetBalance: computeTarget(w.current_balance) });
+      }
+    } else {
+      const { wallet, availableWallets } = await this.txService.resolveWallet(
+        input.user,
+        parsed.walletSlug
+      );
+
+      if (!wallet) {
+        return {
+          kind: 'reply',
+          text: formatWalletNotFoundReply(parsed.walletSlug, availableWallets),
+          transactionRecorded: false,
+          event: {
+            type: 'wallet_not_found',
+            walletQuery: parsed.walletSlug,
+            availableWallets,
+          },
+        };
+      }
+      targets.push({ wallet, targetBalance: computeTarget(wallet.current_balance) });
+    }
+
+    const proposal = await createPendingBalanceAdjustment({
+      supabase: this.txService.getClient(),
+      userId: input.user.id,
+      targets,
+    });
+
+    if (proposal.kind === 'unchanged') {
+      return {
+        kind: 'reply',
+        text: proposal.plainText,
+        htmlText: proposal.htmlText,
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: proposal.htmlText },
+      };
+    }
+
+    return {
+      kind: 'reply',
+      text: proposal.plainText,
+      htmlText: proposal.htmlText,
+      replyMarkup: proposal.telegramMarkup,
+      webButtons: proposal.webButtons,
+      transactionRecorded: false,
+      event: { type: 'agent_reply', htmlText: proposal.htmlText },
+    };
+  }
+
+  private async handleLiveBalanceQuery(
+    query: NaturalBalanceQuery,
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const wallets = await this.txService.getUserWallets(input.user.id);
+    const nick = input.env?.USER_NICKNAME || 'Bos';
+    const timeZone = input.timeZone ?? 'Asia/Jakarta';
+
+    if (wallets.length === 0) {
+      const msg = `👛 Belum ada dompet aktif terdaftar, ${nick}.`;
+      return {
+        kind: 'reply',
+        text: msg,
+        htmlText: msg,
+        transactionRecorded: false,
+        event: { type: 'balance', wallets: [] },
+      };
+    }
+
+    const totalBalance = wallets.reduce(
+      (sum, w) => sum + Number(w.current_balance || 0),
+      0
+    );
+
+    const findMatchingWallet = (walletQuery: string | null): WalletRecord | null => {
+      if (!walletQuery) return null;
+      const norm = walletQuery.trim().toLowerCase();
+      const alias = resolveWalletAlias(norm, true) ?? norm;
+      return (
+        wallets.find(
+          (w) =>
+            w.slug.toLowerCase() === alias ||
+            w.slug.toLowerCase() === norm ||
+            w.name.toLowerCase() === norm
+        ) ??
+        wallets.find(
+          (w) =>
+            w.name.toLowerCase().includes(norm) ||
+            w.slug.toLowerCase().includes(alias)
+        ) ??
+        null
+      );
+    };
+
+    if (query.kind === 'balance_challenge') {
+      const targetWallet = findMatchingWallet(query.walletQuery);
+      if (query.walletQuery && !targetWallet) {
+        const list = wallets
+          .map((w) => `• ${w.name}: ${formatRupiah(w.current_balance)}`)
+          .join('\n');
+        const text = [
+          `⚠️ Dompet "${query.walletQuery}" tidak ditemukan di daftar dompet aktif, ${nick}.`,
+          'Saldo dompet live saat ini:',
+          list,
+          `Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)}`,
+        ].join('\n');
+        return {
+          kind: 'reply',
+          text,
+          htmlText: text,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: text },
+        };
+      }
+
+      const subjectName = targetWallet ? targetWallet.name : 'total seluruh dompet aktif';
+      const liveAmount = targetWallet ? targetWallet.current_balance : totalBalance;
+
+      if (Math.round(query.claimedAmount) === Math.round(liveAmount)) {
+        const reconciledNote = targetWallet?.last_reconciled_at
+          ? `\n• Terakhir dicocokkan: ${formatDateTimeWIB(targetWallet.last_reconciled_at, timeZone)} WIB`
+          : '';
+        const text = `✅ Betul ${nick}, saldo ${subjectName} di database Monetra saat ini memang ${formatRupiah(liveAmount)}.${reconciledNote}`;
+        return {
+          kind: 'reply',
+          text,
+          htmlText: text,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: text },
+        };
+      }
+
+      const reconcileHint = targetWallet
+        ? `Jika saldo asli ${targetWallet.name} memang ${formatRupiah(query.claimedAmount)}, ${nick} bisa ketik "saldo ${targetWallet.name.toLowerCase()} aslinya ${query.claimedAmount}" atau gunakan menu Audit / Cocokkan Saldo.`
+        : `Jika ada selisih dengan saldo nyata, ${nick} bisa cek lewat menu Audit / Cocokkan Saldo.`;
+      const text = [
+        `ℹ️ Saldo ${subjectName} di database Monetra saat ini tercatat ${formatRupiah(liveAmount)} (bukan ${formatRupiah(query.claimedAmount)}).`,
+        reconcileHint,
+      ].join('\n');
+      return {
+        kind: 'reply',
+        text,
+        htmlText: text,
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: text },
+      };
+    }
+
+    // Pure live balance query
+    if (!query.walletQuery) {
+      return {
+        kind: 'reply',
+        text: formatBalanceReply(wallets),
+        transactionRecorded: false,
+        event: { type: 'balance', wallets },
+      };
+    }
+
+    const matched = findMatchingWallet(query.walletQuery);
+    if (!matched) {
+      const list = wallets
+        .map((w) => `• ${w.name}: ${formatRupiah(w.current_balance)}`)
+        .join('\n');
+      const text = [
+        `⚠️ Dompet "${query.walletQuery}" tidak ditemukan, ${nick}. Ini saldo dompet aktif saat ini:`,
+        list,
+        `Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)}`,
+      ].join('\n');
+      return {
+        kind: 'reply',
+        text,
+        htmlText: text,
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: text },
+      };
+    }
+
+    const lines = [
+      `👛 Saldo ${matched.name} saat ini, ${nick}: ${formatRupiah(matched.current_balance)}`,
+    ];
+    if (matched.last_reconciled_at) {
+      lines.push(
+        `• Terakhir dicocokkan: ${formatDateTimeWIB(matched.last_reconciled_at, timeZone)} WIB`
+      );
+    }
+    lines.push(`• Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)}`);
+
+    const text = lines.join('\n');
+    return {
+      kind: 'reply',
+      text,
+      htmlText: text,
+      transactionRecorded: false,
+      event: { type: 'agent_reply', htmlText: text },
+    };
+  }
+}
+
+function mapTelegramMarkupToWebButtons(
+  markup?: TelegramReplyMarkup
+): WebChatButton[] | undefined {
+  if (!markup) return undefined;
+  const buttons: WebChatButton[] = [];
+  for (const btn of markup.inline_keyboard.flat()) {
+    const [prefix, payload] = btn.callback_data.split(':');
+    if (prefix === 'undo' && payload) {
+      buttons.push({ label: btn.text, action: 'tx_undo', payload });
+    } else if (prefix === 'ub' && payload) {
+      buttons.push({ label: btn.text, action: 'batch_undo', payload });
+    } else if (prefix === 'rss' && payload) {
+      buttons.push({ label: btn.text, action: 'split_self', payload });
+    } else if (prefix === 'rst' && payload) {
+      buttons.push({ label: btn.text, action: 'split_talangan', payload });
+    } else if (prefix === 'rx' && payload) {
+      buttons.push({ label: btn.text, action: 'receipt_cancel', payload });
+    } else if (prefix === 'bal_ok' && payload) {
+      buttons.push({
+        label: btn.text,
+        action: 'confirm_balance_adjustment',
+        payload,
+      });
+    } else if (prefix === 'bal_no' && payload) {
+      buttons.push({
+        label: btn.text,
+        action: 'cancel_balance_adjustment',
+        payload,
+      });
+    } else if (prefix === 'debt_del' && payload) {
+      buttons.push({
+        label: btn.text,
+        action: 'debt_delete',
+        payload,
+      });
+    }
+  }
+  return buttons.length > 0 ? buttons : undefined;
+}
+
+const CONVERSATIONAL_OR_AMBIGUOUS_CUES =
+  /\b(?:ralat|ubah|ganti|edit|koreksi|hapus|batal|yang\s+tadi|barusan|sebelumnya|kemarin\s+yang|bagi\s*rata|dibagi|split|patungan|talang|talangan|utang|hutang|piutang|pinjam|berapa|apa|kenapa|siapa|gimana)\b|\?/i;
+
+function isSafeDirectTransactionFastPath(
+  trimmedText: string,
+  parsed: ParsedMessage
+): boolean {
+  if (!trimmedText || trimmedText.includes('\n')) return false;
+  if (parsed.kind !== 'transaction' && parsed.kind !== 'transfer') return false;
+  if (parsed.kind === 'transaction') {
+    if (countMonetaryAmountTokens(trimmedText) > 1) return false;
+    if (splitMultiItemTransactionLines(trimmedText).length > 1) return false;
+  }
+  if (CONVERSATIONAL_OR_AMBIGUOUS_CUES.test(trimmedText)) return false;
+  if (
+    parsed.kind === 'transaction' &&
+    parsed.type === 'expense' &&
+    !trimmedText.startsWith('+')
+  ) {
+    if (hasNonExpenseIntentKeywords(trimmedText)) {
+      return false;
+    }
+    const descriptionWordCount = parsed.description
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+    if (descriptionWordCount > 2) {
+      return false;
+    }
+  }
+  return true;
+}

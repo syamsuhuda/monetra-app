@@ -1,0 +1,26 @@
+# Copy this file to .dev.vars for local development with `wrangler dev`
+# NEVER commit .dev.vars to version control
+
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+
+# --- WhatsApp Cloud API (Opsional jika hanya menggunakan Telegram) ---
+META_WHATSAPP_TOKEN=your-meta-permanent-or-temp-access-token
+META_PHONE_NUMBER_ID=your-whatsapp-phone-number-id
+META_VERIFY_TOKEN=your-custom-verify-token
+META_APP_SECRET=your-meta-app-secret
+ALLOWED_WA_NUMBERS=6281234567890
+
+# --- Telegram Bot API ---
+TELEGRAM_BOT_TOKEN=123456789:your-telegram-bot-token
+TELEGRAM_WEBHOOK_SECRET=your-random-telegram-webhook-secret
+ALLOWED_TELEGRAM_IDS=123456789
+
+# --- AI Provider (Scan Struk & AI Agent) ---
+AI_API_KEY=your-ai-provider-api-key
+
+# --- Monetra Web PWA Auth ---
+APP_ACCESS_PIN=123456
+APP_AUTH_SECRET=your-long-random-hmac-auth-secret
+# Opsional: isi UUID user dari public.users jika lebih dari 1 user
+APP_USER_ID=

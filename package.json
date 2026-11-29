@@ -1,0 +1,29 @@
+{
+  "name": "monetra-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Monetra — AI-powered personal finance PWA and Telegram assistant on Cloudflare Workers, Hono, and Supabase",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build:web": "npm --prefix web run build",
+    "deploy": "npm run build:web && npx wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test:backend": "vitest run",
+    "test:web": "npm --prefix web run test",
+    "test": "npm run test:backend && npm run test:web",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^14.1.0",
+    "@supabase/supabase-js": "^2.119.2",
+    "hono": "^4.7.4",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261120.1",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7",
+    "wrangler": "^4.165.0"
+  }
+}
