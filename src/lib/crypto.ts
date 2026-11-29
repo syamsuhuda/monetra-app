@@ -31,6 +31,24 @@ export function timingSafeEqualStrings(
   return timingSafeEqual(encoder.encode(a), encoder.encode(b));
 }
 
+async function computeHmacSha256(
+  secret: string,
+  payload: ArrayBuffer | string
+): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+
+  const payloadBytes =
+    typeof payload === 'string' ? encoder.encode(payload) : payload;
+  const expectedBuffer = await crypto.subtle.sign('HMAC', key, payloadBytes);
+  return new Uint8Array(expectedBuffer);
+}
+
 /**
  * Verifies Meta's `X-Hub-Signature-256` header (`sha256=<hex>`) against the raw request body
  * using Web Crypto API (`crypto.subtle`) and constant-time comparison.
@@ -49,18 +67,31 @@ export async function verifyMetaSignature(
   const providedBytes = hexToBytes(providedHex);
   if (!providedBytes) return false;
 
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(appSecret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
+  const expectedBytes = await computeHmacSha256(appSecret, rawBody);
+  return timingSafeEqual(providedBytes, expectedBytes);
+}
+
+/**
+ * Verifies self-hosted WA gateway HMAC-SHA256 signature (`X-WA-Gateway-Signature`).
+ * Expects lowercase hex digest of `"${timestamp}.${rawBody}"` compared in constant time.
+ */
+export async function verifyWaGatewaySignature(
+  timestamp: string | null | undefined,
+  rawBody: string,
+  signatureHeader: string | null | undefined,
+  secret: string | undefined
+): Promise<boolean> {
+  if (!timestamp || !signatureHeader || !secret) return false;
+
+  const trimmedSig = signatureHeader.trim();
+  if (!/^[0-9a-f]{64}$/.test(trimmedSig)) return false;
+
+  const providedBytes = hexToBytes(trimmedSig);
+  if (!providedBytes) return false;
+
+  const expectedBytes = await computeHmacSha256(
+    secret,
+    `${timestamp}.${rawBody}`
   );
-
-  const payloadBytes =
-    typeof rawBody === 'string' ? encoder.encode(rawBody) : rawBody;
-  const expectedBuffer = await crypto.subtle.sign('HMAC', key, payloadBytes);
-  const expectedBytes = new Uint8Array(expectedBuffer);
-
   return timingSafeEqual(providedBytes, expectedBytes);
 }
