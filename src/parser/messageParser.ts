@@ -91,7 +91,7 @@ const PASSIVE_RECEIVE_VERB_REGEX =
   /\bdi(kasih|beri|kirim|transfer|tf|bayar|balikin|kembalikan|cairin|cairkan|terima|dapat|traktir)\w*\b/i;
 
 const NON_EXPENSE_INTENT_REGEX =
-  /\b(?:saldo|dompet|rekening|rekonsiliasi|koreksi|revisi|sesuaikan|atur|set|ubah|ganti|reset|tambah|tambahkan|nambah|isi|topup|top\s+up|masuk|pemasukan|terima|dapat|dapet|sangu|uang\s+saku|uang\s+jajan|gaji|gajian|bonus|hadiah|thr|angpao|honor|komisi|dividen|beasiswa|refund|cashback|jual|cair|kiriman|transferan|ortu|orang\s+tua|dari|oleh|kurangi|kurangin|potong|transfer|tf|pindah|kirim|tarik|setor|utang|hutang|piutang|pinjaman|pinjam|talang|talangi|cicil|lunasi|bayar\s+utang|bayar\s+hutang|ngasih|kasih|memberi|budget|anggaran|berapa|gimana|bagaimana|kenapa|apakah|tolong|coba|ralat|maksudnya|maksudku|harusnya|seharusnya)\b|\bsalah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik)\b|\bitu\s+(?:pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b/i;
+  /\b(?:saldo|dompet|rekening|rekonsiliasi|koreksi|revisi|sesuaikan|atur|set|ubah|ganti|reset|tambah|tambahkan|nambah|isi|topup|top\s+up|masuk|pemasukan|terima|dapat|dapet|sangu|uang\s+saku|uang\s+jajan|gaji|gajian|bonus|hadiah|thr|angpao|honor|komisi|dividen|beasiswa|refund|cashback|jual|cair|kiriman|transferan|ortu|orang\s+tua|dari|oleh|kurangi|kurangin|potong|transfer|tf|pindah|kirim|tarik|setor|utang|hutang|piutang|pinjaman|pinjam|talang|talangi|cicil|lunasi|bayar\s+utang|bayar\s+hutang|ngasih|kasih|memberi|budget|anggaran|berapa|gimana|bagaimana|kenapa|apakah|tolong|coba|ralat|maksud|maksudnya|maksudku|harusnya|seharusnya)\b|\bsalah\b|\bitu\s+(?:pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b/i;
 
 export function hasNonExpenseIntentKeywords(text: string): boolean {
   if (text.includes('?')) return true;

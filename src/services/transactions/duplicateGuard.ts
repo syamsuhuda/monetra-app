@@ -69,7 +69,7 @@ export async function findRecentDuplicateTransaction(params: {
   try {
     let query = supabase
       .from('transactions')
-      .select('id, amount, description, category_id, created_at, wallets(name)')
+      .select('id, amount, description, wallet_id, category_id, created_at')
       .eq('user_id', userId)
       .eq('type', type)
       .eq('amount', amount);
@@ -90,6 +90,7 @@ export async function findRecentDuplicateTransaction(params: {
       id: string;
       amount: number;
       description: string;
+      wallet_id?: string | null;
       category_id?: string | null;
       created_at: string;
       wallets?: { name?: string } | Array<{ name?: string }> | null;
@@ -108,13 +109,25 @@ export async function findRecentDuplicateTransaction(params: {
         const walletJoined = Array.isArray(row.wallets)
           ? row.wallets[0]
           : row.wallets;
+        let resolvedWalletName = walletJoined?.name;
+        if (!resolvedWalletName && row.wallet_id) {
+          const wRes = await Promise.resolve(
+            supabase
+              .from('wallets')
+              .select('name')
+              .eq('id', row.wallet_id)
+              .eq('user_id', userId)
+              .maybeSingle()
+          ).catch(() => null);
+          resolvedWalletName = (wRes?.data as { name?: string } | null)?.name;
+        }
         const { date, time } = formatWibDateAndTime(row.created_at);
         const createdAtWib = date && time ? `${date} ${time} WIB` : row.created_at;
         return {
           id: row.id,
           amount: Number(row.amount),
           description: row.description,
-          walletName: walletJoined?.name ?? walletNameFallback,
+          walletName: resolvedWalletName ?? walletNameFallback,
           createdAtWib,
         };
       }

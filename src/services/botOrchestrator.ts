@@ -278,6 +278,7 @@ export class BotOrchestrator {
 
     // 3. Full AI Agent routing (with automatic fallback to local parser)
     let aiTransientUnavailable = false;
+    let aiExecutionError = false;
     if (input.env?.AI_API_KEY) {
       const agentRes = await runAiAgent({
         env: {
@@ -330,6 +331,12 @@ export class BotOrchestrator {
 
       if (agentRes.transientUnavailable) {
         aiTransientUnavailable = true;
+      } else if (
+        agentRes.executionError ||
+        agentRes.reason === 'exception' ||
+        agentRes.reason === 'max_iterations'
+      ) {
+        aiExecutionError = true;
       }
     }
 
@@ -434,16 +441,25 @@ export class BotOrchestrator {
     }
 
     const singleRes = await this.processSingleLine(targetLine, input);
-    if (
-      aiTransientUnavailable &&
-      singleRes.kind === 'reply' &&
-      singleRes.event.type === 'parse_error'
-    ) {
-      return {
-        ...singleRes,
-        text: AI_UPSTREAM_BUSY_MESSAGE,
-        aiUnavailable: true,
-      };
+    if (singleRes.kind === 'reply' && singleRes.event.type === 'parse_error') {
+      if (aiTransientUnavailable) {
+        return {
+          ...singleRes,
+          text: AI_UPSTREAM_BUSY_MESSAGE,
+          aiUnavailable: true,
+        };
+      }
+      if (aiExecutionError || detectTransactionCorrectionIntent(trimmedText)) {
+        return {
+          ...singleRes,
+          text: AI_EXECUTION_ERROR_MESSAGE,
+          htmlText: escapeHtml(AI_EXECUTION_ERROR_MESSAGE),
+          event: {
+            type: 'agent_reply',
+            htmlText: escapeHtml(AI_EXECUTION_ERROR_MESSAGE),
+          },
+        };
+      }
     }
     return singleRes;
   }
@@ -1834,12 +1850,17 @@ function mapTelegramMarkupToWebButtons(
   return buttons.length > 0 ? buttons : undefined;
 }
 
+const AI_EXECUTION_ERROR_MESSAGE =
+  '⚠️ Maaf, gagal memproses perubahan transaksi barusan karena kendala teknis sementara. Saldo belum berubah, silakan coba kirim ulang atau gunakan tombol Edit.';
+
 function formatClarificationHtml(text: string): string {
-  return escapeHtml(text).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
+  return escapeHtml(text)
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
+    .replace(/\*([^*\n]+?)\*/g, '<b>$1</b>');
 }
 
 const CONVERSATIONAL_OR_AMBIGUOUS_CUES =
-  /\b(?:ralat|ubah|ganti|edit|koreksi|revisi|maksudnya|maksudku|harusnya|seharusnya|hapus|batal|yang\s+tadi|barusan|sebelumnya|kemarin\s+yang|bagi\s*rata|dibagi|split|patungan|talang|talangan|utang|hutang|piutang|pinjam|berapa|apa|kenapa|siapa|gimana)\b|\bsalah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik)\b|\bitu\s+(?:dari|pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b|\?/i;
+  /\b(?:ralat|ubah|ganti|edit|koreksi|revisi|maksud|maksudnya|maksudku|harusnya|seharusnya|hapus|batal|yang\s+tadi|barusan|sebelumnya|kemarin\s+yang|bagi\s*rata|dibagi|split|patungan|talang|talangan|utang|hutang|piutang|pinjam|berapa|apa|kenapa|siapa|gimana)\b|\bsalah\b|\bitu\s+(?:dari|pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b|\?/i;
 
 function isSafeDirectTransactionFastPath(
   trimmedText: string,
