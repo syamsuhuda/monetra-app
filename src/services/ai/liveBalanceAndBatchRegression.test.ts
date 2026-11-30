@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseNaturalBalanceQuery } from '../../parser/messageParser';
 import type { CategoryRecord, UserRecord, WalletRecord } from '../../types/domain';
 import { BotOrchestrator } from '../botOrchestrator';
@@ -229,7 +229,7 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
 
   it('3. Multi-Item Batch Expense (Rp8.350.000) succeeds across Rp9.980.000, Rp12.980.000, AND low Rp500.000 balance without false insufficient-balance rejection', async () => {
     const rawText =
-      'belanja sepatu 4 juta, makanan steak 300k, parfum 2 juta, beli keyboard 2 juta, chagee 50k';
+      'belanja sepatu 4 juta, makanan steak 300k, parfum 2 juta, beli keyboard 2 juta, chagee 50k pakai bca';
     const items = [
       { type: 'expense', description: 'Belanja sepatu', amount: 4_000_000, wallet_name: 'BCA', category: 'Belanja & Kebutuhan' },
       { type: 'expense', description: 'Makanan steak', amount: 300_000, wallet_name: 'BCA', category: 'Makanan & Minuman' },
@@ -300,7 +300,7 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
     vi.spyOn(chatHistoryService, 'getRecentReceiptMemories').mockResolvedValue([]);
 
     const repliedBatchText =
-      'belanja sepatu 4 juta, makanan steak 300k, parfum 2 juta, beli keyboard 2 juta, chagee 50k';
+      'belanja sepatu 4 juta, makanan steak 300k, parfum 2 juta, beli keyboard 2 juta, chagee 50k pakai bca';
     const replyTarget: chatHistoryService.ResolvedReplyTarget = {
       id: 'msg-old-1',
       role: 'user',
@@ -419,15 +419,16 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
     expect(orMessages[orMessages.length - 1]!.content).toContain('ulang lagi');
   });
 
-  it('5. End-to-end BotOrchestrator records 5 comma-decimal items (total Rp6.400.000) and NEVER hijacks as 1 item Rp50.000', async () => {
+  it('5. End-to-end BotOrchestrator records 5 comma-decimal items (total Rp6.400.000) when wallet is explicit and asks clarification when wallet omitted with >=2 wallets', async () => {
+    // 5a. Explicit wallet -> records all 5 comma-decimal items directly
     for (const rawInput of [
-      'belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k',
-      'saya belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k',
+      'belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k pakai bca',
+      'saya belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k bca',
     ]) {
       const { txService, recordedCalls } = makeMockTxService(WALLETS_LIVE);
       (txService as unknown as Record<string, unknown>).resolveWallet = vi.fn(
-        async () => ({
-          wallet: WALLETS_LIVE[0],
+        async (_u, slug: string | null) => ({
+          wallet: slug ? WALLETS_LIVE.find((w) => w.slug === slug) ?? null : WALLETS_LIVE[0],
           availableWallets: WALLETS_LIVE,
         })
       );
@@ -460,6 +461,29 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
         expect(res.event.type).toBe('batch_recorded');
         expect(res.text).toContain('5 catatan tersimpan');
       }
+    }
+
+    // 5b. Without wallet when >= 2 active wallets exist -> asks clarification (0 DB writes)
+    const { txService: ambigTxService, recordedCalls: ambigCalls } = makeMockTxService(WALLETS_LIVE);
+    (ambigTxService as unknown as Record<string, unknown>).resolveWallet = vi.fn(
+      async () => ({
+        wallet: WALLETS_LIVE[0],
+        availableWallets: WALLETS_LIVE,
+      })
+    );
+    const ambigOrch = new BotOrchestrator(ambigTxService);
+    const ambigRes = await ambigOrch.processMessage({
+      user: USER,
+      text: 'belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k',
+      source: 'web',
+      externalMessageId: 'web_decimal_batch_ambig',
+    });
+    expect(ambigCalls).toHaveLength(0);
+    expect(ambigRes.kind).toBe('reply');
+    if (ambigRes.kind === 'reply') {
+      expect(ambigRes.transactionRecorded).toBe(false);
+      expect(ambigRes.text).toContain('dompet mana');
+      expect(ambigRes.text).toContain('BCA, GoPay, Tunai');
     }
   });
 });

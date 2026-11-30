@@ -7,6 +7,7 @@ export {
   type FinancialQueryRow,
   FinancialQueryService,
   type FinancialQuerySummary,
+  type RecentContextTransactionItem,
   aggregateFinancialRows,
   computeWibQueryRange,
 } from './financialQueryService';

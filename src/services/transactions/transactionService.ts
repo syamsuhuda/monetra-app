@@ -28,6 +28,7 @@ import { CategoryService } from './categoryService';
 import {
   FinancialQueryService,
   type FinancialQuerySummary,
+  type RecentContextTransactionItem,
 } from './financialQueryService';
 import { ReceiptDraftService } from './receiptDraftService';
 import { WalletService } from './walletService';
@@ -703,5 +704,17 @@ export class TransactionService {
     }
   ): Promise<FinancialQuerySummary> {
     return this.financialQueryService.queryFinancialData(userId, params);
+  }
+
+  getRecentTransactionsForContext(
+    userId: string,
+    limit: number = 8,
+    lookbackHours: number = 24
+  ): Promise<RecentContextTransactionItem[]> {
+    return this.financialQueryService.getRecentTransactionsForContext(
+      userId,
+      limit,
+      lookbackHours
+    );
   }
 }

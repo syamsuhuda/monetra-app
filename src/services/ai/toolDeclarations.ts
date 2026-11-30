@@ -4,7 +4,7 @@ export const AI_AGENT_TOOLS = [
   {
     name: 'record_transactions',
     description:
-      'Mencatat 1 atau beberapa transaksi keuangan (pengeluaran, pemasukan, atau transfer antar dompet) sekaligus.',
+      'Mencatat 1 atau beberapa transaksi BARU (pengeluaran, pemasukan, atau transfer antar dompet). DILARANG memanggil tool ini jika: (1) user memiliki >= 2 dompet aktif dan belum menyebut dompet secara eksplisit (wajib tanya dompet dulu!), atau (2) user sedang mengoreksi/meralat transaksi yang sudah tercatat (wajib panggil update_transaction!).',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -381,6 +381,68 @@ export const AI_AGENT_TOOLS = [
         },
       },
       required: ['walletName', 'actualBalance'],
+    },
+  },
+  {
+    name: 'update_transaction',
+    description:
+      'Memperbarui/mengoreksi 1 transaksi yang SUDAH tercatat secara atomik (mengganti dompet, nominal, deskripsi, kategori, atau tipe) dengan drift = 0 tanpa membuat duplikat. WAJIB panggil tool ini (DILARANG memanggil record_transactions!) saat user mengoreksi atau meralat transaksi yang baru saja dicatat (misal "esteh itu dari dompet gopay", "salah dompet harusnya tunai", "bukan bca tapi gopay", "ralat nominal jadi 50rb").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        transaction_id: {
+          type: 'STRING',
+          description:
+            'UUID transaksi yang akan diubah (ambil persis dari daftar [TRANSAKSI TERBARU] atau hasil query_financial_data).',
+        },
+        wallet_name: {
+          type: 'STRING',
+          description:
+            'Opsional nama dompet baru yang benar dari daftar Dompet Aktif (misal "GoPay", "Tunai", "BCA").',
+        },
+        amount: {
+          type: 'NUMBER',
+          description: 'Opsional nominal baru dalam Rupiah LITERAL positif.',
+        },
+        description: {
+          type: 'STRING',
+          description: 'Opsional deskripsi/item baru.',
+        },
+        category: {
+          type: 'STRING',
+          enum: [...EXPENSE_CATEGORIES],
+          description: 'Opsional kategori pengeluaran kanonik baru.',
+        },
+        category_name: {
+          type: 'STRING',
+          description: 'Opsional nama kategori baru.',
+        },
+        type: {
+          type: 'STRING',
+          enum: ['expense', 'income'],
+          description: 'Opsional tipe baru (expense atau income).',
+        },
+      },
+      required: ['transaction_id'],
+    },
+  },
+  {
+    name: 'delete_transaction',
+    description:
+      'Menghapus/membatalkan 1 transaksi yang sudah tercatat secara atomik dan mengembalikan saldo dompetnya. Panggil tool ini saat user meminta membatalkan atau menghapus transaksi tertentu yang baru dicatat (misal "batalkan esteh tadi", "hapus transaksi barusan").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        transaction_id: {
+          type: 'STRING',
+          description: 'UUID transaksi yang akan dihapus (ambil dari [TRANSAKSI TERBARU] atau query_financial_data).',
+        },
+        reason: {
+          type: 'STRING',
+          description: 'Opsional alasan pembatalan.',
+        },
+      },
+      required: ['transaction_id'],
     },
   },
 ];

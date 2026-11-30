@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryRecord, UserRecord, WalletRecord } from '../../types/domain';
 import { AI_UPSTREAM_BUSY_MESSAGE } from './aiResilience';
 import { runAiAgent } from './agentOrchestrator';
@@ -121,10 +121,10 @@ describe('OpenAI-Compatible Fallback Adapter', () => {
     vi.unstubAllGlobals();
   });
 
-  it('converts all 15 Gemini AI_AGENT_TOOLS deterministically into lowercase OpenAI JSON Schema without losing required, enum, or nested items', () => {
-    expect(AI_AGENT_TOOLS).toHaveLength(15);
+  it('converts all 17 Gemini AI_AGENT_TOOLS deterministically into lowercase OpenAI JSON Schema without losing required, enum, or nested items', () => {
+    expect(AI_AGENT_TOOLS).toHaveLength(17);
     const converted = convertGeminiToolsToOpenAi(AI_AGENT_TOOLS);
-    expect(converted).toHaveLength(15);
+    expect(converted).toHaveLength(17);
 
     const reconcileTool = converted.find(
       (t) => t.function.name === 'prepare_wallet_reconciliation'

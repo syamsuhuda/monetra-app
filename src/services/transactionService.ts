@@ -4,6 +4,7 @@ export {
   type FinancialQueryRow,
   FinancialQueryService,
   type FinancialQuerySummary,
+  type RecentContextTransactionItem,
   ReceiptDraftService,
   TransactionService,
   WalletService,
