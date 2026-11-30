@@ -8,9 +8,10 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
-# Keep-alive cron every 3 days at 03:00 UTC (10:00 WIB) to prevent Supabase free-tier auto-pause
+# 1) "0 3 */3 * *": Keep-alive cron every 3 days at 03:00 UTC (10:00 WIB) to prevent Supabase free-tier auto-pause + prune expired idempotency keys
+# 2) "*/15 * * * *": WA Gateway Health Watchdog every 15 minutes
 [triggers]
-crons = ["0 3 */3 * *"]
+crons = ["0 3 */3 * *", "*/15 * * * *"]
 
 [vars]
 DEFAULT_TIMEZONE = "Asia/Jakarta"

@@ -61,7 +61,7 @@ monetra-app/
 │       ├── lib/         # api/ client, backupCrypto, excelReportBuilder, markdownLite
 │       └── utils/       # Kompresi gambar, idempotency key, formatter split bill
 ├── supabase/
-│   ├── migrations/      # 001_initial_schema.sql s.d. 035_escalating_pin_lockout.sql
+│   ├── migrations/      # 001_initial_schema.sql s.d. 037_wa_gateway_health_state.sql
 │   ├── scripts/         # Skrip seed & cleanup data dummy
 │   ├── tests/           # Skrip verifikasi SQL non-destruktif (028, 030 s.d. 035)
 │   ├── seed.sql         # Seed kategori & aturan awal
@@ -95,7 +95,7 @@ cp .dev.vars.example .dev.vars
 
 ### 3. Migrasi Database Supabase
 
-Jalankan seluruh file di `supabase/migrations/` secara berurutan di **Supabase Dashboard -> SQL Editor** (atau lewat Supabase CLI), mulai dari `001_initial_schema.sql` hingga `035_escalating_pin_lockout.sql`. Setelah migrasi selesai, jalankan `supabase/seed.sql` untuk mengisi kategori default dan aturan kategorisasi awal.
+Jalankan seluruh file di `supabase/migrations/` secara berurutan di **Supabase Dashboard -> SQL Editor** (atau lewat Supabase CLI), mulai dari `001_initial_schema.sql` hingga `037_wa_gateway_health_state.sql`. Setelah migrasi selesai, jalankan `supabase/seed.sql` untuk mengisi kategori default dan aturan kategorisasi awal.
 
 ### 4. Jalankan Server Lokal
 
@@ -139,7 +139,11 @@ Variabel publik berada di `[vars]` pada `wrangler.toml`, sedangkan credential se
 | `ALLOWED_WA_NUMBERS` | Opsional | Whitelist nomor WhatsApp pengirim (pisahkan dengan koma) |
 | `WA_GATEWAY_WEBHOOK_SECRET` | Opsional | Secret HMAC-SHA256 (>= 32 karakter) untuk webhook `tanda-wa-gateway` |
 | `ALLOWED_WA_PHONES` | Opsional | Whitelist nomor WA pengirim untuk gateway (`628...`, pisahkan dengan koma) |
-| `RESEND_API_KEY` | Opsional | API key Resend untuk kirim OTP reset PIN & alert intrusi email |
+| `WA_GATEWAY_HEALTH_URL` | Opsional | URL publik `GET /health` `tanda-wa-gateway` untuk mengaktifkan Health Watchdog (opt-in) |
+| `WA_WATCHDOG_FAIL_THRESHOLD` | Opsional | Jumlah gagal beruntun sebelum alert outage transient (default `"2"`, rentang `1–5`) |
+| `WA_WATCHDOG_ALERT_COOLDOWN_MINUTES` | Opsional | Jeda minimal pengingat saat masih down dalam menit (default `"180"`, rentang `15–1440`) |
+| `WA_WATCHDOG_TIMEOUT_MS` | Opsional | Timeout fetch `/health` dalam milidetik (default `"10000"`, rentang `3000–20000`) |
+| `RESEND_API_KEY` | Opsional | API key Resend untuk kirim OTP reset PIN & alert email |
 | `RECOVERY_EMAIL` | Opsional | Alamat email pemulihan default (sebelum diatur via UI) |
 | `EMAIL_FROM` | Opsional | Alamat pengirim email Resend |
 | `BOT_NAME` | Publik (`wrangler.toml`) | Nama tampilan bot (default `"Monetra"`) |
@@ -190,3 +194,4 @@ npx wrangler rollback
 - **Worker Production Name:** Field `name` di `wrangler.toml` sengaja dipertahankan (`"app"`) agar tetap terhubung ke Worker produksi aktif beserta secrets dan URL-nya.
 - **Backup Sebelum Update Besar:** Gunakan fitur unduh backup terenkripsi `.monetra-backup` dari menu Pengaturan sebelum menjalankan migrasi SQL baru atau pemulihan data di database produksi.
 - **Skrip Verifikasi SQL:** File di `supabase/tests/` (`028_verify_ledger_integrity.sql` dan `030` s.d. `035`) seluruhnya dibungkus blok `BEGIN; ... ROLLBACK;` sehingga aman dijalankan langsung di Supabase SQL Editor atau `psql` untuk memverifikasi integritas RPC dan constraint tanpa meninggalkan data uji.
+- **Health Watchdog Eksternal (`tanda-wa-gateway`):** Cron trigger `*/15 * * * *` di [wrangler.toml](wrangler.toml) memeriksa endpoint `WA_GATEWAY_HEALTH_URL` dengan state persisten di tabel `public.service_health_state` (anti-alert-fatigue cooldown, threshold gagal sementara, deteksi instan sesi logout/waiting_pair, serta notifikasi pemulihan ke Telegram & Email). Aktif secara opt-in saat `WA_GATEWAY_HEALTH_URL` diisi, sementara cron keep-alive Supabase `0 3 */3 * *` tetap berjalan terpisah.

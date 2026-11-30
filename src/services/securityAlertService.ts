@@ -413,7 +413,7 @@ async function resolveOwnerEmailSafe(
   return envEmail && envEmail.includes('@') ? envEmail : null;
 }
 
-async function dispatchMultiChannelAlert(params: {
+export async function dispatchMultiChannelAlert(params: {
   supabase: SupabaseClient | null | undefined;
   env: Env;
   userId: string;
