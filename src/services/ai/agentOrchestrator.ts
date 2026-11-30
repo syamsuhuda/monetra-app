@@ -1,3 +1,4 @@
+import { formatRupiah } from '../../lib/formatter';
 import type {
   ChatTransactionMeta,
   ReconciliationPreviewPayload,
@@ -20,7 +21,14 @@ import { MAX_GEMINI_RECEIPT_MEMORIES } from '../receiptMemoryService';
 import { buildAdaptiveThinkingConfig } from '../receiptOcrService';
 import type { StorageEnv } from '../storageService';
 import { escapeHtml } from '../telegramService';
-import type { TransactionService } from '../transactionService';
+import type {
+  RecentContextTransactionItem,
+  TransactionService,
+} from '../transactionService';
+import {
+  buildWalletClarificationPrompt,
+  extractExplicitWalletMentions,
+} from './semanticGuardrails';
 import {
   type ModelAttemptFailure,
   buildGeminiModelChain,
@@ -81,6 +89,8 @@ export function detectHallucinatedMutationClaim(replyText: string): boolean {
 
 const MUTATING_TOOL_NAMES = new Set([
   'record_transactions',
+  'update_transaction',
+  'delete_transaction',
   'record_quick_talangan',
   'settle_receivable',
   'record_debt',
@@ -91,6 +101,39 @@ const MUTATING_TOOL_NAMES = new Set([
   'reconcile_wallet',
   'cancel_pending_receipt',
 ]);
+
+const WALLET_CLARIFICATION_PROMPT_REGEX =
+  /dompet\s+mana|pakai\s+dompet\s+mana|dari\s+dompet\s+mana|ke\s+dompet\s+mana|dompet\s+aktif:/i;
+
+function extractClarificationContextFromHistory(
+  safeHistory: ChatMessageEntry[],
+  replyTarget: ResolvedReplyTarget | null | undefined
+): {
+  contextualWalletText: string | null;
+  contextualAmountText: string | null;
+} {
+  let prevTurn1UserText: string | null = null;
+  if (safeHistory.length >= 2) {
+    const lastModel = safeHistory[safeHistory.length - 1];
+    const prevUser = safeHistory[safeHistory.length - 2];
+    if (
+      lastModel?.role === 'model' &&
+      prevUser?.role === 'user' &&
+      WALLET_CLARIFICATION_PROMPT_REGEX.test(lastModel.content)
+    ) {
+      prevTurn1UserText = prevUser.content.trim() || null;
+    }
+  }
+
+  const walletParts: string[] = [];
+  if (replyTarget?.content) walletParts.push(replyTarget.content);
+  if (prevTurn1UserText) walletParts.push(prevTurn1UserText);
+
+  return {
+    contextualWalletText: walletParts.length > 0 ? walletParts.join('\n') : null,
+    contextualAmountText: prevTurn1UserText,
+  };
+}
 
 function didToolMutateDatabase(
   fnName: string,
@@ -327,6 +370,7 @@ export async function runAiAgent(params: {
     history,
     activeDebtsRes,
     recentReceiptMemories,
+    recentTransactions,
   ] = await Promise.all([
     txService.getUserWallets(user.id),
     txService.getCategoriesByType(user.id, 'expense'),
@@ -342,6 +386,11 @@ export async function runAiAgent(params: {
       )
       : Promise.resolve({ debts: [] as DebtItem[] }),
     getRecentReceiptMemories(supabase, user.id, MAX_GEMINI_RECEIPT_MEMORIES),
+    typeof txService.getRecentTransactionsForContext === 'function'
+      ? txService.getRecentTransactionsForContext(user.id, 8, 24).catch(
+          () => [] as RecentContextTransactionItem[]
+        )
+      : Promise.resolve([] as RecentContextTransactionItem[]),
   ]);
 
   let wallets = initialWallets;
@@ -357,6 +406,7 @@ export async function runAiAgent(params: {
       activeDebts: activeDebtsRes.debts,
       activeDraft,
       recentReceiptMemories,
+      recentTransactions,
       replyTarget,
       botName: env.BOT_NAME || 'Monetra',
       userFullName: env.USER_FULL_NAME || 'Syamsu Huda',
@@ -365,13 +415,16 @@ export async function runAiAgent(params: {
 
   let systemInstructionText = buildLiveSystemInstruction();
 
+  const safeHistory = sanitizeHistoryForAgent(history, text);
+  const { contextualWalletText, contextualAmountText } =
+    extractClarificationContextFromHistory(safeHistory, replyTarget);
+
   const hasReplyOrReceiptContext = Boolean(
     replyTarget ||
     activeDraft ||
+    contextualAmountText ||
     (recentReceiptMemories.length > 0 && /\b(?:struk|nota|bon|receipt)\b/i.test(text))
   );
-
-  const safeHistory = sanitizeHistoryForAgent(history, text);
 
   const contents = await buildContentsWithVisualMemory({
     safeHistory,
@@ -383,8 +436,132 @@ export async function runAiAgent(params: {
 
   const executedTools: string[] = [];
   const executedMutatingTools: string[] = [];
+  let clarificationBlockCount = 0;
+  let correctionBlockCount = 0;
   let activeModelIndex = 0;
   let activeModel = modelChain[activeModelIndex];
+
+  const executeToolWithRepeatGuard = async (
+    fnName: string,
+    fnArgs: Record<string, unknown>,
+    isLastIteration: boolean
+  ) => {
+    const toolOutcome = await executeAgentTool({
+      fnName,
+      fnArgs,
+      rawUserText: text,
+      user,
+      userNickname: env.USER_NICKNAME || 'Bos',
+      wallets,
+      activeDraft,
+      externalMessageId,
+      timeZone,
+      txService,
+      hasReplyOrReceiptContext,
+      contextualWalletText,
+      contextualAmountText,
+      recentTransactions,
+    });
+
+    const payloadObj =
+      toolOutcome.responsePayload && typeof toolOutcome.responsePayload === 'object'
+        ? (toolOutcome.responsePayload as {
+            code?: string;
+            candidateTransaction?: RecentContextTransactionItem;
+            candidateTransactions?: RecentContextTransactionItem[];
+          })
+        : null;
+
+    if (payloadObj?.code === 'WALLET_CLARIFICATION_REQUIRED') {
+      clarificationBlockCount += 1;
+      if (clarificationBlockCount >= 2 || isLastIteration) {
+        const txItems = Array.isArray(fnArgs.transactions)
+          ? (fnArgs.transactions as Array<{ description?: string; amount?: number }>)
+          : [];
+        const summaryParts = txItems
+          .filter((it) => it.description && typeof it.amount === 'number' && it.amount > 0)
+          .map((it) => `${it.description} ${formatRupiah(Math.round(it.amount!))}`);
+        const clarificationText = buildWalletClarificationPrompt({
+          itemSummary: summaryParts.join(', ') || undefined,
+          wallets,
+        });
+        return {
+          ...toolOutcome,
+          shortCircuit: {
+            htmlText: escapeHtml(clarificationText).replace(
+              /\*([^*\n]+)\*/g,
+              '<b>$1</b>'
+            ),
+            plainText: clarificationText,
+          },
+        };
+      }
+    }
+
+    if (payloadObj?.code === 'CORRECTION_INTENT_USE_UPDATE') {
+      correctionBlockCount += 1;
+      if (correctionBlockCount >= 2 || isLastIteration) {
+        const singleCandidate = payloadObj.candidateTransaction;
+        if (singleCandidate) {
+          const explicitWallets = extractExplicitWalletMentions(text, wallets).matchedWallets;
+          const firstProposed = Array.isArray(fnArgs.transactions)
+            ? (fnArgs.transactions[0] as { wallet_name?: string; amount?: number } | undefined)
+            : undefined;
+          const nextWalletName =
+            explicitWallets.length === 1
+              ? explicitWallets[0].name
+              : firstProposed?.wallet_name;
+
+          const safeUpdateOutcome = await executeAgentTool({
+            fnName: 'update_transaction',
+            fnArgs: {
+              transaction_id: singleCandidate.id,
+              ...(nextWalletName ? { wallet_name: nextWalletName } : {}),
+              ...(typeof firstProposed?.amount === 'number' &&
+              firstProposed.amount > 0 &&
+              Math.round(firstProposed.amount) !== singleCandidate.amount
+                ? { amount: firstProposed.amount }
+                : {}),
+            },
+            rawUserText: text,
+            user,
+            userNickname: env.USER_NICKNAME || 'Bos',
+            wallets,
+            activeDraft,
+            externalMessageId,
+            timeZone,
+            txService,
+            hasReplyOrReceiptContext,
+            recentTransactions,
+          });
+          if (safeUpdateOutcome.shortCircuit) {
+            return safeUpdateOutcome;
+          }
+        }
+
+        const candidates = payloadObj.candidateTransactions ?? [];
+        const clarifyList = candidates
+          .map(
+            (c, idx) =>
+              `${idx + 1}. ${c.description} (${formatRupiah(c.amount)} — ${c.walletName})`
+          )
+          .join('\n');
+        const clarificationText =
+          candidates.length > 1
+            ? `Ditemukan beberapa transaksi yang mirip, ${env.USER_NICKNAME || 'Bos'}. Transaksi mana yang ingin diubah?\n${clarifyList}`
+            : `Transaksi mana yang ingin dikoreksi, ${env.USER_NICKNAME || 'Bos'}? Sebutkan detailnya agar Monetra perbarui tanpa mencatat ganda.`;
+        return {
+          ...toolOutcome,
+          shortCircuit: {
+            htmlText: escapeHtml(clarificationText),
+            plainText: clarificationText,
+          },
+        };
+      }
+    }
+
+    return toolOutcome;
+  };
 
   const configuredExternalConfigs = resolveTextFallbackConfigs(env);
   const hasExternalFallback = configuredExternalConfigs.length > 0;
@@ -547,19 +724,7 @@ export async function runAiAgent(params: {
               contents,
               timeoutMs: Math.min(OPENAI_FALLBACK_CHAT_TIMEOUT_MS, remainingExternalMs),
               executeTool: (fnName, fnArgs) =>
-                executeAgentTool({
-                  fnName,
-                  fnArgs,
-                  rawUserText: text,
-                  user,
-                  userNickname: env.USER_NICKNAME || 'Bos',
-                  wallets,
-                  activeDraft,
-                  externalMessageId,
-                  timeZone,
-                  txService,
-                  hasReplyOrReceiptContext,
-                }),
+                executeToolWithRepeatGuard(fnName, fnArgs, false),
             });
 
             if (externalRes.ok) {
@@ -715,19 +880,11 @@ export async function runAiAgent(params: {
       const fnArgs = fcPart.functionCall.args ?? {};
       executedTools.push(fnName);
 
-      const toolOutcome = await executeAgentTool({
+      const toolOutcome = await executeToolWithRepeatGuard(
         fnName,
         fnArgs,
-        rawUserText: text,
-        user,
-        userNickname: env.USER_NICKNAME || 'Bos',
-        wallets,
-        activeDraft,
-        externalMessageId,
-        timeZone,
-        txService,
-        hasReplyOrReceiptContext,
-      });
+        iter === MAX_AGENT_ITERATIONS - 1
+      );
 
       if (didToolMutateDatabase(fnName, toolOutcome)) {
         executedMutatingTools.push(fnName);

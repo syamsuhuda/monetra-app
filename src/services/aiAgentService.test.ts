@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryRecord, PendingReceiptRecord, UserRecord, WalletRecord } from '../types/domain';
 import { buildAgentSystemInstruction, runAiAgent } from './aiAgentService';
 import { BotOrchestrator } from './botOrchestrator';
@@ -112,7 +112,7 @@ describe('Full AI Agent Service', () => {
 
     expect(res.status).toBe('ok');
     const reqBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    expect(reqBody.tools?.[0]?.functionDeclarations).toHaveLength(15);
+    expect(reqBody.tools?.[0]?.functionDeclarations).toHaveLength(17);
     expect(reqBody.generationConfig).toEqual({
       temperature: 0.15,
       topP: 0.85,

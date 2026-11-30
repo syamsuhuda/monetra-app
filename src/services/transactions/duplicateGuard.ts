@@ -44,6 +44,7 @@ export async function findRecentDuplicateTransaction(params: {
   categoryId?: string | null;
   requestStartedAtIso: string;
   windowSeconds?: number;
+  ignoreWalletFilter?: boolean;
 }): Promise<ExistingDuplicateTransaction | null> {
   const {
     supabase,
@@ -56,6 +57,7 @@ export async function findRecentDuplicateTransaction(params: {
     categoryId = null,
     requestStartedAtIso,
     windowSeconds = NEAR_DUPLICATE_WINDOW_SECONDS,
+    ignoreWalletFilter = false,
   } = params;
 
   if (!supabase || typeof supabase.from !== 'function') return null;
@@ -65,20 +67,23 @@ export async function findRecentDuplicateTransaction(params: {
   const windowStartIso = new Date(refMs - windowSeconds * 1000).toISOString();
 
   try {
-    const query = supabase
+    let query = supabase
       .from('transactions')
       .select('id, amount, description, category_id, created_at, wallets(name)')
       .eq('user_id', userId)
       .eq('type', type)
-      .eq('amount', amount)
-      .eq('wallet_id', walletId)
+      .eq('amount', amount);
+
+    if (!ignoreWalletFilter) {
+      query = query.eq('wallet_id', walletId);
+    }
+
+    const { data, error } = await query
       .is('deleted_at', null)
       .gte('created_at', windowStartIso)
       .lt('created_at', requestStartedAtIso)
       .order('created_at', { ascending: false })
       .limit(5);
-
-    const { data, error } = await query;
     if (error || !Array.isArray(data) || data.length === 0) return null;
 
     const rows = data as Array<{

@@ -91,7 +91,7 @@ const PASSIVE_RECEIVE_VERB_REGEX =
   /\bdi(kasih|beri|kirim|transfer|tf|bayar|balikin|kembalikan|cairin|cairkan|terima|dapat|traktir)\w*\b/i;
 
 const NON_EXPENSE_INTENT_REGEX =
-  /\b(?:saldo|dompet|rekening|rekonsiliasi|koreksi|sesuaikan|atur|set|ubah|ganti|reset|tambah|tambahkan|nambah|isi|topup|top\s+up|masuk|pemasukan|terima|dapat|dapet|sangu|uang\s+saku|uang\s+jajan|gaji|gajian|bonus|hadiah|thr|angpao|honor|komisi|dividen|beasiswa|refund|cashback|jual|cair|kiriman|transferan|ortu|orang\s+tua|dari|oleh|kurangi|kurangin|potong|transfer|tf|pindah|kirim|tarik|setor|utang|hutang|piutang|pinjaman|pinjam|talang|talangi|cicil|lunasi|bayar\s+utang|bayar\s+hutang|ngasih|kasih|memberi|budget|anggaran|berapa|gimana|bagaimana|kenapa|apakah|tolong|coba)\b/i;
+  /\b(?:saldo|dompet|rekening|rekonsiliasi|koreksi|revisi|sesuaikan|atur|set|ubah|ganti|reset|tambah|tambahkan|nambah|isi|topup|top\s+up|masuk|pemasukan|terima|dapat|dapet|sangu|uang\s+saku|uang\s+jajan|gaji|gajian|bonus|hadiah|thr|angpao|honor|komisi|dividen|beasiswa|refund|cashback|jual|cair|kiriman|transferan|ortu|orang\s+tua|dari|oleh|kurangi|kurangin|potong|transfer|tf|pindah|kirim|tarik|setor|utang|hutang|piutang|pinjaman|pinjam|talang|talangi|cicil|lunasi|bayar\s+utang|bayar\s+hutang|ngasih|kasih|memberi|budget|anggaran|berapa|gimana|bagaimana|kenapa|apakah|tolong|coba|ralat|maksudnya|maksudku|harusnya|seharusnya)\b|\bsalah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik)\b|\bitu\s+(?:pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b/i;
 
 export function hasNonExpenseIntentKeywords(text: string): boolean {
   if (text.includes('?')) return true;
@@ -1011,7 +1011,10 @@ function tryParseTransfer(
   };
 }
 
-function extractTrailingNaturalWallet(text: string): {
+function extractTrailingNaturalWallet(
+  text: string,
+  requireTrailingAmount: boolean = true
+): {
   cleanedText: string;
   walletSlug: string | null;
 } {
@@ -1045,7 +1048,7 @@ function extractTrailingNaturalWallet(text: string): {
     }
 
     const candidateRemaining = tokens.slice(0, tokens.length - cutCount).join(' ');
-    if (TRAILING_AMOUNT_REGEX.test(candidateRemaining)) {
+    if (!requireTrailingAmount || TRAILING_AMOUNT_REGEX.test(candidateRemaining)) {
       return {
         cleanedText: candidateRemaining,
         walletSlug: entry.slug,
@@ -1463,5 +1466,124 @@ export function parseNaturalBalanceQuery(
   return {
     kind: 'balance_query',
     walletQuery,
+  };
+}
+
+export interface AmbiguousTransferInfo {
+  amount: number;
+  knownSide: 'source' | 'target';
+  walletSlug: string;
+}
+
+/**
+ * Detects incomplete transfer commands missing either source or target wallet,
+ * e.g. "transfer 100rb ke gopay", "tf ke gopay 100k", "transfer 100rb dari bca", "topup gopay 100rb".
+ */
+export function parseAmbiguousTransfer(
+  rawText: string
+): AmbiguousTransferInfo | null {
+  const normalized = rawText.trim().replace(/\s+/g, ' ');
+  if (!normalized || normalized.includes('\n')) return null;
+
+  const isTopup = /^(?:topup|top\s+up|isi\s+saldo)\s+/i.test(normalized);
+  const isTransfer = /^(?:transfer|tf|pindah)\s+/i.test(normalized);
+  if (!isTopup && !isTransfer) return null;
+
+  // If full transfer already parses cleanly, it is NOT ambiguous
+  const full = tryParseTransfer(normalized, rawText, null, false);
+  if (full && full.kind === 'transfer') return null;
+
+  const amounts = extractExplicitAmountsFromText(normalized);
+  if (amounts.length !== 1) return null;
+  const amount = amounts[0];
+
+  const stripAmt = normalized
+    .replace(
+      new RegExp(
+        `(?:^|\\s)(?:rp\\.?\\s*)?\\d+(?:[.,]\\d+)*(?:\\s*${AMOUNT_UNIT_PATTERN})?(?=\\s|$)`,
+        'gi'
+      ),
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (isTopup) {
+    const rest = stripAmt.replace(/^(?:topup|top\s+up|isi\s+saldo)\s+/i, '').trim();
+    if (rest && !/\bdari\b/i.test(rest)) {
+      const slug = resolveWalletAlias(rest, true) ?? rest.toLowerCase();
+      return { amount, knownSide: 'target', walletSlug: slug };
+    }
+    return null;
+  }
+
+  const rest = stripAmt.replace(/^(?:transfer|tf|pindah)\s+/i, '').trim();
+  const keMatch = rest.match(/^ke\s+([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)$/i);
+  if (keMatch) {
+    const rawW = keMatch[1].trim();
+    const slug = resolveWalletAlias(rawW, true) ?? rawW.toLowerCase();
+    return { amount, knownSide: 'target', walletSlug: slug };
+  }
+
+  const dariMatch = rest.match(/^dari\s+([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)$/i);
+  if (dariMatch) {
+    const rawW = dariMatch[1].trim();
+    const slug = resolveWalletAlias(rawW, true) ?? rawW.toLowerCase();
+    return { amount, knownSide: 'source', walletSlug: slug };
+  }
+
+  return null;
+}
+
+/**
+ * Fallback helper for leading-amount Indonesian transactions like "74 ribu esteh"
+ * when AI is unavailable or during Turn-2 wallet clarification resolution.
+ */
+export function parseFlexibleSingleTransaction(
+  rawText: string,
+  referenceNow: Date = new Date()
+): ParsedMessage {
+  const standard = parseMessage(rawText, referenceNow);
+  if (standard.kind === 'transaction') return standard;
+
+  let normalized = rawText.trim().replace(/\s+/g, ' ');
+  if (!normalized || normalized.includes('\n')) return standard;
+
+  let type: 'expense' | 'income' = 'expense';
+  if (normalized.startsWith('+')) {
+    type = 'income';
+    normalized = normalized.slice(1).trim();
+  }
+  if (type === 'expense' && hasNonExpenseIntentKeywords(normalized)) {
+    return standard;
+  }
+
+  let walletSlug: string | null = null;
+  const extracted = extractTrailingNaturalWallet(normalized, false);
+  if (extracted.walletSlug) {
+    normalized = extracted.cleanedText;
+    walletSlug = extracted.walletSlug;
+  }
+
+  const leadingMatch = normalized.match(
+    new RegExp(
+      `^(?:rp\\.?\\s*)?(\\d+(?:[.,]\\d+)*)\\s*(${AMOUNT_UNIT_PATTERN})?\\s+(.+)$`,
+      'i'
+    )
+  );
+  if (!leadingMatch) return standard;
+
+  const amount = convertIndonesianAmount(leadingMatch[1], leadingMatch[2]);
+  const description = leadingMatch[3].trim();
+  if (!amount || amount <= 0 || !description) return standard;
+
+  return {
+    kind: 'transaction',
+    type,
+    amount,
+    description,
+    walletSlug,
+    categorySlug: null,
+    rawText,
   };
 }

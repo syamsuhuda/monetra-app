@@ -4,13 +4,17 @@ import {
   normalizeExpenseCategory,
   normalizeIncomeCategory,
 } from '../../constants/categories';
+import { formatRupiah } from '../../lib/formatter';
 import { resolveWalletAlias } from '../../parser/messageParser';
 import type { WalletRecord } from '../../types/domain';
 import { formatWibDateAndTime, getCurrentWibDate } from '../../utils/wibDate';
+import type { RecentContextTransactionItem } from '../transactionService';
 
 export type SemanticGuardrailCode =
   | 'WALLET_MISMATCH'
   | 'UNKNOWN_WALLET'
+  | 'WALLET_CLARIFICATION_REQUIRED'
+  | 'CORRECTION_INTENT_USE_UPDATE'
   | 'CATEGORY_TYPE_MISMATCH'
   | 'AMOUNT_MISMATCH'
   | 'DATE_YEAR_HALLUCINATION'
@@ -18,7 +22,7 @@ export type SemanticGuardrailCode =
 
 export interface WalletGuardrailError {
   ok: false;
-  code: 'WALLET_MISMATCH' | 'UNKNOWN_WALLET';
+  code: 'WALLET_MISMATCH' | 'UNKNOWN_WALLET' | 'WALLET_CLARIFICATION_REQUIRED';
   expectedWallet?: string;
   llmWallet?: string;
   validWallets: string[];
@@ -231,7 +235,39 @@ export function extractExplicitWalletMentions(
 }
 
 /**
- * Guardrail 1: Anti-Wrong-Wallet & Anti-Silent-Fallback.
+ * Formats a consistent, concise wallet clarification prompt for Web, Telegram, and WhatsApp.
+ */
+export function buildWalletClarificationPrompt(params: {
+  itemSummary?: string;
+  wallets: WalletRecord[];
+  transferContext?: {
+    missingSide: 'source' | 'target';
+    amount: number;
+    knownWalletName: string;
+  };
+}): string {
+  const { itemSummary, wallets, transferContext } = params;
+  if (transferContext) {
+    const candidateNames = wallets
+      .filter(
+        (w) =>
+          w.name.toLowerCase() !== transferContext.knownWalletName.toLowerCase()
+      )
+      .map((w) => w.name);
+    const list = (candidateNames.length > 0 ? candidateNames : wallets.map((w) => w.name)).join(', ');
+    if (transferContext.missingSide === 'source') {
+      return `Mau transfer *${formatRupiah(transferContext.amount)}* ke *${transferContext.knownWalletName}* dari dompet mana?\nDompet aktif: ${list}`;
+    }
+    return `Mau transfer *${formatRupiah(transferContext.amount)}* dari *${transferContext.knownWalletName}* ke dompet mana?\nDompet aktif: ${list}`;
+  }
+
+  const walletList = wallets.map((w) => w.name).join(', ');
+  const subject = itemSummary?.trim() ? ` untuk *${itemSummary.trim()}*` : '';
+  return `Mau dicatat ke dompet mana${subject}?\nDompet aktif: ${walletList}`;
+}
+
+/**
+ * Guardrail 1: Anti-Wrong-Wallet, Anti-Silent-Fallback & Mandatory Clarification when >= 2 active wallets.
  */
 export function validateWalletSelection(params: {
   rawUserText: string;
@@ -239,15 +275,55 @@ export function validateWalletSelection(params: {
   wallets: WalletRecord[];
   defaultWallet: WalletRecord | null;
   isTransfer?: boolean;
+  contextualWalletText?: string | null;
 }): WalletGuardrailResult {
-  const { rawUserText, llmWalletName, wallets, defaultWallet, isTransfer = false } = params;
+  const {
+    rawUserText,
+    llmWalletName,
+    wallets,
+    defaultWallet,
+    isTransfer = false,
+    contextualWalletText = null,
+  } = params;
   const validWalletNames = wallets.map((w) => w.name);
   const trimmedLlm = (llmWalletName ?? '').trim();
 
-  const { matchedWallets, explicitUnknownHint } = extractExplicitWalletMentions(
+  if (wallets.length === 0) {
+    return {
+      ok: false,
+      code: 'UNKNOWN_WALLET',
+      llmWallet: trimmedLlm,
+      validWallets: validWalletNames,
+      message: 'User tidak memiliki dompet aktif.',
+    };
+  }
+
+  let { matchedWallets, explicitUnknownHint } = extractExplicitWalletMentions(
     rawUserText,
     wallets
   );
+
+  // Merge contextual wallet mentions (e.g. replyTarget or Turn-1/Turn-2 clarification context)
+  if (contextualWalletText && contextualWalletText.trim()) {
+    const contextExtracted = extractExplicitWalletMentions(
+      contextualWalletText,
+      wallets
+    );
+    if (matchedWallets.length === 0 && contextExtracted.matchedWallets.length > 0) {
+      matchedWallets = contextExtracted.matchedWallets;
+    } else if (isTransfer && contextExtracted.matchedWallets.length > 0) {
+      const seen = new Set(matchedWallets.map((w) => w.id));
+      for (const cw of contextExtracted.matchedWallets) {
+        if (!seen.has(cw.id)) {
+          seen.add(cw.id);
+          matchedWallets.push(cw);
+        }
+      }
+    }
+    if (!explicitUnknownHint && contextExtracted.explicitUnknownHint) {
+      explicitUnknownHint = contextExtracted.explicitUnknownHint;
+    }
+  }
 
   // Case B: LLM provided a wallet name that does NOT exist in user's active wallets
   let resolvedLlmWallet: WalletRecord | null = null;
@@ -264,68 +340,112 @@ export function validateWalletSelection(params: {
     }
   }
 
-  // Case A: Raw user text explicitly mentioned a wallet, but LLM picked a DIFFERENT wallet
-  if (!isTransfer) {
-    if (matchedWallets.length === 1) {
-      const expected = matchedWallets[0];
-      if (resolvedLlmWallet && resolvedLlmWallet.id !== expected.id) {
+  if (isTransfer) {
+    if (wallets.length >= 2) {
+      if (
+        !resolvedLlmWallet ||
+        !matchedWallets.some((w) => w.id === resolvedLlmWallet!.id)
+      ) {
         return {
           ok: false,
-          code: 'WALLET_MISMATCH',
-          expectedWallet: expected.name,
-          llmWallet: resolvedLlmWallet.name,
+          code: 'WALLET_CLARIFICATION_REQUIRED',
+          llmWallet: resolvedLlmWallet?.name ?? (trimmedLlm || undefined),
           validWallets: validWalletNames,
-          message: `Konflik dompet: user secara eksplisit menyebut "${expected.name}", tetapi argumen tool mengirim "${resolvedLlmWallet.name}". Perbaiki wallet_name menjadi "${expected.name}".`,
+          message: `Dompet asal/tujuan transfer belum disebutkan secara eksplisit oleh user. DILARANG memakai dompet default! Tanyakan dompet mana yang dipakai (${validWalletNames.join(', ')}).`,
         };
       }
       return {
         ok: true,
-        wallet: resolvedLlmWallet ?? expected,
+        wallet: resolvedLlmWallet,
         usedDefaultWallet: false,
       };
     }
 
-    if (matchedWallets.length === 0 && explicitUnknownHint) {
-      const llmNorm = (resolvedLlmWallet?.name ?? trimmedLlm).toLowerCase();
-      if (!llmNorm.includes(explicitUnknownHint.toLowerCase())) {
-        return {
-          ok: false,
-          code: 'WALLET_MISMATCH',
-          expectedWallet: explicitUnknownHint,
-          llmWallet: resolvedLlmWallet?.name ?? trimmedLlm,
-          validWallets: validWalletNames,
-          message: `User menyebut pembayaran "${explicitUnknownHint}", tetapi tidak ada dompet "${explicitUnknownHint}" dan argumen tool mengirim "${resolvedLlmWallet?.name ?? trimmedLlm}". Tanyakan ke user dompet mana (${validWalletNames.join(', ')}) yang dipakai untuk ${explicitUnknownHint}.`,
-        };
-      }
+    const onlyWallet = resolvedLlmWallet ?? defaultWallet ?? wallets[0];
+    return {
+      ok: true,
+      wallet: onlyWallet,
+      usedDefaultWallet: false,
+    };
+  }
+
+  // Non-transfer transaction (expense / income)
+  if (matchedWallets.length === 1) {
+    const expected = matchedWallets[0];
+    if (resolvedLlmWallet && resolvedLlmWallet.id !== expected.id) {
+      return {
+        ok: false,
+        code: 'WALLET_MISMATCH',
+        expectedWallet: expected.name,
+        llmWallet: resolvedLlmWallet.name,
+        validWallets: validWalletNames,
+        message: `Konflik dompet: user secara eksplisit menyebut "${expected.name}", tetapi argumen tool mengirim "${resolvedLlmWallet.name}". Perbaiki wallet_name menjadi "${expected.name}".`,
+      };
+    }
+    return {
+      ok: true,
+      wallet: resolvedLlmWallet ?? expected,
+      usedDefaultWallet: false,
+    };
+  }
+
+  if (matchedWallets.length > 1) {
+    if (resolvedLlmWallet && matchedWallets.some((w) => w.id === resolvedLlmWallet!.id)) {
+      return {
+        ok: true,
+        wallet: resolvedLlmWallet,
+        usedDefaultWallet: false,
+      };
+    }
+    if (resolvedLlmWallet) {
+      return {
+        ok: false,
+        code: 'WALLET_MISMATCH',
+        expectedWallet: matchedWallets.map((w) => w.name).join(' / '),
+        llmWallet: resolvedLlmWallet.name,
+        validWallets: validWalletNames,
+        message: `User hanya menyebut dompet (${matchedWallets.map((w) => w.name).join(', ')}), bukan "${resolvedLlmWallet.name}".`,
+      };
+    }
+    return {
+      ok: false,
+      code: 'WALLET_CLARIFICATION_REQUIRED',
+      validWallets: matchedWallets.map((w) => w.name),
+      message: `User menyebut beberapa dompet (${matchedWallets.map((w) => w.name).join(', ')}). Tanyakan ke user dompet mana yang dipakai.`,
+    };
+  }
+
+  // matchedWallets.length === 0
+  if (explicitUnknownHint) {
+    const llmNorm = (resolvedLlmWallet?.name ?? trimmedLlm).toLowerCase();
+    if (!llmNorm.includes(explicitUnknownHint.toLowerCase())) {
+      return {
+        ok: false,
+        code: 'WALLET_MISMATCH',
+        expectedWallet: explicitUnknownHint,
+        llmWallet: resolvedLlmWallet?.name ?? trimmedLlm,
+        validWallets: validWalletNames,
+        message: `User menyebut pembayaran "${explicitUnknownHint}", tetapi tidak ada dompet "${explicitUnknownHint}" dan argumen tool mengirim "${resolvedLlmWallet?.name ?? trimmedLlm}". Tanyakan ke user dompet mana (${validWalletNames.join(', ')}) yang dipakai untuk ${explicitUnknownHint}.`,
+      };
     }
   }
 
-  if (resolvedLlmWallet) {
-    const usedDefaultWallet =
-      matchedWallets.length === 0 &&
-      Boolean(defaultWallet && resolvedLlmWallet.id === defaultWallet.id);
+  // Single active wallet -> no ambiguity, record directly without redundant prompt
+  if (wallets.length === 1) {
     return {
       ok: true,
-      wallet: resolvedLlmWallet,
-      usedDefaultWallet,
+      wallet: wallets[0],
+      usedDefaultWallet: false,
     };
   }
 
-  if (!defaultWallet) {
-    return {
-      ok: false,
-      code: 'UNKNOWN_WALLET',
-      llmWallet: trimmedLlm,
-      validWallets: validWalletNames,
-      message: 'User tidak memiliki dompet aktif.',
-    };
-  }
-
-  // Case C: User did not mention any wallet -> allow default wallet with explicit warning flag
+  // >= 2 active wallets and NO explicit wallet mentioned -> MUST ask clarification, NEVER auto-default!
   return {
-    ok: true,
-    wallet: defaultWallet,
-    usedDefaultWallet: matchedWallets.length === 0,
+    ok: false,
+    code: 'WALLET_CLARIFICATION_REQUIRED',
+    llmWallet: resolvedLlmWallet?.name ?? (trimmedLlm || undefined),
+    validWallets: validWalletNames,
+    message: `User memiliki ${wallets.length} dompet aktif (${validWalletNames.join(', ')}) dan BELUM menyebutkan dompet yang dipakai. DILARANG menggunakan dompet default secara otomatis! Tanyakan singkat ke user dompet mana yang dipakai (sebutkan: ${validWalletNames.join(', ')}) dan JANGAN mencatat transaksi dulu.`,
   };
 }
 
@@ -617,4 +737,194 @@ export function validateTransactionDateWib(params: {
   }
 
   return { ok: true, dateIso: trimmed };
+}
+
+const CORRECTION_INTENT_REGEX =
+  /\b(?:itu\s+(?:dari|pakai|pake|via|lewat)|(?:yang\s+)?tadi\s+(?:dari|pakai|pake|via|lewat)|salah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik)|harusnya|seharusnya|ganti\s+(?:dompet|ke|jadi)|ubah\s+(?:dompet|ke|jadi)|pindah\s+ke\s+dompet|ralat|koreksi|revisi|maksudnya|maksudku|edit\s+transaksi)\b|(?:\bbukan\b[\s\S]{1,40}\btapi\b)/i;
+
+const BALANCE_RECONCILE_EXCLUSION_REGEX =
+  /^\s*\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo)\b|\bsaldo\b[\s\S]{0,40}\b(?:aslinya|asli|sebenarnya|nyata|riil)\b/i;
+
+const NORMAL_TRANSFER_EXCLUSION_REGEX =
+  /^\s*(?:transfer|tf|pindah)\s+(?:rp\.?\s*)?\d/i;
+
+/**
+ * Deterministically detects whether a user message intends to correct/edit an already-recorded transaction
+ * (e.g. "esteh itu dari dompet gopay", "salah dompet harusnya gopay", "bukan bca tapi tunai", "ralat nominal jadi 50rb").
+ */
+export function detectTransactionCorrectionIntent(rawUserText: string): boolean {
+  const trimmed = rawUserText.trim();
+  if (!trimmed) return false;
+  if (BALANCE_RECONCILE_EXCLUSION_REGEX.test(trimmed)) return false;
+  if (
+    NORMAL_TRANSFER_EXCLUSION_REGEX.test(trimmed) &&
+    !/\b(?:ralat|koreksi|salah|harusnya|seharusnya|maksudnya|bukan)\b/i.test(trimmed)
+  ) {
+    return false;
+  }
+  return CORRECTION_INTENT_REGEX.test(trimmed);
+}
+
+const CORRECTION_STOPWORDS = new Set([
+  'itu',
+  'ini',
+  'tadi',
+  'barusan',
+  'yang',
+  'dari',
+  'pakai',
+  'pake',
+  'via',
+  'lewat',
+  'ke',
+  'di',
+  'dompet',
+  'salah',
+  'harusnya',
+  'seharusnya',
+  'ganti',
+  'ubah',
+  'ralat',
+  'koreksi',
+  'revisi',
+  'maksudnya',
+  'maksudku',
+  'bukan',
+  'tapi',
+  'nominal',
+  'nominalnya',
+  'harganya',
+  'jadi',
+  'menjadi',
+  'transaksi',
+  'catatan',
+  'uang',
+  'belanja',
+  'beli',
+  'bayar',
+]);
+
+/**
+ * Ranks recent transactions to identify which already-recorded transaction a correction message targets.
+ */
+export function findCorrectionCandidateTransactions(params: {
+  rawUserText: string;
+  proposedDescription?: string;
+  proposedAmount?: number;
+  recentTransactions: RecentContextTransactionItem[];
+  wallets: WalletRecord[];
+  maxAgeMinutes?: number;
+  now?: Date;
+}): RecentContextTransactionItem[] {
+  const {
+    rawUserText,
+    proposedDescription = '',
+    proposedAmount,
+    recentTransactions,
+    wallets,
+    maxAgeMinutes = 30,
+    now = new Date(),
+  } = params;
+
+  if (recentTransactions.length === 0) return [];
+
+  const cutoffMs = now.getTime() - maxAgeMinutes * 60 * 1000;
+  const freshTxs = recentTransactions.filter((tx) => {
+    const ts = Date.parse(tx.createdAt || tx.transactionDate);
+    return Number.isNaN(ts) || ts >= cutoffMs;
+  });
+  const pool = freshTxs.length > 0 ? freshTxs : recentTransactions.slice(0, 3);
+
+  const walletTokens = new Set<string>();
+  for (const w of wallets) {
+    walletTokens.add(w.name.toLowerCase());
+    walletTokens.add(w.slug.toLowerCase());
+  }
+
+  const rawTokens = `${rawUserText} ${proposedDescription}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (t) =>
+        t.length >= 2 &&
+        !/^\d+$/.test(t) &&
+        !CORRECTION_STOPWORDS.has(t) &&
+        !walletTokens.has(t)
+    );
+
+  const { extractedNumbers } = extractNumericCandidatesFromText(rawUserText);
+  const targetWalletMentions = extractExplicitWalletMentions(rawUserText, wallets).matchedWallets;
+
+  // Check if user specifically negated an old wallet (e.g. "bukan bca tapi tunai")
+  const negatedWalletMatch = rawUserText.match(/\bbukan\s+(?:pakai\s+|pake\s+|dari\s+)?([a-z0-9_-]+)/i);
+  const negatedWallet = negatedWalletMatch
+    ? matchWalletStrictly(negatedWalletMatch[1], wallets)
+    : null;
+
+  const scored: Array<{ tx: RecentContextTransactionItem; score: number }> = [];
+
+  for (const tx of pool) {
+    let score = 0;
+    const descLower = tx.description.toLowerCase();
+    const descTokens = descLower.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((t) => t.length >= 2);
+
+    // Description match
+    if (proposedDescription && descLower === proposedDescription.trim().toLowerCase()) {
+      score += 10;
+    } else if (
+      proposedDescription &&
+      (descLower.includes(proposedDescription.trim().toLowerCase()) ||
+        proposedDescription.trim().toLowerCase().includes(descLower))
+    ) {
+      score += 6;
+    }
+
+    for (const token of rawTokens) {
+      if (descTokens.some((dt) => dt === token || dt.includes(token) || token.includes(dt))) {
+        score += 5;
+      }
+    }
+
+    // Amount match (when user confirms or keeps same amount, or when LLM extracted same amount)
+    if (proposedAmount && tx.amount === Math.round(proposedAmount)) {
+      score += 4;
+    }
+    if (extractedNumbers.some((n) => Math.abs(n - tx.amount) <= 1)) {
+      score += 4;
+    }
+
+    // Old wallet negated ("bukan bca") -> strong signal toward tx in BCA
+    if (negatedWallet && tx.walletId === negatedWallet.id) {
+      score += 6;
+    }
+
+    // If user asks to change wallet to GoPay, transactions currently NOT in GoPay are stronger candidates
+    if (
+      targetWalletMentions.length === 1 &&
+      !negatedWallet &&
+      tx.walletId !== targetWalletMentions[0].id
+    ) {
+      score += 1;
+    }
+
+    if (score > 0) {
+      scored.push({ tx, score });
+    }
+  }
+
+  if (scored.length > 0) {
+    scored.sort((a, b) => b.score - a.score);
+    const topScore = scored[0].score;
+    return scored
+      .filter((s) => s.score >= Math.max(4, topScore - 1))
+      .map((s) => s.tx);
+  }
+
+  // Generic correction without item/amount ("salah dompet harusnya gopay") -> latest fresh tx if recent
+  if (freshTxs.length > 0 && rawTokens.length === 0) {
+    return [freshTxs[0]];
+  }
+
+  return [];
 }

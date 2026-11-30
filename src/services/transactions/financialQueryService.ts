@@ -32,6 +32,19 @@ export interface FinancialQuerySummary {
   transactions: FinancialQueryRow[];
 }
 
+export interface RecentContextTransactionItem {
+  id: string;
+  type: 'expense' | 'income';
+  description: string;
+  amount: number;
+  walletId: string;
+  walletName: string;
+  categoryId: string | null;
+  categoryName: string;
+  transactionDate: string;
+  createdAt: string;
+}
+
 const EXCLUDED_CASHFLOW_TYPES = new Set([
   'transfer',
   'adjustment',
@@ -750,5 +763,71 @@ export class FinancialQueryService {
       keywordFilter: params.search_keyword,
       limit: params.limit ?? 10,
     });
+  }
+
+  /**
+   * Fetches up to `limit` most recent non-deleted expense/income transactions within `lookbackHours`
+   * for AI prompt context and atomic correction matching. Fails open (`[]`) on minimal test mocks.
+   */
+  async getRecentTransactionsForContext(
+    userId: string,
+    limit: number = 8,
+    lookbackHours: number = 24
+  ): Promise<RecentContextTransactionItem[]> {
+    if (!this.supabase || typeof this.supabase.from !== 'function') {
+      return [];
+    }
+
+    const cutoffIso = new Date(
+      Date.now() - Math.max(1, lookbackHours) * 60 * 60 * 1000
+    ).toISOString();
+
+    try {
+      const { data, error } = await this.supabase
+        .from('transactions')
+        .select(
+          'id, type, description, amount, wallet_id, category_id, transaction_date, created_at, wallet:wallets(name), category:categories(name)'
+        )
+        .eq('user_id', userId)
+        .in('type', ['expense', 'income'])
+        .is('deleted_at', null)
+        .gte('created_at', cutoffIso)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error || !Array.isArray(data)) return [];
+
+      return (
+        data as unknown as Array<{
+          id: string;
+          type: 'expense' | 'income';
+          description: string;
+          amount: number;
+          wallet_id: string;
+          category_id: string | null;
+          transaction_date: string;
+          created_at: string;
+          wallet?: { name?: string } | Array<{ name?: string }> | null;
+          category?: { name?: string } | Array<{ name?: string }> | null;
+        }>
+      ).map((r) => {
+        const w = Array.isArray(r.wallet) ? r.wallet[0] : r.wallet;
+        const c = Array.isArray(r.category) ? r.category[0] : r.category;
+        return {
+          id: String(r.id),
+          type: r.type,
+          description: String(r.description ?? ''),
+          amount: Number(r.amount ?? 0),
+          walletId: String(r.wallet_id ?? ''),
+          walletName: String(w?.name ?? '-'),
+          categoryId: r.category_id ? String(r.category_id) : null,
+          categoryName: String(c?.name ?? 'Lainnya'),
+          transactionDate: String(r.transaction_date ?? r.created_at),
+          createdAt: String(r.created_at ?? r.transaction_date),
+        };
+      });
+    } catch {
+      return [];
+    }
   }
 }

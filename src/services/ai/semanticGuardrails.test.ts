@@ -122,18 +122,68 @@ describe('Deterministic Semantic Guardrails (Anti-Hallucination)', () => {
       }
     });
 
-    it('allows default wallet when user does not mention a wallet and sets usedDefaultWallet: true with txMeta warning', async () => {
-      const check = validateWalletSelection({
+    it('requires wallet clarification (WALLET_CLARIFICATION_REQUIRED) when >= 2 active wallets exist and no wallet is mentioned, while allowing single-wallet accounts directly', async () => {
+      const checkMulti = validateWalletSelection({
         rawUserText: 'beli kopi 25rb',
-        llmWalletName: '',
+        llmWalletName: 'Cash',
         wallets: WALLETS,
         defaultWallet: WALLETS[0],
       });
 
-      expect(check.ok).toBe(true);
-      if (check.ok) {
-        expect(check.wallet.name).toBe('Cash');
-        expect(check.usedDefaultWallet).toBe(true);
+      expect(checkMulti.ok).toBe(false);
+      if (!checkMulti.ok) {
+        expect(checkMulti.code).toBe('WALLET_CLARIFICATION_REQUIRED');
+        expect(checkMulti.validWallets).toEqual(['Cash', 'BCA', 'QRIS GoPay']);
+      }
+
+      const recordBlockedSpy = vi.fn();
+      const blockedTxService = {
+        getSupabaseClient: () => null,
+        resolveCategory: vi.fn(),
+        recordTransaction: recordBlockedSpy,
+      } as unknown as TransactionService;
+
+      const blockedOutcome = await executeAgentTool({
+        fnName: 'record_transactions',
+        fnArgs: {
+          transactions: [
+            {
+              type: 'expense',
+              description: 'Kopi',
+              amount: 25000,
+              wallet_name: 'Cash',
+              category: 'Makanan & Minuman',
+            },
+          ],
+        },
+        rawUserText: 'beli kopi 25rb',
+        user: USER,
+        wallets: WALLETS,
+        activeDraft: null,
+        externalMessageId: 'web_guard_clarify',
+        timeZone: 'Asia/Jakarta',
+        txService: blockedTxService,
+      });
+
+      expect(recordBlockedSpy).not.toHaveBeenCalled();
+      expect(blockedOutcome.mutated).toBeFalsy();
+      expect(blockedOutcome.responsePayload).toMatchObject({
+        ok: false,
+        code: 'WALLET_CLARIFICATION_REQUIRED',
+      });
+
+      // Edge case: user only has 1 active wallet -> allowed directly without redundant prompt
+      const singleWallet = [WALLETS[0]];
+      const checkSingle = validateWalletSelection({
+        rawUserText: 'beli kopi 25rb',
+        llmWalletName: '',
+        wallets: singleWallet,
+        defaultWallet: singleWallet[0],
+      });
+      expect(checkSingle.ok).toBe(true);
+      if (checkSingle.ok) {
+        expect(checkSingle.wallet.name).toBe('Cash');
+        expect(checkSingle.usedDefaultWallet).toBe(false);
       }
 
       const mockTxService = {
@@ -151,12 +201,12 @@ describe('Deterministic Semantic Guardrails (Anti-Hallucination)', () => {
           transaction_id: '11111111-1111-4111-8111-111111111111',
           wallet_name: 'Cash',
           wallet_balance: 475_000,
-          total_balance: 2_825_000,
+          total_balance: 475_000,
           transaction_date: '2026-11-24T05:00:00.000Z',
         }),
       } as unknown as TransactionService;
 
-      const outcome = await executeAgentTool({
+      const singleOutcome = await executeAgentTool({
         fnName: 'record_transactions',
         fnArgs: {
           transactions: [
@@ -171,18 +221,17 @@ describe('Deterministic Semantic Guardrails (Anti-Hallucination)', () => {
         },
         rawUserText: 'beli kopi 25rb',
         user: USER,
-        wallets: WALLETS,
+        wallets: singleWallet,
         activeDraft: null,
-        externalMessageId: 'web_guard_default',
+        externalMessageId: 'web_guard_single',
         timeZone: 'Asia/Jakarta',
         txService: mockTxService,
       });
 
-      expect(outcome.shortCircuit?.txMeta).toMatchObject({
+      expect(singleOutcome.shortCircuit?.txMeta).toMatchObject({
         transactionId: '11111111-1111-4111-8111-111111111111',
         walletName: 'Cash',
-        usedDefaultWallet: true,
-        warnings: ['Pakai dompet default: Cash'],
+        usedDefaultWallet: false,
       });
     });
   });

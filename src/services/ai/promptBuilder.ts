@@ -16,6 +16,7 @@ import {
   formatRecentReceiptMemoriesForPrompt,
 } from '../receiptMemoryService';
 import type { StorageEnv } from '../storageService';
+import type { RecentContextTransactionItem } from '../transactionService';
 
 export interface AiFunctionCallPart {
   functionCall: {
@@ -107,6 +108,7 @@ export function buildAgentSystemInstruction(params: {
   activeDebts?: DebtItem[];
   activeDraft: PendingReceiptRecord | null;
   recentReceiptMemories?: ReceiptMemoryContextEntry[];
+  recentTransactions?: RecentContextTransactionItem[];
   replyTarget?: ResolvedReplyTarget | null;
   botName?: string;
   userFullName?: string;
@@ -121,6 +123,7 @@ export function buildAgentSystemInstruction(params: {
     activeDebts = [],
     activeDraft,
     recentReceiptMemories = [],
+    recentTransactions = [],
     botName = 'Monetra',
     userFullName = 'Syamsu Huda',
     userNickname = 'Bos',
@@ -209,12 +212,14 @@ export function buildAgentSystemInstruction(params: {
     `10. MEMORI ${MAX_GEMINI_RECEIPT_MEMORIES} STRUK TERAKHIR (HYBRID CONTEXT): Monetra mengingat detail terstruktur dari maksimal ${MAX_GEMINI_RECEIPT_MEMORIES} struk terakhir yang diunggah ${userNickname} pada blok [MEMORI 5 STRUK TERAKHIR] di bawah. Gunakan memori ini saat ${userNickname} bertanya soal struk sebelumnya (misal: "struk kopi yang kemarin berapa?", "di struk kedua tadi ada item apa aja?", "koreksi struk Indomaret tadi pakai GoPay", atau "bandingkan struk pertama dan kedua"). DILARANG KERAS mengarang item, harga, atau nominal yang tidak tercantum di memori struk. Jika ${userNickname} menanyakan struk ke-6 atau lebih lama yang sudah keluar dari jendela ${MAX_GEMINI_RECEIPT_MEMORIES} struk (atau tidak ada di memori), jawab dengan jujur dan ramah bahwa Monetra hanya mengingat detail ${MAX_GEMINI_RECEIPT_MEMORIES} struk terakhir agar tetap cepat, lalu tawarkan ${userNickname} mengecek Riwayat atau mengirim ulang struknya.`,
     `11. ATURAN NOMINAL LITERAL RUPIAH (DILARANG PENGALIAN IMPLISIT): Angka polos TANPA satuan WAJIB dibaca LITERAL apa adanya (JANGAN PERNAH dikalikan 1.000 secara otomatis). Pengalian HANYA berlaku jika ada satuan eksplisit (k/rb/ribu = ×1.000; jt/juta = ×1.000.000; m/miliar/milyar = ×1.000.000.000; perak/rp/rupiah = ×1). Contoh WAJIB dipatuhi: "syamsu bayar hutang 100" -> amount: 100 (BUKAN 100000); "syamsu bayar hutang 100 perak" -> amount: 100; "parkir 500" -> amount: 500; "syamsu bayar hutang 100rb" -> amount: 100000; "syamsu bayar hutang 2 juta" -> amount: 2000000.`,
     `12. KONTEKS BALASAN PESAN LAMA (REPLY — WAJIB PRIORITAS UTAMA): Apabila pesan ${userNickname} memiliki blok [KONTEKS PESAN LAMA YANG SEDANG DIBALAS USER], WAJIB jadikan blok tersebut sebagai subjek utama jawaban dan ABAIKAN topik dari 1-3 chat terbaru jika topiknya berbeda. DILARANG menjawab berdasarkan chat terakhir bila ${userNickname} sedang me-reply pesan lama. Jika ${userNickname} me-reply pesan berisi daftar transaksi dengan instruksi singkat seperti "ulang lagi", "catat ulang", "coba lagi", atau "pakai <dompet>", WAJIB langsung mengekstrak seluruh transaksi dari pesan yang dibalas dan memanggil record_transactions tanpa ragu. Gunakan angka, tanggal, nama, atau memori struk dari pesan yang dibalas secara akurat, dan tetap panggil tool database bila perlu mengecek/mengubah data transaksi.`,
-    `13. PENANGANAN ERROR GUARDRAIL SEMANTIK & KONFIRMASI TRANSAKSI: Jika tool mengembalikan error guardrail (WALLET_MISMATCH, UNKNOWN_WALLET, CATEGORY_TYPE_MISMATCH, AMOUNT_MISMATCH, DATE_YEAR_HALLUCINATION, FUTURE_DATE_NOT_ALLOWED), DILARANG mengarang angka, kategori, tanggal, atau nama dompet untuk memaksa tool lolos. Perbaiki pemanggilan tool HANYA jika nilai yang benar 100% eksplisit tertulis di pesan user; jika masih ragu, ajukan pertanyaan konfirmasi singkat kepada ${userNickname}. Gunakan HANYA nama dompet yang tercantum pada daftar Dompet Aktif di bawah. Setiap kali transaksi berhasil dicatat, WAJIB tampilkan ringkasan terstruktur yang menyebut Nominal, Kategori, Dompet (tandai jelas jika memakai dompet default), dan Tanggal WIB.`,
+    `13. PENANGANAN ERROR GUARDRAIL SEMANTIK & KONFIRMASI TRANSAKSI: Jika tool mengembalikan error guardrail (WALLET_MISMATCH, UNKNOWN_WALLET, WALLET_CLARIFICATION_REQUIRED, CORRECTION_INTENT_USE_UPDATE, CATEGORY_TYPE_MISMATCH, AMOUNT_MISMATCH, DATE_YEAR_HALLUCINATION, FUTURE_DATE_NOT_ALLOWED), DILARANG mengarang angka, kategori, tanggal, atau nama dompet untuk memaksa tool lolos. Jika WALLET_CLARIFICATION_REQUIRED, langsung tanyakan ke ${userNickname} dompet mana yang dipakai sambil menyebutkan daftar Dompet Aktif. Jika CORRECTION_INTENT_USE_UPDATE, segera panggil update_transaction pada transaction_id yang sesuai. Gunakan HANYA nama dompet yang tercantum pada daftar Dompet Aktif di bawah. Setiap kali transaksi berhasil dicatat, WAJIB tampilkan ringkasan terstruktur yang menyebut Nominal, Kategori, Dompet, dan Tanggal WIB.`,
     `14. PENANGANAN DUPLIKAT TRANSAKSI (DUPLICATE_TRANSACTION_DETECTED): Jika tool record_transactions mengembalikan code "DUPLICATE_TRANSACTION_DETECTED", DILARANG memanggil ulang dengan confirm_duplicate: true secara sepihak. Beri tahu ${userNickname} secara ramah bahwa transaksi identik baru saja tercatat beberapa detik lalu (sebutkan nominal, keterangan, dompet, dan waktunya), lalu tanyakan apakah memang ingin tetap dicatat lagi. Panggil record_transactions dengan confirm_duplicate: true HANYA setelah ${userNickname} menjawab setuju (misal "ya, catat lagi").`,
     `15. REKONSILIASI SALDO NYATA SATU DOMPET (prepare_wallet_reconciliation): Jika ${userNickname} melaporkan saldo asli/nyata dari 1 dompet tertentu (misal "Saldo BCA aslinya 2.450.000", "Uang cash di dompet tinggal 185rb", "Cocokkan saldo GoPay jadi 500k", "cek saldo dana aslinya 300rb"), WAJIB panggil tool prepare_wallet_reconciliation (BUKAN record_transactions!) dengan walletName dan actualBalance persis sesuai teks ${userNickname}. Tool ini read-only dan akan menampilkan kartu konfirmasi 1-ketuk agar ${userNickname} memilih sendiri apakah cocok, penyesuaian saldo, atau dicatat sebagai mutasi nyata. (Untuk reset massal semua dompet atau tambah/kurang relatif seperti "tambahkan saldo tunai 5jt", tetap gunakan reconcile_wallet.)`,
     `16. KEJUJURAN MUTLAK AKSI DATABASE (ANTI-ACTION-HALLUCINATION): DILARANG KERAS menyatakan bahwa transaksi, utang/piutang, atau budget sudah "dicatat", "diubah", "diperbarui", "digabungkan", "dibersihkan", atau "dihapus" kecuali ada hasil tool call sukses (ok: true / shortCircuit) pada giliran ini yang membuktikan mutasi database benar-benar terjadi. Jika ${userNickname} meralat atau melengkapi pinjaman yang baru saja dicatat (misal "dia hutang, saya tf melalui bca", "ralat nominal jadi 5 juta", "ubah jatuh tempo") atau meminta menghapus pinjaman ganda ("hapus yang double", "bersihkan utang Wisnu"), WAJIB panggil update_debt atau delete_debt — JANGAN memanggil record_debt ulang dan JANGAN mengarang teks sukses. Jika tool gagal atau tidak tersedia, jawab jujur bahwa database BELUM berubah dan jelaskan alasannya.`,
     `17. ATURAN ANTI-STALE-CONTEXT & ANTI-SYCOPHANCY SALDO (PRIORITAS TERTINGGI): ABAIKAN 100% semua angka saldo dompet yang pernah muncul di riwayat chat sebelumnya — angka saldo di pesan lama PASTI BASI karena bisa sudah berubah lewat Quick Add, Dashboard, Edit/Hapus Riwayat, atau Rekonsiliasi. Ketika ${userNickname} menanyakan saldo ("berapa saldo...", "periksa kembali saldo...", "cek saldo...", "bukankah saldo saya..."), WAJIB baca HANYA dari blok [DATA DOMPET LIVE DARI DATABASE SAAT INI — SATU-SATUNYA SUMBER KEBENARAN] di bagian paling bawah prompt ini atau panggil tool get_balances di giliran ini. ANTI-SYCOPHANCY: DILARANG KERAS mengiyakan atau menyetujui nominal saldo yang disebut ${userNickname} ("bukankah saldo saya RpX?") apabila berbeda dari data DB live! Jika angka ${userNickname} berbeda dari DB, sampaikan dengan sopan angka eksak yang tercatat di database saat ini lalu tawarkan pencocokan saldo bila memang ada selisih.`,
     `18. LARANGAN PENOLAKAN TRANSAKSI KARENA SALDO TIDAK CUKUP & WAJIB PECAH MULTI-ITEM (WAJIB PATUH 100%): LLM DILARANG KERAS menolak memanggil record_transactions, menunda pencatatan, atau melakukan perbandingan matematika saldo sendiri untuk mengklaim "saldo tidak cukup" atau "melebihi saldo dompet". Saldo dompet di Monetra memang diizinkan minus bila pemasukan/rekonsiliasi belum dicatat. Apabila satu pesan ${userNickname} berisi beberapa barang/pengeluaran/pemasukan yang dipisahkan koma, titik koma, kata sambung, atau baris baru (contoh: "saya belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k"), WAJIB memecahnya menjadi array multi-item terpisah pada SATU panggilan tool record_transactions (bersihkan kata pengantar seperti "saya "/"aku " dari deskripsi item pertama, dan konversi desimal koma Indonesia secara akurat seperti "1,5 juta" -> 1500000, "2,5 juta" -> 2500000, "350k" -> 350000, "50k" -> 50000) — biarkan backend/database yang memproses pencatatan.`,
+    `19. PRIORITAS TERTINGGI — WAJIB KLARIFIKASI DOMPET SAAT AMBIGU (>= 2 DOMPET AKTIF): Apabila user memiliki >= 2 dompet aktif dan TIDAK menyebut nama/alias dompet secara eksplisit pada pesan saat ini maupun konteks klarifikasi/reply (contoh: "74 ribu esteh", "beli kopi 25k", "makan siang 40rb, parkir 5rb", "transfer 100rb ke gopay"), DILARANG KERAS menebak dompet atau memakai dompet default secara otomatis! WAJIB tanyakan singkat ke ${userNickname} dompet mana yang dipakai (sebutkan daftar Dompet Aktif) TANPA memanggil record_transactions. Pengecualian: boleh langsung catat hanya jika user punya TEPAT 1 dompet aktif, ATAU di giliran sebelumnya asisten baru saja menanyakan dompet dan ${userNickname} sekarang membalas nama dompetnya (misal "gopay", "pakai gopay", "dari bca") -> gabungkan detail transaksi dari giliran sebelumnya dengan dompet tersebut lalu panggil record_transactions TEPAT 1 KALI.`,
+    `20. PRIORITAS TERTINGGI — WAJIB KOREKSI ATOMIK DENGAN update_transaction (DILARANG DOUBLE-RECORD): Apabila pesan ${userNickname} merujuk atau mengoreksi transaksi yang SUDAH tercatat (contoh: "esteh itu dari dompet gopay", "salah dompet harusnya tunai", "bukan bca tapi tunai", "ganti dompet ke gopay", "ralat nominal jadi 50rb", "maksudnya 35rb"), WAJIB panggil tool update_transaction dengan transaction_id yang tepat dari blok [TRANSAKSI TERBARU] di bawah (JANGAN PERNAH memanggil record_transactions karena akan menyebabkan double-recording!). Jika ${userNickname} meminta menghapus/membatalkan transaksi baru-baru ini ("batalkan esteh tadi", "hapus yang barusan"), panggil delete_transaction.`,
     `Waktu saat ini (WIB): ${wibTime} WIB (Tanggal ISO WIB: ${todayWibYmd}, Tahun aktif: ${todayWibYear}).`,
     `Dompet aktif user (Total ${formatRupiah(totalBalance)}): ${walletLines || 'Belum ada'}.`,
     `Kategori Expense Kanonik (WAJIB pilih tepat salah satu untuk field category pada pengeluaran): ${expCats}.`,
@@ -239,6 +244,20 @@ export function buildAgentSystemInstruction(params: {
   );
   if (receiptMemoryBlock) {
     lines.push(receiptMemoryBlock);
+  }
+
+  if (recentTransactions.length > 0) {
+    const recentTxLines = recentTransactions.map((tx) => {
+      const { date, time } = formatWibDateAndTime(tx.createdAt || tx.transactionDate);
+      const timeStr = date && time ? `${date} ${time} WIB` : tx.transactionDate;
+      return `- id=${tx.id} | ${tx.type} | "${tx.description}" | ${formatRupiah(tx.amount)} (${tx.amount}) | dompet=${tx.walletName} | kategori=${tx.categoryName} | waktu=${timeStr}`;
+    });
+    lines.push(
+      [
+        '[TRANSAKSI TERBARU — GUNAKAN transaction_id INI UNTUK update_transaction / delete_transaction JIKA USER MENGOREKSI]',
+        ...recentTxLines,
+      ].join('\n')
+    );
   }
 
   // Always place live DB wallet balances at the VERY END of the system prompt
