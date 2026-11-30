@@ -1,4 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  InsufficientBalanceError,
+  WalletArchivedError,
+  isWalletArchivedError,
+  parseInsufficientBalanceError,
+} from '../lib/insufficientBalance';
 import { getCurrentWibDate } from '../utils/wibDate';
 
 export type DebtDirection = 'payable' | 'receivable';
@@ -244,6 +250,9 @@ export async function createDebt(
   });
 
   if (error || !data) {
+    const insufficient = parseInsufficientBalanceError(error, 'debt');
+    if (insufficient) throw insufficient;
+    if (isWalletArchivedError(error)) throw new WalletArchivedError();
     const msg = error?.message ?? '';
     if (msg.includes('WALLET_REQUIRED')) throw new Error('WALLET_REQUIRED');
     if (msg.includes('WALLET_NOT_FOUND')) throw new Error('WALLET_NOT_FOUND');
@@ -294,6 +303,9 @@ export async function recordDebtPayment(
   });
 
   if (error) {
+    const insufficient = parseInsufficientBalanceError(error, 'debt');
+    if (insufficient) throw insufficient;
+    if (isWalletArchivedError(error)) throw new WalletArchivedError();
     const msg = error.message ?? '';
     if (msg.includes('DEBT_ALREADY_PAID')) throw new Error('DEBT_ALREADY_PAID');
     if (msg.includes('PAYMENT_EXCEEDS_REMAINING')) {
@@ -528,6 +540,48 @@ export async function settleDebtByCounterparty(
     };
   }
 
+  // Pre-validate total payable outlay BEFORE FIFO loop so multi-debt settlement never partial-pays
+  if (primaryDirection === 'payable' && typeof supabase.from === 'function') {
+    try {
+      const walletLookup = await supabase
+        .from('wallets')
+        .select('id, name, current_balance, is_archived')
+        .eq('id', input.walletId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      const wRow = walletLookup?.data as
+        | { name?: string; current_balance?: number; is_archived?: boolean }
+        | null
+        | undefined;
+      if (!walletLookup?.error && wRow) {
+        if (wRow.is_archived) {
+          throw new WalletArchivedError();
+        }
+        if (Number.isFinite(Number(wRow.current_balance))) {
+          const currentBal = Math.round(Number(wRow.current_balance));
+          if (currentBal < payTotal) {
+            throw new InsufficientBalanceError({
+              walletName: wRow.name || input.walletName,
+              currentBalance: Math.max(0, currentBal),
+              requiredAmount: payTotal,
+              shortfall: payTotal - Math.max(0, currentBal),
+              operation: 'debt',
+            });
+          }
+        }
+      }
+    } catch (err) {
+      if (
+        err instanceof InsufficientBalanceError ||
+        err instanceof WalletArchivedError
+      ) {
+        throw err;
+      }
+      // Minimal test mocks without full `.from('wallets')` chain fall through to atomic RPC
+    }
+  }
+
   let leftToAllocate = payTotal;
   let updatedWalletBalance = 0;
   const allocations: SettleDebtAllocation[] = [];
@@ -613,6 +667,9 @@ export async function updateDebt(
   const { data, error } = await supabase.rpc('update_debt_atomic', rpcPayload);
 
   if (error || !data) {
+    const insufficient = parseInsufficientBalanceError(error, 'reversal');
+    if (insufficient) throw insufficient;
+    if (isWalletArchivedError(error)) throw new WalletArchivedError();
     const msg = error?.message ?? '';
     if (msg.includes('DEBT_NOT_FOUND')) throw new Error('DEBT_NOT_FOUND');
     if (msg.includes('TOTAL_BELOW_PAID')) throw new Error('TOTAL_BELOW_PAID');
@@ -652,6 +709,9 @@ export async function deleteDebt(
   });
 
   if (error) {
+    const insufficient = parseInsufficientBalanceError(error, 'reversal');
+    if (insufficient) throw insufficient;
+    if (isWalletArchivedError(error)) throw new WalletArchivedError();
     const msg = error.message ?? '';
     if (msg.includes('DEBT_HAS_PAYMENTS')) throw new Error('DEBT_HAS_PAYMENTS');
     console.error('[supabase] delete_debt_atomic failed:', error);

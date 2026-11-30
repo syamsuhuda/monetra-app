@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { formatRupiah } from '../lib/formatter';
+import { NegativeTargetBalanceError } from '../lib/insufficientBalance';
 import type { WalletRecord, WebChatButton } from '../types/domain';
 import type { TelegramReplyMarkup } from '../types/telegram';
 import { executeAccountReconciliation } from './reconciliationService';
@@ -161,7 +162,12 @@ export async function createPendingBalanceAdjustment(params: {
 
   const allChanges: BalanceAdjustmentChange[] = targets.map(
     ({ wallet, targetBalance }) => {
-      const normalizedTarget = Math.max(0, Math.round(targetBalance));
+      if (!Number.isFinite(targetBalance) || Math.round(targetBalance) < 0) {
+        throw new NegativeTargetBalanceError(
+          `Saldo dompet ${wallet.name} tidak boleh negatif (diminta ${formatRupiah(targetBalance)}). Saldo dompet minimal Rp0.`
+        );
+      }
+      const normalizedTarget = Math.round(targetBalance);
       const previousBalance = Math.round(Number(wallet.current_balance) || 0);
       return {
         walletId: wallet.id,

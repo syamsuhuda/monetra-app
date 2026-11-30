@@ -1,6 +1,12 @@
 import { normalizeExpenseCategory } from '../constants/categories';
 import { formatDateTimeWIB, formatDateWIB, formatRupiah } from '../lib/formatter';
 import {
+  InsufficientBalanceError,
+  NegativeTargetBalanceError,
+  WalletArchivedError,
+  formatInsufficientBalanceText,
+} from '../lib/insufficientBalance';
+import {
   countMonetaryAmountTokens,
   hasNonExpenseIntentKeywords,
   type NaturalBalanceQuery,
@@ -234,6 +240,19 @@ export class BotOrchestrator {
     if (!shouldRouteReplyToAi) {
       if (fastParsed.kind === 'reconcile') {
         return this.proposeReconcileAdjustment(fastParsed, input);
+      }
+      if (
+        fastParsed.kind === 'unknown' &&
+        fastParsed.reason === 'Saldo dompet tidak boleh negatif (minimal Rp0).'
+      ) {
+        const msg = `⚠️ ${fastParsed.reason}`;
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
       }
       if (fastParsed.kind === 'command') {
         return this.executeCommand(fastParsed.command, input);
@@ -683,6 +702,102 @@ export class BotOrchestrator {
         )
       : lines;
 
+    // Pre-check cumulative outflows across all batch lines before writing any item
+    const preCheckWallets = await this.txService.getUserWallets(input.user.id);
+    if (preCheckWallets.length > 0) {
+      const runningMap = new Map<string, number>(
+        preCheckWallets.map((w) => [w.id, Math.round(Number(w.current_balance) || 0)])
+      );
+      const initialMap = new Map<string, number>(runningMap);
+      const minRunningMap = new Map<string, number>();
+      const walletsById = new Map<string, WalletRecord>(
+        preCheckWallets.map((w) => [w.id, w])
+      );
+      const failedOrder: string[] = [];
+
+      const findWalletBySlug = (slug: string | null): WalletRecord | null => {
+        if (!slug) {
+          return (
+            (input.user.default_wallet_id
+              ? preCheckWallets.find((w) => w.id === input.user.default_wallet_id)
+              : undefined) ??
+            (preCheckWallets.length === 1 ? preCheckWallets[0] : null)
+          );
+        }
+        const norm = slug.toLowerCase();
+        return (
+          preCheckWallets.find(
+            (w) => w.slug.toLowerCase() === norm || w.name.toLowerCase() === norm
+          ) ?? null
+        );
+      };
+
+      const recordNegativeIfNeeded = (walletId: string, nextBal: number) => {
+        if (nextBal < 0) {
+          const prevMin = minRunningMap.get(walletId);
+          if (prevMin === undefined) {
+            minRunningMap.set(walletId, nextBal);
+            failedOrder.push(walletId);
+          } else if (nextBal < prevMin) {
+            minRunningMap.set(walletId, nextBal);
+          }
+        }
+      };
+
+      for (const l of effectiveLines) {
+        const lineParsed = parseMessage(l);
+        if (lineParsed.kind === 'transaction') {
+          const w = findWalletBySlug(lineParsed.walletSlug);
+          if (!w) continue;
+          const curr = runningMap.get(w.id) ?? 0;
+          const next =
+            lineParsed.type === 'expense'
+              ? curr - Math.round(lineParsed.amount)
+              : curr + Math.round(lineParsed.amount);
+          runningMap.set(w.id, next);
+          recordNegativeIfNeeded(w.id, next);
+        } else if (lineParsed.kind === 'transfer') {
+          const fromW = findWalletBySlug(lineParsed.fromWalletSlug);
+          const toW = findWalletBySlug(lineParsed.toWalletSlug);
+          if (!fromW) continue;
+          const totalOut = Math.round(lineParsed.amount + lineParsed.adminFee);
+          const nextFrom = (runningMap.get(fromW.id) ?? 0) - totalOut;
+          runningMap.set(fromW.id, nextFrom);
+          recordNegativeIfNeeded(fromW.id, nextFrom);
+          if (toW && toW.id !== fromW.id) {
+            runningMap.set(
+              toW.id,
+              (runningMap.get(toW.id) ?? 0) + Math.round(lineParsed.amount)
+            );
+          }
+        }
+      }
+
+      if (failedOrder.length > 0) {
+        const failedId = failedOrder[0];
+        const w = walletsById.get(failedId)!;
+        const init = initialMap.get(failedId) ?? 0;
+        const shortfall = Math.abs(minRunningMap.get(failedId)!);
+        const msg = formatInsufficientBalanceText(
+          {
+            walletName: w.name,
+            currentBalance: Math.max(0, init),
+            requiredAmount: Math.max(0, init) + shortfall,
+            shortfall,
+            operation: 'batch',
+          },
+          'whatsapp'
+        );
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+    }
+
     for (let i = 0; i < effectiveLines.length; i++) {
       const lineText = effectiveLines[i];
       const lineNumber = i + 1;
@@ -897,17 +1012,55 @@ export class BotOrchestrator {
         };
       }
 
-      const transferResult = await this.txService.transferBetweenWallets({
-        userId: input.user.id,
-        fromWalletId: fromWallet.id,
-        toWalletId: toWallet.id,
-        amount: parsed.amount,
-        adminFee: parsed.adminFee,
-        description: `Transfer ${fromWallet.name} -> ${toWallet.name}`,
-        source: input.source,
-        externalMessageId: input.externalMessageId,
-        transactionDate: parsed.occurredAt ?? null,
-      });
+      const requiredTotal = parsed.amount + parsed.adminFee;
+      if (fromWallet.current_balance < requiredTotal) {
+        const msg = formatInsufficientBalanceText(
+          {
+            walletName: fromWallet.name,
+            currentBalance: fromWallet.current_balance,
+            requiredAmount: requiredTotal,
+            shortfall: requiredTotal - Math.max(0, fromWallet.current_balance),
+            operation: 'transfer',
+          },
+          'whatsapp'
+        );
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+
+      let transferResult: Awaited<
+        ReturnType<TransactionService['transferBetweenWallets']>
+      >;
+      try {
+        transferResult = await this.txService.transferBetweenWallets({
+          userId: input.user.id,
+          fromWalletId: fromWallet.id,
+          toWalletId: toWallet.id,
+          amount: parsed.amount,
+          adminFee: parsed.adminFee,
+          description: `Transfer ${fromWallet.name} -> ${toWallet.name}`,
+          source: input.source,
+          externalMessageId: input.externalMessageId,
+          transactionDate: parsed.occurredAt ?? null,
+        });
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+          return {
+            kind: 'reply',
+            text: msg,
+            htmlText: msg,
+            transactionRecorded: false,
+            event: { type: 'agent_reply', htmlText: msg },
+          };
+        }
+        throw err;
+      }
 
       if (transferResult.duplicate) {
         return { kind: 'duplicate' };
@@ -1049,16 +1202,53 @@ export class BotOrchestrator {
         };
       }
 
-      const transferResult = await this.txService.transferBetweenWallets({
-        userId: input.user.id,
-        fromWalletId: fromWallet.id,
-        toWalletId: toWallet.id,
-        amount: ambTransfer.amount,
-        adminFee: 0,
-        description: `Transfer ${fromWallet.name} -> ${toWallet.name}`,
-        source: input.source,
-        externalMessageId: input.externalMessageId,
-      });
+      if (fromWallet.current_balance < ambTransfer.amount) {
+        const msg = formatInsufficientBalanceText(
+          {
+            walletName: fromWallet.name,
+            currentBalance: fromWallet.current_balance,
+            requiredAmount: ambTransfer.amount,
+            shortfall: ambTransfer.amount - Math.max(0, fromWallet.current_balance),
+            operation: 'transfer',
+          },
+          'whatsapp'
+        );
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+
+      let transferResult: Awaited<
+        ReturnType<TransactionService['transferBetweenWallets']>
+      >;
+      try {
+        transferResult = await this.txService.transferBetweenWallets({
+          userId: input.user.id,
+          fromWalletId: fromWallet.id,
+          toWalletId: toWallet.id,
+          amount: ambTransfer.amount,
+          adminFee: 0,
+          description: `Transfer ${fromWallet.name} -> ${toWallet.name}`,
+          source: input.source,
+          externalMessageId: input.externalMessageId,
+        });
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+          return {
+            kind: 'reply',
+            text: msg,
+            htmlText: msg,
+            transactionRecorded: false,
+            event: { type: 'agent_reply', htmlText: msg },
+          };
+        }
+        throw err;
+      }
 
       if (transferResult.duplicate) {
         return { kind: 'duplicate' };
@@ -1153,6 +1343,26 @@ export class BotOrchestrator {
       };
     }
 
+    if (parsed.type === 'expense' && wallet.current_balance < parsed.amount) {
+      const msg = formatInsufficientBalanceText(
+        {
+          walletName: wallet.name,
+          currentBalance: wallet.current_balance,
+          requiredAmount: parsed.amount,
+          shortfall: parsed.amount - Math.max(0, wallet.current_balance),
+          operation: 'outflow',
+        },
+        'whatsapp'
+      );
+      return {
+        kind: 'reply',
+        text: msg,
+        htmlText: msg,
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: msg },
+      };
+    }
+
     const rawCategory = await this.txService.resolveCategory(
       input.user.id,
       parsed.type,
@@ -1170,17 +1380,42 @@ export class BotOrchestrator {
         ? rawCategory
         : { ...rawCategory, name: canonicalCatName };
 
-    const rpcResult = await this.txService.recordTransaction({
-      userId: input.user.id,
-      walletId: wallet.id,
-      categoryId: category.id,
-      type: parsed.type,
-      amount: parsed.amount,
-      description: parsed.description,
-      source: input.source,
-      externalMessageId: input.externalMessageId,
-      transactionDate: parsed.occurredAt ?? null,
-    });
+    let rpcResult: Awaited<ReturnType<TransactionService['recordTransaction']>>;
+    try {
+      rpcResult = await this.txService.recordTransaction({
+        userId: input.user.id,
+        walletId: wallet.id,
+        categoryId: category.id,
+        type: parsed.type,
+        amount: parsed.amount,
+        description: parsed.description,
+        source: input.source,
+        externalMessageId: input.externalMessageId,
+        transactionDate: parsed.occurredAt ?? null,
+      });
+    } catch (err) {
+      if (err instanceof InsufficientBalanceError) {
+        const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+      if (err instanceof WalletArchivedError) {
+        const msg = `⚠️ ${err.message}`;
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+      throw err;
+    }
 
     if (rpcResult.duplicate) {
       return { kind: 'duplicate' };
@@ -1313,6 +1548,26 @@ export class BotOrchestrator {
           idempotencyKey: input.externalMessageId,
         });
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+          return {
+            kind: 'reply',
+            text: msg,
+            htmlText: msg,
+            transactionRecorded: false,
+            event: { type: 'agent_reply', htmlText: msg },
+          };
+        }
+        if (err instanceof WalletArchivedError) {
+          const msg = `⚠️ ${err.message}`;
+          return {
+            kind: 'reply',
+            text: msg,
+            htmlText: msg,
+            transactionRecorded: false,
+            event: { type: 'agent_reply', htmlText: msg },
+          };
+        }
         if (!allowLegacyReceivableFallback) {
           throw err;
         }
@@ -1427,13 +1682,37 @@ export class BotOrchestrator {
         };
 
       case 'undo': {
-        const result = await this.txService.undoLastTransaction(input.user.id);
-        return {
-          kind: 'reply',
-          text: formatUndoReply(result),
-          transactionRecorded: false,
-          event: { type: 'undo', result },
-        };
+        try {
+          const result = await this.txService.undoLastTransaction(input.user.id);
+          return {
+            kind: 'reply',
+            text: formatUndoReply(result),
+            transactionRecorded: false,
+            event: { type: 'undo', result },
+          };
+        } catch (err) {
+          if (err instanceof InsufficientBalanceError) {
+            const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+            return {
+              kind: 'reply',
+              text: msg,
+              htmlText: msg,
+              transactionRecorded: false,
+              event: { type: 'agent_reply', htmlText: msg },
+            };
+          }
+          if (err instanceof WalletArchivedError) {
+            const msg = `⚠️ ${err.message}`;
+            return {
+              kind: 'reply',
+              text: msg,
+              htmlText: msg,
+              transactionRecorded: false,
+              event: { type: 'agent_reply', htmlText: msg },
+            };
+          }
+          throw err;
+        }
       }
 
       case 'saldo': {
@@ -1635,11 +1914,39 @@ export class BotOrchestrator {
       targets.push({ wallet, targetBalance: computeTarget(wallet.current_balance) });
     }
 
-    const proposal = await createPendingBalanceAdjustment({
-      supabase: this.txService.getClient(),
-      userId: input.user.id,
-      targets,
-    });
+    for (const target of targets) {
+      if (!Number.isFinite(target.targetBalance) || Math.round(target.targetBalance) < 0) {
+        const msg = `⚠️ Saldo dompet ${target.wallet.name} tidak boleh negatif (minimal Rp0).`;
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+    }
+
+    let proposal: Awaited<ReturnType<typeof createPendingBalanceAdjustment>>;
+    try {
+      proposal = await createPendingBalanceAdjustment({
+        supabase: this.txService.getClient(),
+        userId: input.user.id,
+        targets,
+      });
+    } catch (err) {
+      if (err instanceof NegativeTargetBalanceError) {
+        const msg = `⚠️ ${err.message}`;
+        return {
+          kind: 'reply',
+          text: msg,
+          htmlText: msg,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: msg },
+        };
+      }
+      throw err;
+    }
 
     if (proposal.kind === 'unchanged') {
       return {

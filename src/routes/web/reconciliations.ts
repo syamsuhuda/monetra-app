@@ -1,6 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  NegativeTargetBalanceError,
+  WalletArchivedError,
+} from '../../lib/insufficientBalance';
+import {
   executeAccountReconciliation,
   getLedgerHealthAndAuditQueue,
   getReconciliationHistory,
@@ -19,7 +23,7 @@ const ReconcilePostSchema = z.object({
   actualBalance: z
     .number()
     .finite('actualBalance harus berupa angka valid.')
-    .min(-MAX_SAFE_AMOUNT, 'Saldo aktual melebihi batas aman.')
+    .min(0, 'Saldo aktual tidak boleh negatif (minimal Rp0).')
     .max(MAX_SAFE_AMOUNT, 'Saldo aktual melebihi batas maksimum aman (Rp1 triliun).'),
   resolutionType: z.enum(['matched', 'adjustment', 'recorded_mutation']),
   categoryId: z.string().uuid().nullable().optional(),
@@ -85,6 +89,9 @@ webReconciliationRoutes.post('/reconciliations', async (c) => {
     });
     return c.json(result, 200);
   } catch (err) {
+    if (err instanceof NegativeTargetBalanceError || err instanceof WalletArchivedError) {
+      return c.json({ error: err.message, code: err.code }, 400);
+    }
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'WALLET_NOT_FOUND') {
       return c.json({ error: 'Dompet tidak ditemukan atau sudah diarsipkan.' }, 404);
@@ -183,6 +190,9 @@ webReconciliationRoutes.post('/audit/ledger-health/repair', async (c) => {
     );
     return c.json(repaired, 200);
   } catch (err) {
+    if (err instanceof NegativeTargetBalanceError || err instanceof WalletArchivedError) {
+      return c.json({ error: err.message, code: err.code }, 400);
+    }
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'WALLET_NOT_FOUND') {
       return c.json({ error: 'Dompet tidak ditemukan.' }, 404);

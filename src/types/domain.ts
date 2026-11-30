@@ -278,6 +278,7 @@ export interface ReceivableRecord {
 
 export interface ConfirmSplitSelfResult {
   confirmed: boolean;
+  code?: string;
   message?: string;
   transaction_id?: string;
   amount?: number;
@@ -288,10 +289,14 @@ export interface ConfirmSplitSelfResult {
   wallet_name?: string;
   wallet_balance?: number;
   total_balance?: number;
+  current_balance?: number;
+  required_amount?: number;
+  shortfall?: number;
 }
 
 export interface ConfirmSplitTalanganResult {
   confirmed: boolean;
+  code?: string;
   message?: string;
   my_tx_id?: string;
   talangan_tx_id?: string;
@@ -304,6 +309,9 @@ export interface ConfirmSplitTalanganResult {
   wallet_name?: string;
   wallet_balance?: number;
   total_balance?: number;
+  current_balance?: number;
+  required_amount?: number;
+  shortfall?: number;
 }
 
 export interface SettleReceivableResult {
@@ -448,6 +456,9 @@ export interface ConfirmPendingReceiptRpcResult {
   wallet_name?: string;
   wallet_balance?: number;
   total_balance?: number;
+  current_balance?: number;
+  required_amount?: number;
+  shortfall?: number;
 }
 
 export interface BatchSuccessItem {

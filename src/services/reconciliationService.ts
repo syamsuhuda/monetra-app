@@ -1,4 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  NegativeTargetBalanceError,
+  WalletArchivedError,
+  isNegativeTargetBalanceError,
+  isWalletArchivedError,
+  parseInsufficientBalanceError,
+} from '../lib/insufficientBalance';
 import { formatWibDateAndTime, getCurrentWibDate } from '../utils/wibDate';
 
 export type ReconciliationResolutionType =
@@ -151,7 +158,13 @@ export function validateActualBalance(
     return { ok: false, error: 'Nominal saldo nyata harus berupa angka yang valid.' };
   }
   const rounded = Math.round(raw);
-  if (Math.abs(rounded) > MAX_ABS_RECONCILE_BALANCE) {
+  if (rounded < 0) {
+    return {
+      ok: false,
+      error: 'Nominal saldo nyata tidak boleh negatif (minimal Rp0).',
+    };
+  }
+  if (rounded > MAX_ABS_RECONCILE_BALANCE) {
     return {
       ok: false,
       error: 'Nominal saldo nyata di luar batas wajar (maks Rp1 triliun).',
@@ -604,6 +617,12 @@ export async function executeAccountReconciliation(
   });
 
   if (error) {
+    if (isNegativeTargetBalanceError(error) || parseInsufficientBalanceError(error)) {
+      throw new NegativeTargetBalanceError();
+    }
+    if (isWalletArchivedError(error)) {
+      throw new WalletArchivedError();
+    }
     if (/WALLET_NOT_FOUND/i.test(error.message)) {
       throw new Error('WALLET_NOT_FOUND');
     }

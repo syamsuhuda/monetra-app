@@ -657,6 +657,18 @@ function tryParseReconcile(
   m = normalized.match(RECONCILE_ABSOLUTE_REGEX);
   if (m) return buildResult(m[1], m[2], m[3], 'absolute');
 
+  if (
+    /^\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo|saldo)\b.*\s-\d/i.test(
+      normalized
+    )
+  ) {
+    return {
+      kind: 'unknown',
+      rawText,
+      reason: 'Saldo dompet tidak boleh negatif (minimal Rp0).',
+    };
+  }
+
   return null;
 }
 

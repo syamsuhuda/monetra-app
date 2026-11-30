@@ -4,6 +4,13 @@ import {
 } from '../../constants/categories';
 import { formatRupiah } from '../../lib/formatter';
 import {
+  InsufficientBalanceError,
+  type InsufficientBalanceDetails,
+  NegativeTargetBalanceError,
+  WalletArchivedError,
+  formatInsufficientBalanceText,
+} from '../../lib/insufficientBalance';
+import {
   reconcileAmountWithUserText,
   resolveWalletAlias,
 } from '../../parser/messageParser';
@@ -82,6 +89,26 @@ export interface ToolExecutionOutcome {
   };
   responsePayload?: unknown;
   mutated?: boolean;
+}
+
+function buildInsufficientBalanceOutcome(
+  details: InsufficientBalanceDetails
+): ToolExecutionOutcome {
+  const plainText = formatInsufficientBalanceText(details, 'markdown');
+  const htmlText = formatInsufficientBalanceText(details, 'html');
+  return {
+    mutated: false,
+    responsePayload: {
+      ok: false,
+      code: 'INSUFFICIENT_BALANCE',
+      error: plainText,
+      details,
+    },
+    shortCircuit: {
+      htmlText,
+      plainText,
+    },
+  };
 }
 
 const DEBT_CORRECTION_CUE_REGEX =
@@ -350,16 +377,39 @@ export async function executeAgentTool(params: {
               },
             };
           }
-          const tfRes = await txService.transferBetweenWallets({
-            userId: user.id,
-            fromWalletId: wallet.id,
-            toWalletId: toWallet.id,
-            amount,
-            description: cleanDesc || `Transfer ${wallet.name} -> ${toWallet.name}`,
-            source: 'telegram',
-            externalMessageId,
-            transactionDate: dateCheck.dateIso,
-          });
+          if (wallet.current_balance < amount) {
+            return buildInsufficientBalanceOutcome({
+              walletName: wallet.name,
+              currentBalance: wallet.current_balance,
+              requiredAmount: amount,
+              shortfall: amount - Math.max(0, wallet.current_balance),
+              operation: 'transfer',
+            });
+          }
+          let tfRes: Awaited<ReturnType<TransactionService['transferBetweenWallets']>>;
+          try {
+            tfRes = await txService.transferBetweenWallets({
+              userId: user.id,
+              fromWalletId: wallet.id,
+              toWalletId: toWallet.id,
+              amount,
+              description: cleanDesc || `Transfer ${wallet.name} -> ${toWallet.name}`,
+              source: 'telegram',
+              externalMessageId,
+              transactionDate: dateCheck.dateIso,
+            });
+          } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              return buildInsufficientBalanceOutcome(err.details);
+            }
+            if (err instanceof WalletArchivedError) {
+              return {
+                mutated: false,
+                responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+              };
+            }
+            throw err;
+          }
           const html = [
             '🔄 <b>Transfer Antar-Dompet Berhasil</b>',
             `• Dari: ${escapeHtml(tfRes.from_wallet_name ?? '-')} (Sisa: <b>${escapeHtml(formatRupiah(tfRes.from_wallet_balance ?? 0))}</b>)`,
@@ -368,6 +418,7 @@ export async function executeAgentTool(params: {
             `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(tfRes.total_balance ?? 0))}</b>`,
           ].join('\n');
           return {
+            mutated: true,
             shortCircuit: {
               htmlText: html,
               plainText: `Transfer ${tfRes.from_wallet_name} -> ${tfRes.to_wallet_name} ${formatRupiah(amount)} berhasil.`,
@@ -439,17 +490,41 @@ export async function executeAgentTool(params: {
           }
         }
 
-        const rec = await txService.recordTransaction({
-          userId: user.id,
-          walletId: wallet.id,
-          categoryId: cat.id,
-          type: item.type,
-          amount,
-          description: item.description,
-          source: 'telegram',
-          externalMessageId,
-          transactionDate: dateCheck.dateIso,
-        });
+        if (item.type === 'expense' && wallet.current_balance < amount) {
+          return buildInsufficientBalanceOutcome({
+            walletName: wallet.name,
+            currentBalance: wallet.current_balance,
+            requiredAmount: amount,
+            shortfall: amount - Math.max(0, wallet.current_balance),
+            operation: 'outflow',
+          });
+        }
+
+        let rec: Awaited<ReturnType<TransactionService['recordTransaction']>>;
+        try {
+          rec = await txService.recordTransaction({
+            userId: user.id,
+            walletId: wallet.id,
+            categoryId: cat.id,
+            type: item.type,
+            amount,
+            description: item.description,
+            source: 'telegram',
+            externalMessageId,
+            transactionDate: dateCheck.dateIso,
+          });
+        } catch (err) {
+          if (err instanceof InsufficientBalanceError) {
+            return buildInsufficientBalanceOutcome(err.details);
+          }
+          if (err instanceof WalletArchivedError) {
+            return {
+              mutated: false,
+              responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+            };
+          }
+          throw err;
+        }
 
         const occurredAt = dateCheck.dateIso ? new Date(dateCheck.dateIso) : now;
         const budgetWarnings =
@@ -583,10 +658,21 @@ export async function executeAgentTool(params: {
         });
       }
 
-      const linesHtml: string[] = [];
-      const plainItemLines: string[] = [];
-      const batchExpenseCategories: string[] = [];
-      let totalBatchAmount = 0;
+      if (validatedBatchItems.length === 0) {
+        return {
+          responsePayload: {
+            error: 'Tidak ada item transaksi valid dalam daftar (nominal harus positif dan dompet valid).',
+          },
+        };
+      }
+
+      // Resolve categories + duplicate checks for ALL batch items before any balance mutation
+      const preparedBatch: Array<{
+        item: (typeof validatedBatchItems)[number];
+        categoryId: string;
+        categoryName: string;
+        externalMessageId: string;
+      }> = [];
 
       for (let i = 0; i < validatedBatchItems.length; i++) {
         const item = validatedBatchItems[i];
@@ -619,19 +705,102 @@ export async function executeAgentTool(params: {
             };
           }
         }
-        await txService.recordTransaction({
-          userId: user.id,
-          walletId: item.wallet.id,
+        preparedBatch.push({
+          item,
           categoryId: cat.id,
-          type: item.type,
-          amount: item.amount,
-          description: item.description,
-          source: 'telegram',
+          categoryName: cat.name,
           externalMessageId: `${externalMessageId}_${i + 1}`,
-          transactionDate: item.dateIso,
         });
+      }
+
+      // Cumulative non-negative balance pre-check per wallet across ALL batch items (0 writes if shortfall)
+      const batchRunningBalances = new Map<string, number>();
+      const batchInitialBalances = new Map<string, number>();
+      const batchMinRunningBalances = new Map<string, number>();
+      const batchWalletsById = new Map<string, WalletRecord>();
+      const batchFailedOrder: string[] = [];
+
+      for (const entry of preparedBatch) {
+        const w = entry.item.wallet;
+        batchWalletsById.set(w.id, w);
+        if (!batchInitialBalances.has(w.id)) {
+          const initBal = Math.round(Number(w.current_balance) || 0);
+          batchInitialBalances.set(w.id, initBal);
+          batchRunningBalances.set(w.id, initBal);
+        }
+        const curr = batchRunningBalances.get(w.id)!;
+        const next =
+          entry.item.type === 'expense'
+            ? curr - entry.item.amount
+            : curr + entry.item.amount;
+        batchRunningBalances.set(w.id, next);
+        if (next < 0) {
+          const prevMin = batchMinRunningBalances.get(w.id);
+          if (prevMin === undefined) {
+            batchMinRunningBalances.set(w.id, next);
+            batchFailedOrder.push(w.id);
+          } else if (next < prevMin) {
+            batchMinRunningBalances.set(w.id, next);
+          }
+        }
+      }
+
+      if (batchFailedOrder.length > 0) {
+        const failedId = batchFailedOrder[0];
+        const w = batchWalletsById.get(failedId)!;
+        const initial = batchInitialBalances.get(failedId)!;
+        const shortfall = Math.abs(batchMinRunningBalances.get(failedId)!);
+        return buildInsufficientBalanceOutcome({
+          walletName: w.name,
+          currentBalance: Math.max(0, initial),
+          requiredAmount: Math.max(0, initial) + shortfall,
+          shortfall,
+          operation: 'batch',
+        });
+      }
+
+      const rpcBatchInputs = preparedBatch.map((entry) => ({
+        userId: user.id,
+        walletId: entry.item.wallet.id,
+        categoryId: entry.categoryId,
+        type: entry.item.type,
+        amount: entry.item.amount,
+        description: entry.item.description,
+        source: 'telegram' as const,
+        externalMessageId: entry.externalMessageId,
+        transactionDate: entry.item.dateIso,
+      }));
+
+      try {
+        if (typeof txService.recordTransactionsBatch === 'function') {
+          await txService.recordTransactionsBatch(rpcBatchInputs);
+        } else {
+          for (const inputItem of rpcBatchInputs) {
+            await txService.recordTransaction(inputItem);
+          }
+        }
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
+        throw err;
+      }
+
+      const linesHtml: string[] = [];
+      const plainItemLines: string[] = [];
+      const batchExpenseCategories: string[] = [];
+      let totalBatchAmount = 0;
+
+      for (const entry of preparedBatch) {
+        const { item, categoryName } = entry;
         if (item.type === 'expense') {
-          batchExpenseCategories.push(cat.name);
+          batchExpenseCategories.push(categoryName);
         }
         totalBatchAmount += item.amount;
         const formattedAmt =
@@ -639,10 +808,10 @@ export async function executeAgentTool(params: {
             ? `+${formatRupiah(item.amount)}`
             : formatRupiah(item.amount);
         plainItemLines.push(
-          `• ${item.description} — ${formattedAmt} (${cat.name}, ${item.wallet.name})`
+          `• ${item.description} — ${formattedAmt} (${categoryName}, ${item.wallet.name})`
         );
         linesHtml.push(
-          `• ${escapeHtml(item.description)} — <b>${escapeHtml(formattedAmt)}</b> (${escapeHtml(cat.name)}, ${escapeHtml(item.wallet.name)})`
+          `• ${escapeHtml(item.description)} — <b>${escapeHtml(formattedAmt)}</b> (${escapeHtml(categoryName)}, ${escapeHtml(item.wallet.name)})`
         );
       }
 
@@ -918,9 +1087,14 @@ export async function executeAgentTool(params: {
             };
           }
           const tBal = Number(adj.target_balance);
-          if (!Number.isFinite(tBal) || tBal < 0) {
+          if (!Number.isFinite(tBal) || Math.round(tBal) < 0) {
             return {
-              responsePayload: { error: `Nominal target untuk ${matched.name} tidak valid.` },
+              mutated: false,
+              responsePayload: {
+                ok: false,
+                code: 'NEGATIVE_TARGET_BALANCE',
+                error: `Saldo target untuk ${matched.name} tidak boleh negatif (minimal Rp0).`,
+              },
             };
           }
           targets.push({ wallet: matched, targetBalance: Math.round(tBal) });
@@ -935,29 +1109,53 @@ export async function executeAgentTool(params: {
           Boolean(fnArgs.all_wallets) ||
           /^(?:semua|all|seluruh|semua dompet|seluruh dompet)$/i.test(rawName);
 
-        const computeTargetBalance = (currentBalance: number): number | null => {
+        const computeTargetBalance = (
+          currentBalance: number
+        ): { ok: true; value: number } | { ok: false; code: string; error: string } => {
           if (mode === 'relative_add' || mode === 'relative_subtract') {
             const deltaAmt = Number(fnArgs.amount ?? fnArgs.target_balance);
-            if (!Number.isFinite(deltaAmt) || deltaAmt <= 0) return null;
+            if (!Number.isFinite(deltaAmt) || deltaAmt <= 0) {
+              return { ok: false, code: 'INVALID_AMOUNT', error: 'Nominal saldo tidak valid.' };
+            }
             const roundedDelta = Math.round(deltaAmt);
-            return mode === 'relative_add'
-              ? currentBalance + roundedDelta
-              : currentBalance - roundedDelta;
+            const projected =
+              mode === 'relative_add'
+                ? currentBalance + roundedDelta
+                : currentBalance - roundedDelta;
+            if (projected < 0) {
+              return {
+                ok: false,
+                code: 'NEGATIVE_TARGET_BALANCE',
+                error: `Saldo dompet tidak boleh menjadi negatif (${formatRupiah(projected)}). Minimal Rp0.`,
+              };
+            }
+            return { ok: true, value: projected };
           }
           const tBal = Number(fnArgs.target_balance ?? fnArgs.amount);
-          if (!Number.isFinite(tBal) || tBal < 0) return null;
-          return Math.round(tBal);
+          if (!Number.isFinite(tBal)) {
+            return { ok: false, code: 'INVALID_AMOUNT', error: 'Nominal saldo tidak valid.' };
+          }
+          const rounded = Math.round(tBal);
+          if (rounded < 0) {
+            return {
+              ok: false,
+              code: 'NEGATIVE_TARGET_BALANCE',
+              error: 'Saldo dompet target tidak boleh negatif (minimal Rp0).',
+            };
+          }
+          return { ok: true, value: rounded };
         };
 
         if (isAll) {
           for (const w of wallets) {
             const targetBal = computeTargetBalance(w.current_balance);
-            if (targetBal === null) {
+            if (!targetBal.ok) {
               return {
-                responsePayload: { error: 'Nominal saldo tidak valid.' },
+                mutated: false,
+                responsePayload: { ok: false, code: targetBal.code, error: targetBal.error },
               };
             }
-            targets.push({ wallet: w, targetBalance: targetBal });
+            targets.push({ wallet: w, targetBalance: targetBal.value });
           }
         } else {
           const wallet = findWallet(rawName);
@@ -969,12 +1167,13 @@ export async function executeAgentTool(params: {
             };
           }
           const targetBal = computeTargetBalance(wallet.current_balance);
-          if (targetBal === null) {
+          if (!targetBal.ok) {
             return {
-              responsePayload: { error: 'Nominal saldo tidak valid.' },
+              mutated: false,
+              responsePayload: { ok: false, code: targetBal.code, error: targetBal.error },
             };
           }
-          targets.push({ wallet, targetBalance: targetBal });
+          targets.push({ wallet, targetBalance: targetBal.value });
         }
       }
 
@@ -985,12 +1184,24 @@ export async function executeAgentTool(params: {
       }
 
       const supabase = txService.getClient();
-      const proposal = await createPendingBalanceAdjustment({
-        supabase,
-        userId: user.id,
-        targets,
-        reason,
-      });
+      let proposal: Awaited<ReturnType<typeof createPendingBalanceAdjustment>>;
+      try {
+        proposal = await createPendingBalanceAdjustment({
+          supabase,
+          userId: user.id,
+          targets,
+          reason,
+        });
+      } catch (err) {
+        if (err instanceof NegativeTargetBalanceError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'NEGATIVE_TARGET_BALANCE', error: err.message },
+            shortCircuit: { htmlText: `⚠️ ${escapeHtml(err.message)}`, plainText: `⚠️ ${err.message}` },
+          };
+        }
+        throw err;
+      }
 
       if (proposal.kind === 'unchanged') {
         return {
@@ -1136,16 +1347,39 @@ export async function executeAgentTool(params: {
         return { responsePayload: amountCheck };
       }
       const amount = reconcileAmountWithUserText(validatedAmount, rawUserText);
+      if (wallet.current_balance < amount) {
+        return buildInsufficientBalanceOutcome({
+          walletName: wallet.name,
+          currentBalance: wallet.current_balance,
+          requiredAmount: amount,
+          shortfall: amount - Math.max(0, wallet.current_balance),
+          operation: 'outflow',
+        });
+      }
       const desc = String(fnArgs.description || 'Talangan').trim() || 'Talangan';
-      const res = await txService.recordQuickTalangan({
-        userId: user.id,
-        walletId: wallet.id,
-        debtorName,
-        amount,
-        description: desc,
-        source: 'telegram',
-        externalMessageId,
-      });
+      let res: Awaited<ReturnType<TransactionService['recordQuickTalangan']>>;
+      try {
+        res = await txService.recordQuickTalangan({
+          userId: user.id,
+          walletId: wallet.id,
+          debtorName,
+          amount,
+          description: desc,
+          source: 'telegram',
+          externalMessageId,
+        });
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
+        throw err;
+      }
 
       const html = [
         '🤝 <b>Talangan / Piutang Tercatat</b>',
@@ -1158,6 +1392,7 @@ export async function executeAgentTool(params: {
       ].join('\n');
 
       return {
+        mutated: true,
         shortCircuit: {
           htmlText: html,
           plainText: `Talangan ${debtorName} ${formatRupiah(amount)} (${desc}) dari ${wallet.name}.`,
@@ -1351,34 +1586,59 @@ export async function executeAgentTool(params: {
           affectsWallet &&
           resolvedWallet
         ) {
-          const { debt: updated, updatedWallet: updatedWal } = await updateDebt(
-            txService.getSupabaseClient(),
-            user.id,
-            recentCandidate.id,
-            {
-              totalAmount,
-              affectsWallet: true,
-              sourceWalletId: resolvedWallet.id,
-              note: note ?? recentCandidate.note ?? `[Dompet: ${resolvedWallet.name}]`,
-              ...(dueDate ? { dueDate } : {}),
+          if (
+            direction === 'receivable' &&
+            resolvedWallet.current_balance < totalAmount
+          ) {
+            return buildInsufficientBalanceOutcome({
+              walletName: resolvedWallet.name,
+              currentBalance: resolvedWallet.current_balance,
+              requiredAmount: totalAmount,
+              shortfall: totalAmount - Math.max(0, resolvedWallet.current_balance),
+              operation: 'debt',
+            });
+          }
+          try {
+            const { debt: updated, updatedWallet: updatedWal } = await updateDebt(
+              txService.getSupabaseClient(),
+              user.id,
+              recentCandidate.id,
+              {
+                totalAmount,
+                affectsWallet: true,
+                sourceWalletId: resolvedWallet.id,
+                note: note ?? recentCandidate.note ?? `[Dompet: ${resolvedWallet.name}]`,
+                ...(dueDate ? { dueDate } : {}),
+              }
+            );
+
+            const label = direction === 'payable' ? 'Utang' : 'Piutang';
+            const balDetail = updatedWal
+              ? direction === 'receivable'
+                ? ` (saldo ${updatedWal.name} berkurang ${formatRupiah(updated.totalAmount)} → sisa ${formatRupiah(updatedWal.balance)})`
+                : ` (saldo ${updatedWal.name} bertambah ${formatRupiah(updated.totalAmount)} → menjadi ${formatRupiah(updatedWal.balance)})`
+              : '';
+
+            return {
+              mutated: true,
+              shortCircuit: {
+                htmlText: `📒 Catatan <b>${label} ${escapeHtml(updated.counterpartyName)}</b> sebesar <b>${escapeHtml(formatRupiah(updated.totalAmount))}</b> diperbarui memakai dompet <b>${escapeHtml(resolvedWallet.name)}</b>${escapeHtml(balDetail)}.`,
+                plainText: `Catatan ${label} ${updated.counterpartyName} ${formatRupiah(updated.totalAmount)} diperbarui memakai dompet ${resolvedWallet.name}${balDetail}.`,
+                replyMarkup: buildDebtCancelKeyboard(updated.id),
+              },
+            };
+          } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              return buildInsufficientBalanceOutcome(err.details);
             }
-          );
-
-          const label = direction === 'payable' ? 'Utang' : 'Piutang';
-          const balDetail = updatedWal
-            ? direction === 'receivable'
-              ? ` (saldo ${updatedWal.name} berkurang ${formatRupiah(updated.totalAmount)} → sisa ${formatRupiah(updatedWal.balance)})`
-              : ` (saldo ${updatedWal.name} bertambah ${formatRupiah(updated.totalAmount)} → menjadi ${formatRupiah(updatedWal.balance)})`
-            : '';
-
-          return {
-            mutated: true,
-            shortCircuit: {
-              htmlText: `📒 Catatan <b>${label} ${escapeHtml(updated.counterpartyName)}</b> sebesar <b>${escapeHtml(formatRupiah(updated.totalAmount))}</b> diperbarui memakai dompet <b>${escapeHtml(resolvedWallet.name)}</b>${escapeHtml(balDetail)}.`,
-              plainText: `Catatan ${label} ${updated.counterpartyName} ${formatRupiah(updated.totalAmount)} diperbarui memakai dompet ${resolvedWallet.name}${balDetail}.`,
-              replyMarkup: buildDebtCancelKeyboard(updated.id),
-            },
-          };
+            if (err instanceof WalletArchivedError) {
+              return {
+                mutated: false,
+                responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+              };
+            }
+            throw err;
+          }
         }
 
         // Exact duplicate within 10 minutes -> refuse creating a 2nd identical row
@@ -1398,10 +1658,25 @@ export async function executeAgentTool(params: {
         }
       }
 
-      const { debt: created, updatedWallet } = await createDebt(
-        txService.getSupabaseClient(),
-        user.id,
-        {
+      if (
+        affectsWallet &&
+        resolvedWallet &&
+        direction === 'receivable' &&
+        resolvedWallet.current_balance < totalAmount
+      ) {
+        return buildInsufficientBalanceOutcome({
+          walletName: resolvedWallet.name,
+          currentBalance: resolvedWallet.current_balance,
+          requiredAmount: totalAmount,
+          shortfall: totalAmount - Math.max(0, resolvedWallet.current_balance),
+          operation: 'debt',
+        });
+      }
+
+      let created: DebtItem;
+      let updatedWallet: Awaited<ReturnType<typeof createDebt>>['updatedWallet'];
+      try {
+        const res = await createDebt(txService.getSupabaseClient(), user.id, {
           direction,
           counterpartyName,
           totalAmount,
@@ -1409,8 +1684,21 @@ export async function executeAgentTool(params: {
           note,
           affectsWallet,
           walletId: affectsWallet && resolvedWallet ? resolvedWallet.id : null,
+        });
+        created = res.debt;
+        updatedWallet = res.updatedWallet;
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
         }
-      );
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
+        throw err;
+      }
 
       const label = direction === 'payable' ? 'Utang' : 'Piutang';
       const dueLabel = created.dueDate ? ` (jatuh tempo ${created.dueDate})` : '';
@@ -1611,6 +1899,15 @@ export async function executeAgentTool(params: {
           },
         };
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
           return {
@@ -1744,6 +2041,15 @@ export async function executeAgentTool(params: {
           },
         };
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
           return {
@@ -1839,12 +2145,22 @@ export async function executeAgentTool(params: {
         ].join('\n');
 
         return {
+          mutated: true,
           shortCircuit: {
             htmlText,
             plainText,
           },
         };
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
         const msg = err instanceof Error ? err.message : 'Gagal mencatat pembayaran.';
         return { responsePayload: { error: msg } };
       }
@@ -2250,6 +2566,71 @@ export async function executeAgentTool(params: {
         nextCategoryIcon = resolvedCat.icon;
       }
 
+      const prevWalletRecord = wallets.find((w) => w.id === existing.wallet_id);
+      if (prevWalletRecord) {
+        if (existing.wallet_id === nextWallet.id) {
+          const oldSigned =
+            existing.type === 'expense'
+              ? -Math.round(Number(existing.amount))
+              : existing.type === 'income'
+                ? Math.round(Number(existing.amount))
+                : 0;
+          const newSigned =
+            nextType === 'expense'
+              ? -nextAmount
+              : nextType === 'income'
+                ? nextAmount
+                : 0;
+          const delta = newSigned - oldSigned;
+          if (delta < 0) {
+            const projected = Math.round(prevWalletRecord.current_balance) + delta;
+            if (projected < 0) {
+              const shortfall = Math.abs(projected);
+              return buildInsufficientBalanceOutcome({
+                walletName: prevWalletRecord.name,
+                currentBalance: Math.max(0, Math.round(prevWalletRecord.current_balance)),
+                requiredAmount:
+                  Math.max(0, Math.round(prevWalletRecord.current_balance)) + shortfall,
+                shortfall,
+                operation:
+                  nextType === 'expense' && existing.type === 'expense'
+                    ? 'outflow'
+                    : 'reversal',
+              });
+            }
+          }
+        } else {
+          if (existing.type === 'income') {
+            const prevProjected =
+              Math.round(prevWalletRecord.current_balance) -
+              Math.round(Number(existing.amount));
+            if (prevProjected < 0) {
+              const shortfall = Math.abs(prevProjected);
+              return buildInsufficientBalanceOutcome({
+                walletName: prevWalletRecord.name,
+                currentBalance: Math.max(0, Math.round(prevWalletRecord.current_balance)),
+                requiredAmount: Math.round(Number(existing.amount)),
+                shortfall,
+                operation: 'reversal',
+              });
+            }
+          }
+          if (nextType === 'expense') {
+            const nextProjected = Math.round(nextWallet.current_balance) - nextAmount;
+            if (nextProjected < 0) {
+              const shortfall = Math.abs(nextProjected);
+              return buildInsufficientBalanceOutcome({
+                walletName: nextWallet.name,
+                currentBalance: Math.max(0, Math.round(nextWallet.current_balance)),
+                requiredAmount: nextAmount,
+                shortfall,
+                operation: 'outflow',
+              });
+            }
+          }
+        }
+      }
+
       let updateRes: Awaited<ReturnType<TransactionService['updateTransactionAtomic']>>;
       try {
         updateRes = await txService.updateTransactionAtomic({
@@ -2263,7 +2644,17 @@ export async function executeAgentTool(params: {
           transactionDate: existing.transaction_date,
         });
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
         return {
+          mutated: false,
           responsePayload: {
             ok: false,
             error: 'UPDATE_TRANSACTION_FAILED',
@@ -2407,6 +2798,23 @@ export async function executeAgentTool(params: {
           };
         }
 
+        const txWallet = wallets.find((w) => w.id === existing.wallet_id);
+        if (
+          txWallet &&
+          existing.type === 'income' &&
+          Math.round(txWallet.current_balance) < Math.round(Number(existing.amount))
+        ) {
+          const currentBal = Math.max(0, Math.round(txWallet.current_balance));
+          const reqAmt = Math.round(Number(existing.amount));
+          return buildInsufficientBalanceOutcome({
+            walletName: txWallet.name,
+            currentBalance: currentBal,
+            requiredAmount: reqAmt,
+            shortfall: reqAmt - currentBal,
+            operation: 'reversal',
+          });
+        }
+
         const delRes = await txService.deleteTransactionAtomic(user.id, existing.id);
         if (!delRes.deleted) {
           return {
@@ -2436,7 +2844,17 @@ export async function executeAgentTool(params: {
           },
         };
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+          };
+        }
         return {
+          mutated: false,
           responsePayload: {
             ok: false,
             error: 'DELETE_TRANSACTION_FAILED',
