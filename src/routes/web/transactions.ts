@@ -1,6 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  InsufficientBalanceError,
+  WalletArchivedError,
+  toInsufficientBalanceHttpPayload,
+} from '../../lib/insufficientBalance';
+import {
   computeSha256Hex,
   executeIdempotent,
   validateIdempotencyKeyHeader,
@@ -286,23 +291,47 @@ webTransactionRoutes.post('/transactions', async (c) => {
             body: { error: 'Dompet asal atau tujuan tidak ditemukan atau sedang diarsipkan.' },
           };
         }
+        const totalRequired = parsed.data.amount + (parsed.data.adminFee ?? 0);
+        if (fromWallet.current_balance < totalRequired) {
+          const insufficient = new InsufficientBalanceError({
+            walletName: fromWallet.name,
+            currentBalance: fromWallet.current_balance,
+            requiredAmount: totalRequired,
+            shortfall: totalRequired - Math.max(0, fromWallet.current_balance),
+            operation: 'transfer',
+          });
+          return {
+            status: 422,
+            body: toInsufficientBalanceHttpPayload(insufficient),
+          };
+        }
         const transferDesc =
           parsed.data.description?.trim() ||
           `Transfer ${fromWallet.name} -> ${toWallet.name}`;
-        const rec = await txService.transferBetweenWallets({
-          userId: user.id,
-          fromWalletId: fromWallet.id,
-          toWalletId: toWallet.id,
-          amount: parsed.data.amount,
-          adminFee: parsed.data.adminFee ?? 0,
-          description: transferDesc,
-          source: 'web',
-          externalMessageId: idempCheck.key
-            ? `web_trf_${idempCheck.key}`
-            : `web_trf_${crypto.randomUUID()}`,
-          transactionDate: parsed.data.transactionDate ?? null,
-        });
-        return { status: 201, body: { transaction: rec } };
+        try {
+          const rec = await txService.transferBetweenWallets({
+            userId: user.id,
+            fromWalletId: fromWallet.id,
+            toWalletId: toWallet.id,
+            amount: parsed.data.amount,
+            adminFee: parsed.data.adminFee ?? 0,
+            description: transferDesc,
+            source: 'web',
+            externalMessageId: idempCheck.key
+              ? `web_trf_${idempCheck.key}`
+              : `web_trf_${crypto.randomUUID()}`,
+            transactionDate: parsed.data.transactionDate ?? null,
+          });
+          return { status: 201, body: { transaction: rec } };
+        } catch (err) {
+          if (err instanceof InsufficientBalanceError) {
+            return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+          }
+          if (err instanceof WalletArchivedError) {
+            return { status: 400, body: { error: err.message } };
+          }
+          throw err;
+        }
       }
 
       const requestStartedAtIso = new Date().toISOString();
@@ -352,21 +381,49 @@ webTransactionRoutes.post('/transactions', async (c) => {
             parsed.data.description
           );
 
-      const rec = await txService.recordTransaction({
-        userId: user.id,
-        walletId: parsed.data.walletId,
-        categoryId: category.id,
-        type: parsed.data.type,
-        amount: parsed.data.amount,
-        description: parsed.data.description,
-        source: 'web',
-        externalMessageId: idempCheck.key
-          ? `web_tx_${idempCheck.key}`
-          : `web_tx_${crypto.randomUUID()}`,
-        transactionDate: parsed.data.transactionDate ?? null,
-      });
+      if (parsed.data.type === 'expense') {
+        const activeWallets = await txService.getUserWallets(user.id);
+        const sourceWallet = activeWallets.find((w) => w.id === parsed.data.walletId);
+        if (sourceWallet && sourceWallet.current_balance < parsed.data.amount) {
+          const insufficient = new InsufficientBalanceError({
+            walletName: sourceWallet.name,
+            currentBalance: sourceWallet.current_balance,
+            requiredAmount: parsed.data.amount,
+            shortfall: parsed.data.amount - Math.max(0, sourceWallet.current_balance),
+            operation: 'outflow',
+          });
+          return {
+            status: 422,
+            body: toInsufficientBalanceHttpPayload(insufficient),
+          };
+        }
+      }
 
-      return { status: 201, body: { transaction: rec } };
+      try {
+        const rec = await txService.recordTransaction({
+          userId: user.id,
+          walletId: parsed.data.walletId,
+          categoryId: category.id,
+          type: parsed.data.type,
+          amount: parsed.data.amount,
+          description: parsed.data.description,
+          source: 'web',
+          externalMessageId: idempCheck.key
+            ? `web_tx_${idempCheck.key}`
+            : `web_tx_${crypto.randomUUID()}`,
+          transactionDate: parsed.data.transactionDate ?? null,
+        });
+
+        return { status: 201, body: { transaction: rec } };
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+        }
+        if (err instanceof WalletArchivedError) {
+          return { status: 400, body: { error: err.message } };
+        }
+        throw err;
+      }
     },
   });
 
@@ -415,23 +472,47 @@ webTransactionRoutes.post('/transactions/transfer', async (c) => {
           body: { error: 'Dompet asal atau tujuan tidak ditemukan atau sedang diarsipkan.' },
         };
       }
+      const totalRequired = parsed.data.amount + (parsed.data.adminFee ?? 0);
+      if (fromWallet.current_balance < totalRequired) {
+        const insufficient = new InsufficientBalanceError({
+          walletName: fromWallet.name,
+          currentBalance: fromWallet.current_balance,
+          requiredAmount: totalRequired,
+          shortfall: totalRequired - Math.max(0, fromWallet.current_balance),
+          operation: 'transfer',
+        });
+        return {
+          status: 422,
+          body: toInsufficientBalanceHttpPayload(insufficient),
+        };
+      }
       const transferDesc =
         parsed.data.description?.trim() ||
         `Transfer ${fromWallet.name} -> ${toWallet.name}`;
-      const rec = await txService.transferBetweenWallets({
-        userId: user.id,
-        fromWalletId: fromWallet.id,
-        toWalletId: toWallet.id,
-        amount: parsed.data.amount,
-        adminFee: parsed.data.adminFee ?? 0,
-        description: transferDesc,
-        source: 'web',
-        externalMessageId: idempCheck.key
-          ? `web_trf_${idempCheck.key}`
-          : `web_trf_${crypto.randomUUID()}`,
-        transactionDate: parsed.data.transactionDate ?? null,
-      });
-      return { status: 201, body: { transaction: rec } };
+      try {
+        const rec = await txService.transferBetweenWallets({
+          userId: user.id,
+          fromWalletId: fromWallet.id,
+          toWalletId: toWallet.id,
+          amount: parsed.data.amount,
+          adminFee: parsed.data.adminFee ?? 0,
+          description: transferDesc,
+          source: 'web',
+          externalMessageId: idempCheck.key
+            ? `web_trf_${idempCheck.key}`
+            : `web_trf_${crypto.randomUUID()}`,
+          transactionDate: parsed.data.transactionDate ?? null,
+        });
+        return { status: 201, body: { transaction: rec } };
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+        }
+        if (err instanceof WalletArchivedError) {
+          return { status: 400, body: { error: err.message } };
+        }
+        throw err;
+      }
     },
   });
 
@@ -479,6 +560,12 @@ webTransactionRoutes.patch('/transactions/:id', async (c) => {
     });
     return c.json(result, 200);
   } catch (err) {
+    if (err instanceof InsufficientBalanceError) {
+      return c.json(toInsufficientBalanceHttpPayload(err), 422);
+    }
+    if (err instanceof WalletArchivedError) {
+      return c.json({ error: err.message }, 400);
+    }
     const message = err instanceof Error ? err.message : '';
     if (message === 'TRANSFER_EDIT_UNSUPPORTED') {
       return c.json(
@@ -533,6 +620,12 @@ webTransactionRoutes.delete('/transactions/:id', async (c) => {
       200
     );
   } catch (err) {
+    if (err instanceof InsufficientBalanceError) {
+      return c.json(toInsufficientBalanceHttpPayload(err), 422);
+    }
+    if (err instanceof WalletArchivedError) {
+      return c.json({ error: err.message }, 400);
+    }
     const message = err instanceof Error ? err.message : '';
     if (message === 'TALANGAN_DELETE_UNSUPPORTED') {
       return c.json(

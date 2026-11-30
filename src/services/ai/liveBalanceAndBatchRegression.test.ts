@@ -137,7 +137,7 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
     expect(prompt).toContain('BCA (slug: bca): Rp12.980.000 (raw: 12980000) [Utama]');
     expect(prompt).toContain('ABAIKAN 100% semua angka saldo dompet yang pernah muncul di riwayat chat');
     expect(prompt).toContain('ANTI-SYCOPHANCY');
-    expect(prompt).toContain('DILARANG KERAS menolak memanggil record_transactions');
+    expect(prompt).toContain('INVARIANT SALDO DOMPET TIDAK BOLEH MINUS (>= Rp0)');
 
     // Verify get_balances tool exists and converts cleanly to OpenRouter schema
     const openAiTools = convertGeminiToolsToOpenAi(AI_AGENT_TOOLS);
@@ -227,7 +227,7 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
     }
   });
 
-  it('3. Multi-Item Batch Expense (Rp8.350.000) succeeds across Rp9.980.000, Rp12.980.000, AND low Rp500.000 balance without false insufficient-balance rejection', async () => {
+  it('3. Multi-Item Batch Expense (Rp8.350.000) succeeds across Rp9.980.000 & Rp12.980.000 and atomically rejects Rp500.000 with zero partial writes', async () => {
     const rawText =
       'belanja sepatu 4 juta, makanan steak 300k, parfum 2 juta, beli keyboard 2 juta, chagee 50k pakai bca';
     const items = [
@@ -244,8 +244,8 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
       expect(check).toEqual({ ok: true });
     }
 
-    // 3b. Test with BCA balance = 9,980,000, 12,980,000, and 500,000 (below batch total 8,350,000!)
-    for (const bcaBalance of [9_980_000, 12_980_000, 500_000]) {
+    // 3b-i. Sufficient balances (9,980,000 and 12,980,000) succeed cleanly
+    for (const bcaBalance of [9_980_000, 12_980_000]) {
       const wallets = [
         { ...WALLETS_LIVE[0]!, current_balance: bcaBalance },
         WALLETS_LIVE[1]!,
@@ -269,6 +269,40 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
       expect(recordedCalls).toHaveLength(5);
       expect(outcome.shortCircuit?.plainText).toContain('5 catatan tersimpan');
       expect(outcome.shortCircuit?.plainText).toContain('Rp8.350.000');
+    }
+
+    // 3b-ii. Insufficient balance (500,000 < 8,350,000) rejects atomically with 0 writes
+    {
+      const wallets = [
+        { ...WALLETS_LIVE[0]!, current_balance: 500_000 },
+        WALLETS_LIVE[1]!,
+      ];
+      const { txService, recordedCalls } = makeMockTxService(wallets);
+
+      const outcome = await executeAgentTool({
+        fnName: 'record_transactions',
+        fnArgs: { transactions: items },
+        rawUserText: rawText,
+        user: USER,
+        wallets,
+        activeDraft: null,
+        externalMessageId: 'web_batch_500000_rejected',
+        timeZone: 'Asia/Jakarta',
+        txService,
+      });
+
+      expect(outcome.mutated).toBe(false);
+      expect(outcome.responsePayload).toMatchObject({
+        ok: false,
+        code: 'INSUFFICIENT_BALANCE',
+        details: {
+          walletName: 'BCA',
+          currentBalance: 500_000,
+          requiredAmount: 8_350_000,
+          shortfall: 7_850_000,
+        },
+      });
+      expect(recordedCalls).toHaveLength(0);
     }
 
     // 3c. Verify get_balances tool returns live DB balances directly

@@ -1,4 +1,10 @@
 import { formatRupiah } from '../../lib/formatter';
+import {
+  InsufficientBalanceError,
+  NegativeTargetBalanceError,
+  WalletArchivedError,
+  formatInsufficientBalanceText,
+} from '../../lib/insufficientBalance';
 import type {
   ChatTransactionMeta,
   ReconciliationPreviewPayload,
@@ -139,6 +145,7 @@ function didToolMutateDatabase(
   fnName: string,
   outcome: { mutated?: boolean; shortCircuit?: unknown; responsePayload?: unknown }
 ): boolean {
+  if (outcome.mutated === false) return false;
   if (outcome.mutated === true) return true;
   if (!MUTATING_TOOL_NAMES.has(fnName)) return false;
   if (outcome.shortCircuit) return true;
@@ -496,6 +503,35 @@ export async function runAiAgent(params: {
           recentTransactions,
         });
       } catch (toolErr) {
+        if (toolErr instanceof InsufficientBalanceError) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: 'INSUFFICIENT_BALANCE',
+              error: toolErr.message,
+              details: toolErr.details,
+            },
+            shortCircuit: {
+              htmlText: formatInsufficientBalanceText(toolErr.details, 'html'),
+              plainText: formatInsufficientBalanceText(toolErr.details, 'markdown'),
+            },
+          };
+        }
+        if (toolErr instanceof NegativeTargetBalanceError || toolErr instanceof WalletArchivedError) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: toolErr.code,
+              error: toolErr.message,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(toolErr.message)}`,
+              plainText: `⚠️ ${toolErr.message}`,
+            },
+          };
+        }
         const errName = toolErr instanceof Error ? toolErr.name : 'ToolError';
         const errMsg = sanitizeErrorMessageForLog(toolErr);
         console.warn('[ai-agent] tool execution error', {

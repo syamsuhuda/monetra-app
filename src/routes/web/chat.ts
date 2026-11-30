@@ -1,6 +1,11 @@
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { formatRupiah } from '../../lib/formatter';
+import {
+  InsufficientBalanceError,
+  WalletArchivedError,
+  formatInsufficientBalanceText,
+} from '../../lib/insufficientBalance';
 import { AI_UPSTREAM_BUSY_MESSAGE } from '../../services/aiResilience';
 import {
   cancelBalanceAdjustment,
@@ -451,7 +456,19 @@ webChatDomainRoutes.post('/action', async (c) => {
           if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
           const res = await txService.confirmPendingReceipt(user.id, payload);
           if (!res.confirmed || !res.transaction_id) {
-            replyText = `⚠️ ${res.message ?? 'Struk tidak dapat dikonfirmasi.'}`;
+            replyText =
+              res.code === 'INSUFFICIENT_BALANCE'
+                ? formatInsufficientBalanceText(
+                    {
+                      walletName: res.wallet_name ?? 'Dompet',
+                      currentBalance: res.current_balance ?? 0,
+                      requiredAmount: res.required_amount ?? 0,
+                      shortfall: res.shortfall ?? 0,
+                      operation: 'receipt',
+                    },
+                    'plain'
+                  )
+                : `⚠️ ${res.message ?? 'Struk tidak dapat dikonfirmasi.'}`;
           } else {
             const warnings =
               (res.type ?? 'expense') === 'expense'
@@ -513,7 +530,19 @@ webChatDomainRoutes.post('/action', async (c) => {
           if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
           const res = await txService.confirmSplitSelfOnly(user.id, payload);
           if (!res.confirmed || !res.transaction_id) {
-            replyText = `⚠️ ${res.message ?? 'Gagal menyimpan porsi Bos.'}`;
+            replyText =
+              res.code === 'INSUFFICIENT_BALANCE'
+                ? formatInsufficientBalanceText(
+                    {
+                      walletName: res.wallet_name ?? 'Dompet',
+                      currentBalance: res.current_balance ?? 0,
+                      requiredAmount: res.required_amount ?? 0,
+                      shortfall: res.shortfall ?? 0,
+                      operation: 'split_bill',
+                    },
+                    'plain'
+                  )
+                : `⚠️ ${res.message ?? 'Gagal menyimpan porsi Bos.'}`;
           } else {
             replyText = [
               '💸 Porsi Bos Tercatat',
@@ -531,7 +560,19 @@ webChatDomainRoutes.post('/action', async (c) => {
           if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
           const res = await txService.confirmSplitTalangan(user.id, payload);
           if (!res.confirmed) {
-            replyText = `⚠️ ${res.message ?? 'Gagal menyimpan talangan.'}`;
+            replyText =
+              res.code === 'INSUFFICIENT_BALANCE'
+                ? formatInsufficientBalanceText(
+                    {
+                      walletName: res.wallet_name ?? 'Dompet',
+                      currentBalance: res.current_balance ?? 0,
+                      requiredAmount: res.required_amount ?? 0,
+                      shortfall: res.shortfall ?? 0,
+                      operation: 'split_bill',
+                    },
+                    'plain'
+                  )
+                : `⚠️ ${res.message ?? 'Gagal menyimpan talangan.'}`;
           } else {
             replyText = [
               `💳 Split Bill & Talangan Tercatat — ${res.merchant ?? '-'}`,
@@ -547,19 +588,39 @@ webChatDomainRoutes.post('/action', async (c) => {
 
         case 'tx_undo': {
           if (!payload) return { status: 400, body: { error: 'payload transactionId wajib diisi' } };
-          const res = await txService.undoTransactionById(user.id, payload);
-          replyText = res.undone
-            ? `↩️ Transaksi dibatalkan (${res.description ?? '-'} ${formatRupiah(res.amount ?? 0)}). Saldo ${res.wallet_name ?? '-'}: ${formatRupiah(res.wallet_balance ?? 0)}.`
-            : `ℹ️ ${res.message ?? 'Transaksi sudah dibatalkan.'}`;
+          try {
+            const res = await txService.undoTransactionById(user.id, payload);
+            replyText = res.undone
+              ? `↩️ Transaksi dibatalkan (${res.description ?? '-'} ${formatRupiah(res.amount ?? 0)}). Saldo ${res.wallet_name ?? '-'}: ${formatRupiah(res.wallet_balance ?? 0)}.`
+              : `ℹ️ ${res.message ?? 'Transaksi sudah dibatalkan.'}`;
+          } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              replyText = formatInsufficientBalanceText(err.details, 'plain');
+            } else if (err instanceof WalletArchivedError) {
+              replyText = `⚠️ ${err.message}`;
+            } else {
+              throw err;
+            }
+          }
           break;
         }
 
         case 'batch_undo': {
           if (!payload) return { status: 400, body: { error: 'payload prefix wajib diisi' } };
-          const res = await txService.undoTransactionsBatch(user.id, `${payload}_`);
-          replyText = res.undone
-            ? `↩️ ${res.undone_count} transaksi batch dibatalkan. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
-            : `ℹ️ ${res.message ?? 'Batch sudah dibatalkan.'}`;
+          try {
+            const res = await txService.undoTransactionsBatch(user.id, `${payload}_`);
+            replyText = res.undone
+              ? `↩️ ${res.undone_count} transaksi batch dibatalkan. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
+              : `ℹ️ ${res.message ?? 'Batch sudah dibatalkan.'}`;
+          } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              replyText = formatInsufficientBalanceText(err.details, 'plain');
+            } else if (err instanceof WalletArchivedError) {
+              replyText = `⚠️ ${err.message}`;
+            } else {
+              throw err;
+            }
+          }
           break;
         }
 
@@ -612,6 +673,14 @@ webChatDomainRoutes.post('/action', async (c) => {
               replyText = `↩️ Catatan pinjaman dibatalkan.${walletNote}`;
             }
           } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              replyText = formatInsufficientBalanceText(err.details, 'plain');
+              break;
+            }
+            if (err instanceof WalletArchivedError) {
+              replyText = `⚠️ ${err.message}`;
+              break;
+            }
             const msg = err instanceof Error ? err.message : '';
             if (msg === 'DEBT_HAS_PAYMENTS') {
               replyText =

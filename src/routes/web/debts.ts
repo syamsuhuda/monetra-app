@@ -1,6 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  InsufficientBalanceError,
+  WalletArchivedError,
+  toInsufficientBalanceHttpPayload,
+} from '../../lib/insufficientBalance';
+import {
   ackDebtReminders,
   createDebt,
   deleteDebt,
@@ -136,6 +141,12 @@ webDebtRoutes.post('/debts', async (c) => {
         const res = await createDebt(supabase, user.id, parsed.data);
         return { status: 201, body: res };
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+        }
+        if (err instanceof WalletArchivedError) {
+          return { status: 400, body: { error: err.message } };
+        }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'WALLET_REQUIRED') {
           return {
@@ -202,6 +213,12 @@ webDebtRoutes.post('/debts/:id/payments', async (c) => {
         });
         return { status: 200, body: res };
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+        }
+        if (err instanceof WalletArchivedError) {
+          return { status: 400, body: { error: err.message } };
+        }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_ALREADY_PAID') {
           return { status: 400, body: { error: 'Utang/piutang ini sudah lunas.' } };
@@ -246,6 +263,12 @@ webDebtRoutes.patch('/debts/:id', async (c) => {
     const res = await updateDebt(supabase, user.id, debtId, parsed.data);
     return c.json(res, 200);
   } catch (err) {
+    if (err instanceof InsufficientBalanceError) {
+      return c.json(toInsufficientBalanceHttpPayload(err), 422);
+    }
+    if (err instanceof WalletArchivedError) {
+      return c.json({ error: err.message }, 400);
+    }
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'TOTAL_BELOW_PAID') {
       return c.json(
@@ -283,6 +306,12 @@ webDebtRoutes.delete('/debts/:id', async (c) => {
       200
     );
   } catch (err) {
+    if (err instanceof InsufficientBalanceError) {
+      return c.json(toInsufficientBalanceHttpPayload(err), 422);
+    }
+    if (err instanceof WalletArchivedError) {
+      return c.json({ error: err.message }, 400);
+    }
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'DEBT_HAS_PAYMENTS') {
       return c.json(

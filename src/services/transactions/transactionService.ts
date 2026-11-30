@@ -1,5 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getWibPeriodRange } from '../../lib/formatter';
+import {
+  InsufficientBalanceError,
+  WalletArchivedError,
+  isWalletArchivedError,
+  parseInsufficientBalanceError,
+} from '../../lib/insufficientBalance';
 import type {
   CategoryRecord,
   ConfirmPendingReceiptRpcResult,
@@ -212,10 +218,160 @@ export class TransactionService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'outflow');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(`Supabase record_transaction failed: ${error.code ?? 'ERR'}`);
     }
 
     return data as RecordTransactionRpcResult;
+  }
+
+  /**
+   * Atomically records a multi-item batch (zero partial writes on shortfall).
+   * Pre-validates cumulative outflows per wallet, prefers the atomic Postgres
+   * `record_transactions_batch` RPC, and falls back to sequential `recordTransaction`
+   * only when the batch RPC is absent (e.g. legacy test mocks).
+   */
+  async recordTransactionsBatch(
+    inputs: RecordTransactionInput[]
+  ): Promise<{
+    recordedCount: number;
+    items: RecordTransactionRpcResult[];
+    totalBalance?: number;
+  }> {
+    if (inputs.length === 0) {
+      return { recordedCount: 0, items: [] };
+    }
+
+    const userId = inputs[0].userId;
+
+    // 1. Cumulative per-wallet validation before any write
+    let wallets: WalletRecord[] = [];
+    if (typeof this.supabase?.from === 'function') {
+      try {
+        wallets = await this.getAllUserWallets(userId);
+      } catch {
+        wallets = [];
+      }
+    }
+
+    if (wallets.length > 0) {
+      const walletMap = new Map(wallets.map((w) => [w.id, w]));
+      const initBal = new Map<string, number>();
+      const runningBal = new Map<string, number>();
+      const minRunningBal = new Map<string, number>();
+      const failedOrder: string[] = [];
+
+      for (const item of inputs) {
+        const w = walletMap.get(item.walletId);
+        if (!w) continue;
+        if (w.is_archived) {
+          throw new WalletArchivedError(
+            `Dompet ${w.name} sudah diarsipkan dan tidak dapat digunakan.`
+          );
+        }
+        if (!initBal.has(w.id)) {
+          const initial = Math.round(Number(w.current_balance) || 0);
+          initBal.set(w.id, initial);
+          runningBal.set(w.id, initial);
+        }
+        const curr = runningBal.get(w.id)!;
+        const next =
+          item.type === 'expense'
+            ? curr - Math.round(item.amount)
+            : curr + Math.round(item.amount);
+        runningBal.set(w.id, next);
+        if (next < 0) {
+          const prevMin = minRunningBal.get(w.id);
+          if (prevMin === undefined) {
+            minRunningBal.set(w.id, next);
+            failedOrder.push(w.id);
+          } else if (next < prevMin) {
+            minRunningBal.set(w.id, next);
+          }
+        }
+      }
+
+      if (failedOrder.length > 0) {
+        const failedId = failedOrder[0];
+        const w = walletMap.get(failedId)!;
+        const initial = initBal.get(failedId)!;
+        const shortfall = Math.abs(minRunningBal.get(failedId)!);
+        throw new InsufficientBalanceError({
+          walletName: w.name,
+          currentBalance: Math.max(0, initial),
+          requiredAmount: Math.max(0, initial) + shortfall,
+          shortfall,
+          operation: 'batch',
+        });
+      }
+    }
+
+    // 2. Execute via atomic SQL RPC when available
+    const rpcItems = inputs.map((item) => ({
+      wallet_id: item.walletId,
+      category_id: item.categoryId,
+      type: item.type,
+      amount: item.amount,
+      description: item.description,
+      source: item.source ?? 'whatsapp',
+      external_message_id: item.externalMessageId ?? null,
+      transaction_date: item.transactionDate ?? null,
+    }));
+
+    const { data, error } = await this.supabase.rpc('record_transactions_batch', {
+      p_user_id: userId,
+      p_items: rpcItems,
+    });
+
+    if (!error && data && typeof data === 'object') {
+      const raw = data as {
+        recorded_count?: number;
+        items?: RecordTransactionRpcResult[];
+        total_balance?: number;
+      };
+      const items = Array.isArray(raw.items) ? raw.items : [];
+      return {
+        recordedCount: Number(raw.recorded_count ?? items.length),
+        items,
+        totalBalance:
+          typeof raw.total_balance === 'number' ? raw.total_balance : undefined,
+      };
+    }
+
+    if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'batch');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
+
+      const errText = `${error.code ?? ''} ${error.message ?? ''}`;
+      const rpcUnavailable =
+        error.code === 'PGRST202' ||
+        error.code === '42883' ||
+        /record_transactions_batch/i.test(errText) ||
+        /unknown rpc|not found|unimplemented/i.test(errText);
+
+      if (!rpcUnavailable) {
+        throw new Error(
+          `Supabase record_transactions_batch failed: ${error.code ?? 'ERR'}`
+        );
+      }
+    }
+
+    // 3. Fallback when batch RPC isn't registered in DB/mock (cumulative balance already validated)
+    const recordedItems: RecordTransactionRpcResult[] = [];
+    for (const item of inputs) {
+      const res = await this.recordTransaction(item);
+      recordedItems.push(res);
+    }
+    const last = recordedItems[recordedItems.length - 1];
+    return {
+      recordedCount: recordedItems.length,
+      items: recordedItems,
+      totalBalance:
+        typeof last?.total_balance === 'number' ? last.total_balance : undefined,
+    };
   }
 
   async getTransactionDetail(
@@ -375,6 +531,9 @@ export class TransactionService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'reversal');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase undo_transaction_by_id failed: ${error.code ?? 'ERR'}`
       );
@@ -393,6 +552,9 @@ export class TransactionService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'reversal');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase undo_transactions_batch failed: ${error.code ?? 'ERR'}`
       );
@@ -407,6 +569,9 @@ export class TransactionService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'reversal');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(`Supabase undo_last_transaction failed: ${error.code ?? 'ERR'}`);
     }
 
@@ -457,6 +622,9 @@ export class TransactionService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'outflow');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       const msg = error.message ?? '';
       if (msg.includes('TRANSFER_EDIT_UNSUPPORTED')) {
         throw new Error('TRANSFER_EDIT_UNSUPPORTED');
@@ -515,6 +683,9 @@ export class TransactionService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'reversal');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       const msg = error.message ?? '';
       if (msg.includes('TALANGAN_DELETE_UNSUPPORTED')) {
         throw new Error('TALANGAN_DELETE_UNSUPPORTED');

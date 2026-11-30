@@ -1,6 +1,11 @@
 import { Hono } from 'hono';
 import { timingSafeEqualStrings } from '../lib/crypto';
 import { formatRupiah } from '../lib/formatter';
+import {
+  InsufficientBalanceError,
+  WalletArchivedError,
+  formatInsufficientBalanceText,
+} from '../lib/insufficientBalance';
 import { createSupabaseAdmin } from '../lib/supabase';
 import {
   cancelBalanceAdjustment,
@@ -627,51 +632,99 @@ async function handleCallbackQuery(
 
   switch (parsedAction.action) {
     case 'undo_last': {
-      const undoResult = await txService.undoLastTransaction(user.id);
-      await sendTelegramMessage(
-        env,
-        targetChatId,
-        formatTelegramUndoReply(undoResult)
-      );
-      await answerCallbackQuery(
-        env,
-        callbackQuery.id,
-        undoResult.undone ? 'Transaksi dibatalkan.' : 'Tidak ada transaksi.'
-      );
+      try {
+        const undoResult = await txService.undoLastTransaction(user.id);
+        await sendTelegramMessage(
+          env,
+          targetChatId,
+          formatTelegramUndoReply(undoResult)
+        );
+        await answerCallbackQuery(
+          env,
+          callbackQuery.id,
+          undoResult.undone ? 'Transaksi dibatalkan.' : 'Tidak ada transaksi.'
+        );
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(err.details, 'html')
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi untuk pembatalan.');
+        } else if (err instanceof WalletArchivedError) {
+          await sendTelegramMessage(env, targetChatId, `⚠️ ${escapeHtml(err.message)}`);
+          await answerCallbackQuery(env, callbackQuery.id, 'Dompet sudah diarsipkan.');
+        } else {
+          throw err;
+        }
+      }
       return;
     }
 
     case 'undo_tx': {
-      const undoResult = await txService.undoTransactionById(
-        user.id,
-        parsedAction.txId
-      );
-      await sendTelegramMessage(
-        env,
-        targetChatId,
-        formatTelegramUndoReply(undoResult)
-      );
-      await answerCallbackQuery(
-        env,
-        callbackQuery.id,
-        undoResult.undone ? 'Transaksi dibatalkan.' : 'Sudah dibatalkan.'
-      );
+      try {
+        const undoResult = await txService.undoTransactionById(
+          user.id,
+          parsedAction.txId
+        );
+        await sendTelegramMessage(
+          env,
+          targetChatId,
+          formatTelegramUndoReply(undoResult)
+        );
+        await answerCallbackQuery(
+          env,
+          callbackQuery.id,
+          undoResult.undone ? 'Transaksi dibatalkan.' : 'Sudah dibatalkan.'
+        );
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(err.details, 'html')
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi untuk pembatalan.');
+        } else if (err instanceof WalletArchivedError) {
+          await sendTelegramMessage(env, targetChatId, `⚠️ ${escapeHtml(err.message)}`);
+          await answerCallbackQuery(env, callbackQuery.id, 'Dompet sudah diarsipkan.');
+        } else {
+          throw err;
+        }
+      }
       return;
     }
 
     case 'undo_batch': {
       const prefix = `tg_${targetChatId}_${parsedAction.tgMessageId}_`;
-      const batchRes = await txService.undoTransactionsBatch(user.id, prefix);
-      await sendTelegramMessage(
-        env,
-        targetChatId,
-        formatTelegramBatchUndoReply(batchRes)
-      );
-      await answerCallbackQuery(
-        env,
-        callbackQuery.id,
-        batchRes.undone ? 'Batch transaksi dibatalkan.' : 'Sudah dibatalkan.'
-      );
+      try {
+        const batchRes = await txService.undoTransactionsBatch(user.id, prefix);
+        await sendTelegramMessage(
+          env,
+          targetChatId,
+          formatTelegramBatchUndoReply(batchRes)
+        );
+        await answerCallbackQuery(
+          env,
+          callbackQuery.id,
+          batchRes.undone ? 'Batch transaksi dibatalkan.' : 'Sudah dibatalkan.'
+        );
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(err.details, 'html')
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi untuk pembatalan.');
+        } else if (err instanceof WalletArchivedError) {
+          await sendTelegramMessage(env, targetChatId, `⚠️ ${escapeHtml(err.message)}`);
+          await answerCallbackQuery(env, callbackQuery.id, 'Dompet sudah diarsipkan.');
+        } else {
+          throw err;
+        }
+      }
       return;
     }
 
@@ -742,6 +795,22 @@ async function handleCallbackQuery(
         await answerCallbackQuery(env, callbackQuery.id, 'Pinjaman dibatalkan.');
         return;
       } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          const msgHtml = formatInsufficientBalanceText(err.details, 'html');
+          if (messageId !== undefined) {
+            await editTelegramMessageText(env, targetChatId, messageId, msgHtml);
+          } else {
+            await sendTelegramMessage(env, targetChatId, msgHtml);
+          }
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi.');
+          return;
+        }
+        if (err instanceof WalletArchivedError) {
+          const errHtml = `⚠️ ${escapeHtml(err.message)}`;
+          await sendTelegramMessage(env, targetChatId, errHtml);
+          await answerCallbackQuery(env, callbackQuery.id, 'Dompet sudah diarsipkan.');
+          return;
+        }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
           const hasPayHtml =
@@ -971,6 +1040,24 @@ async function handleCallbackQuery(
       );
 
       if (!confirmed.confirmed || !confirmed.transaction_id) {
+        if (confirmed.code === 'INSUFFICIENT_BALANCE') {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(
+              {
+                walletName: confirmed.wallet_name ?? 'Dompet',
+                currentBalance: confirmed.current_balance ?? 0,
+                requiredAmount: confirmed.required_amount ?? 0,
+                shortfall: confirmed.shortfall ?? 0,
+                operation: 'receipt',
+              },
+              'html'
+            )
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi.');
+          return;
+        }
         await answerCallbackQuery(
           env,
           callbackQuery.id,
@@ -1213,6 +1300,24 @@ async function handleCallbackQuery(
         parsedAction.draftId
       );
       if (!res.confirmed || !res.transaction_id) {
+        if (res.code === 'INSUFFICIENT_BALANCE') {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(
+              {
+                walletName: res.wallet_name ?? 'Dompet',
+                currentBalance: res.current_balance ?? 0,
+                requiredAmount: res.required_amount ?? 0,
+                shortfall: res.shortfall ?? 0,
+                operation: 'split_bill',
+              },
+              'html'
+            )
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi.');
+          return;
+        }
         await answerCallbackQuery(
           env,
           callbackQuery.id,
@@ -1251,6 +1356,24 @@ async function handleCallbackQuery(
         parsedAction.draftId
       );
       if (!res.confirmed) {
+        if (res.code === 'INSUFFICIENT_BALANCE') {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(
+              {
+                walletName: res.wallet_name ?? 'Dompet',
+                currentBalance: res.current_balance ?? 0,
+                requiredAmount: res.required_amount ?? 0,
+                shortfall: res.shortfall ?? 0,
+                operation: 'split_bill',
+              },
+              'html'
+            )
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tidak mencukupi.');
+          return;
+        }
         await answerCallbackQuery(
           env,
           callbackQuery.id,

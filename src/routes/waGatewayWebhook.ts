@@ -3,6 +3,7 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { verifyWaGatewaySignature } from '../lib/crypto';
 import { formatRupiah } from '../lib/formatter';
+import { formatInsufficientBalanceText } from '../lib/insufficientBalance';
 import { createSupabaseAdmin } from '../lib/supabase';
 import { formatReplyForWhatsApp } from '../lib/whatsappFormatter';
 import {
@@ -309,9 +310,21 @@ async function handlePendingTextConfirmation(params: {
       if (!splitRes.confirmed) {
         return {
           handled: true,
-          reply: formatReplyForWhatsApp(
-            `⚠️ ${splitRes.message ?? 'Gagal menyimpan hasil split bill.'}`
-          ),
+          reply:
+            splitRes.code === 'INSUFFICIENT_BALANCE'
+              ? formatInsufficientBalanceText(
+                  {
+                    walletName: splitRes.wallet_name ?? 'Dompet',
+                    currentBalance: splitRes.current_balance ?? 0,
+                    requiredAmount: splitRes.required_amount ?? 0,
+                    shortfall: splitRes.shortfall ?? 0,
+                    operation: 'split_bill',
+                  },
+                  'whatsapp'
+                )
+              : formatReplyForWhatsApp(
+                  `⚠️ ${splitRes.message ?? 'Gagal menyimpan hasil split bill.'}`
+                ),
         };
       }
       return {
@@ -324,9 +337,21 @@ async function handlePendingTextConfirmation(params: {
     if (!confirmed.confirmed || !confirmed.transaction_id) {
       return {
         handled: true,
-        reply: formatReplyForWhatsApp(
-          `⚠️ ${confirmed.message ?? 'Struk tidak dapat dikonfirmasi.'}`
-        ),
+        reply:
+          confirmed.code === 'INSUFFICIENT_BALANCE'
+            ? formatInsufficientBalanceText(
+                {
+                  walletName: confirmed.wallet_name ?? 'Dompet',
+                  currentBalance: confirmed.current_balance ?? 0,
+                  requiredAmount: confirmed.required_amount ?? 0,
+                  shortfall: confirmed.shortfall ?? 0,
+                  operation: 'receipt',
+                },
+                'whatsapp'
+              )
+            : formatReplyForWhatsApp(
+                `⚠️ ${confirmed.message ?? 'Struk tidak dapat dikonfirmasi.'}`
+              ),
       };
     }
 

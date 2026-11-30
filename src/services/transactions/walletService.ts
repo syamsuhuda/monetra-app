@@ -1,4 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  NegativeTargetBalanceError,
+  WalletArchivedError,
+  isNegativeTargetBalanceError,
+  isWalletArchivedError,
+  parseInsufficientBalanceError,
+} from '../../lib/insufficientBalance';
 import type {
   ReconcileBalanceRpcResult,
   TransferInput,
@@ -29,7 +36,8 @@ export class WalletServiceError extends Error {
       | 'WALLET_INVALID_INITIAL_BALANCE'
       | 'WALLET_BALANCE_NOT_ZERO'
       | 'LAST_ACTIVE_WALLET'
-      | 'WALLET_ARCHIVED',
+      | 'WALLET_ARCHIVED'
+      | 'SAME_WALLET_TRANSFER',
     message: string,
     public readonly status: 400 | 404 | 409 = 400
   ) {
@@ -509,6 +517,14 @@ export class WalletService {
   async transferBetweenWallets(
     input: TransferInput
   ): Promise<TransferRpcResult> {
+    if (input.fromWalletId === input.toWalletId) {
+      throw new WalletServiceError(
+        'SAME_WALLET_TRANSFER',
+        'Dompet asal dan tujuan transfer tidak boleh sama.',
+        400
+      );
+    }
+
     const { data, error } = await this.supabase.rpc('transfer_between_wallets', {
       p_user_id: input.userId,
       p_from_wallet_id: input.fromWalletId,
@@ -522,6 +538,9 @@ export class WalletService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'transfer');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase transfer_between_wallets failed: ${error.code ?? 'ERR'}`
       );
@@ -536,17 +555,31 @@ export class WalletService {
     targetBalance: number,
     externalMessageId?: string | null
   ): Promise<ReconcileBalanceRpcResult> {
+    if (!Number.isFinite(targetBalance) || Math.round(targetBalance) < 0) {
+      throw new NegativeTargetBalanceError(
+        'Saldo dompet target tidak boleh negatif (minimal Rp0).'
+      );
+    }
+
     const { data, error } = await this.supabase.rpc(
       'reconcile_wallet_balance',
       {
         p_user_id: userId,
         p_wallet_id: walletId,
-        p_target_balance: targetBalance,
+        p_target_balance: Math.round(targetBalance),
         p_external_message_id: externalMessageId ?? null,
       }
     );
 
     if (error) {
+      if (isNegativeTargetBalanceError(error)) {
+        throw new NegativeTargetBalanceError();
+      }
+      const insufficient = parseInsufficientBalanceError(error, 'outflow');
+      if (insufficient) {
+        throw new NegativeTargetBalanceError();
+      }
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase reconcile_wallet_balance failed: ${error.code ?? 'ERR'}`
       );

@@ -28,15 +28,15 @@ const SafeIntAmount = z
   .int()
   .min(-MAX_SAFE_AMOUNT)
   .max(MAX_SAFE_AMOUNT);
+const SafeNonNegativeIntAmount = z
+  .number()
+  .int()
+  .min(0, 'Saldo dompet tidak boleh negatif (minimal Rp0).')
+  .max(MAX_SAFE_AMOUNT);
 const SafePositiveIntAmount = z
   .number()
   .int()
   .min(1)
-  .max(MAX_SAFE_AMOUNT);
-const SafeNonNegativeIntAmount = z
-  .number()
-  .int()
-  .min(0)
   .max(MAX_SAFE_AMOUNT);
 const SafeNumericAmount = z.coerce
   .number()
@@ -50,7 +50,7 @@ const BackupWalletSchema = z.object({
   slug: z.string().trim().min(1).max(120),
   type: z.enum(['cash', 'bank', 'ewallet', 'investment']),
   initial_balance: SafeIntAmount,
-  current_balance: SafeIntAmount,
+  current_balance: SafeNonNegativeIntAmount,
   is_archived: z.boolean(),
   archived_at: NullableString,
   last_reconciled_at: NullableString,
@@ -453,6 +453,23 @@ export function validateBackupReferentialIntegrity(snapshot: ValidatedBackupSnap
       'File backup harus memiliki minimal 1 dompet aktif.',
       422
     );
+  }
+
+  for (const w of snapshot.data.wallets) {
+    if (w.current_balance < 0) {
+      throw new BackupServiceError(
+        'NEGATIVE_WALLET_BALANCE',
+        `Saldo dompet ${w.name} di file backup tidak boleh negatif.`,
+        422
+      );
+    }
+    if (w.is_archived && w.current_balance !== 0) {
+      throw new BackupServiceError(
+        'ARCHIVE_NONZERO_BALANCE',
+        `Dompet terarsip ${w.name} harus memiliki saldo Rp0.`,
+        422
+      );
+    }
   }
 
   const walletIds = assertUniqueIds(snapshot.data.wallets, 'dompet');

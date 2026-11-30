@@ -21,6 +21,7 @@ export class ApiError extends Error {
   readonly recoveryMethods?: string[];
   readonly duplicateOf?: DuplicateReceiptInfo;
   readonly existingTransaction?: ExistingDuplicateTransactionInfo;
+  readonly details?: Record<string, unknown>;
 
   constructor(
     message: string,
@@ -39,6 +40,7 @@ export class ApiError extends Error {
       recoveryMethods?: string[];
       duplicateOf?: DuplicateReceiptInfo;
       existingTransaction?: ExistingDuplicateTransactionInfo;
+      details?: Record<string, unknown>;
     },
   ) {
     super(message);
@@ -57,6 +59,7 @@ export class ApiError extends Error {
     this.recoveryMethods = meta?.recoveryMethods;
     this.duplicateOf = meta?.duplicateOf;
     this.existingTransaction = meta?.existingTransaction;
+    this.details = meta?.details;
   }
 }
 
@@ -247,6 +250,7 @@ export async function authedRequest<T>(
       retryAt?: string;
       duplicateOf?: DuplicateReceiptInfo;
       existingTransaction?: ExistingDuplicateTransactionInfo;
+      details?: Record<string, unknown>;
     }
   >(response);
   if (!response.ok) {
@@ -275,6 +279,7 @@ export async function authedRequest<T>(
       retryAt: data?.retryAt,
       duplicateOf: data?.duplicateOf,
       existingTransaction: data?.existingTransaction,
+      details: data?.details,
     });
   }
 

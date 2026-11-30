@@ -1,4 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  WalletArchivedError,
+  formatInsufficientBalanceText,
+  isWalletArchivedError,
+  parseInsufficientBalanceError,
+} from '../../lib/insufficientBalance';
 import type {
   ConfirmPendingReceiptRpcResult,
   ConfirmSplitSelfResult,
@@ -219,6 +225,18 @@ export class ReceiptDraftService {
     );
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'split_bill');
+      if (insufficient) {
+        return {
+          confirmed: false,
+          code: 'INSUFFICIENT_BALANCE',
+          wallet_name: insufficient.details.walletName,
+          current_balance: insufficient.details.currentBalance,
+          required_amount: insufficient.details.requiredAmount,
+          shortfall: insufficient.details.shortfall,
+          message: formatInsufficientBalanceText(insufficient.details, 'plain'),
+        };
+      }
       throw new Error(
         `Supabase confirm_split_self_only failed: ${error.code ?? 'ERR'}`
       );
@@ -240,6 +258,18 @@ export class ReceiptDraftService {
     );
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'split_bill');
+      if (insufficient) {
+        return {
+          confirmed: false,
+          code: 'INSUFFICIENT_BALANCE',
+          wallet_name: insufficient.details.walletName,
+          current_balance: insufficient.details.currentBalance,
+          required_amount: insufficient.details.requiredAmount,
+          shortfall: insufficient.details.shortfall,
+          message: formatInsufficientBalanceText(insufficient.details, 'plain'),
+        };
+      }
       throw new Error(
         `Supabase confirm_split_talangan failed: ${error.code ?? 'ERR'}`
       );
@@ -339,6 +369,18 @@ export class ReceiptDraftService {
     );
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'receipt');
+      if (insufficient) {
+        return {
+          confirmed: false,
+          code: 'INSUFFICIENT_BALANCE',
+          wallet_name: insufficient.details.walletName,
+          current_balance: insufficient.details.currentBalance,
+          required_amount: insufficient.details.requiredAmount,
+          shortfall: insufficient.details.shortfall,
+          message: formatInsufficientBalanceText(insufficient.details, 'plain'),
+        };
+      }
       throw new Error(
         `Supabase confirm_pending_receipt failed: ${error.code ?? 'ERR'}`
       );
@@ -389,6 +431,9 @@ export class ReceiptDraftService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'outflow');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase record_quick_talangan failed: ${error.code ?? 'ERR'}`
       );
