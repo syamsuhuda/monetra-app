@@ -1166,22 +1166,35 @@ export async function executeAgentTool(params: {
     }
 
     case 'query_financial_data': {
-      const summary = await txService.queryFinancialData(user.id, {
-        period: fnArgs.period as
-          | 'today'
-          | 'this_week'
-          | 'this_month'
-          | 'last_month'
-          | 'custom'
-          | undefined,
-        start_date: fnArgs.start_date as string | undefined,
-        end_date: fnArgs.end_date as string | undefined,
-        category_name: fnArgs.category_name as string | undefined,
-        wallet_name: fnArgs.wallet_name as string | undefined,
-        search_keyword: fnArgs.search_keyword as string | undefined,
-        limit: typeof fnArgs.limit === 'number' ? fnArgs.limit : 10,
-      });
-      return { responsePayload: summary };
+      try {
+        const summary = await txService.queryFinancialData(user.id, {
+          period: fnArgs.period as
+            | 'today'
+            | 'this_week'
+            | 'this_month'
+            | 'last_month'
+            | 'custom'
+            | undefined,
+          start_date: fnArgs.start_date as string | undefined,
+          end_date: fnArgs.end_date as string | undefined,
+          category_name: fnArgs.category_name as string | undefined,
+          wallet_name: fnArgs.wallet_name as string | undefined,
+          search_keyword: fnArgs.search_keyword as string | undefined,
+          limit: typeof fnArgs.limit === 'number' ? fnArgs.limit : 10,
+        });
+        return { responsePayload: summary };
+      } catch (err) {
+        return {
+          responsePayload: {
+            ok: false,
+            error: 'QUERY_FINANCIAL_DATA_FAILED',
+            message:
+              err instanceof Error
+                ? `Gagal membaca ringkasan transaksi sementara (${err.message.slice(0, 120)}).`
+                : 'Gagal membaca ringkasan transaksi sementara.',
+          },
+        };
+      }
     }
 
     case 'cancel_pending_receipt': {
@@ -2028,17 +2041,41 @@ export async function executeAgentTool(params: {
     }
 
     case 'update_transaction': {
-      let targetTxId =
+      const isUuidLike = (val: string): boolean =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+      const loadRecentPool = async (): Promise<RecentContextTransactionItem[]> => {
+        if (recentTransactions && recentTransactions.length > 0) {
+          return recentTransactions;
+        }
+        if (typeof txService.getRecentTransactionsForContext === 'function') {
+          try {
+            return await txService.getRecentTransactionsForContext(user.id, 8, 1);
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
+
+      const rawTxId =
         typeof fnArgs.transaction_id === 'string'
           ? fnArgs.transaction_id.trim()
           : '';
 
-      if (!targetTxId) {
-        const recentPool =
-          recentTransactions ??
-          (typeof txService.getRecentTransactionsForContext === 'function'
-            ? await txService.getRecentTransactionsForContext(user.id, 8, 24)
-            : []);
+      const recentPool = await loadRecentPool();
+      let existing: Awaited<ReturnType<TransactionService['getTransactionDetail']>> =
+        null;
+
+      if (rawTxId && (isUuidLike(rawTxId) || recentPool.some((r) => r.id === rawTxId))) {
+        try {
+          existing = await txService.getTransactionDetail(user.id, rawTxId);
+        } catch {
+          existing = null;
+        }
+      }
+
+      if (!existing) {
         const candidates = findCorrectionCandidateTransactions({
           rawUserText,
           proposedDescription:
@@ -2047,35 +2084,45 @@ export async function executeAgentTool(params: {
             typeof fnArgs.amount === 'number' ? fnArgs.amount : undefined,
           recentTransactions: recentPool,
           wallets,
+          maxAgeMinutes: 30,
           now,
         });
+
         if (candidates.length === 1) {
-          targetTxId = candidates[0].id;
+          try {
+            existing = await txService.getTransactionDetail(user.id, candidates[0].id);
+          } catch {
+            existing = null;
+          }
         } else if (candidates.length > 1) {
+          const compactCandidates = candidates.map((c) => ({
+            id: c.id,
+            description: c.description,
+            amount: c.amount,
+            wallet_name: c.walletName,
+            transaction_date: c.transactionDate,
+          }));
           return {
             responsePayload: {
               ok: false,
+              error: 'AMBIGUOUS_TARGET',
               needs_clarification: true,
+              candidates: compactCandidates,
               candidateTransactions: candidates,
-              message: `Ditemukan ${candidates.length} transaksi yang mirip. Tanyakan ke ${userNickname} transaksi mana yang ingin diubah.`,
-            },
-          };
-        } else {
-          return {
-            responsePayload: {
-              ok: false,
-              error: 'transaction_id wajib diisi dan transaksi yang cocok tidak ditemukan.',
+              message: `Ditemukan ${candidates.length} transaksi baru yang mirip. Tanyakan ke ${userNickname} transaksi mana yang ingin diubah.`,
             },
           };
         }
       }
 
-      const existing = await txService.getTransactionDetail(user.id, targetTxId);
       if (!existing) {
         return {
           responsePayload: {
             ok: false,
-            error: `Transaksi dengan id "${targetTxId}" tidak ditemukan atau sudah dihapus.`,
+            error: 'TX_NOT_FOUND',
+            message: rawTxId
+              ? `Transaksi target ("${rawTxId}") tidak ditemukan atau sudah dihapus.`
+              : 'Transaksi target tidak ditemukan dalam 30 menit terakhir.',
           },
         };
       }
@@ -2203,18 +2250,32 @@ export async function executeAgentTool(params: {
         nextCategoryIcon = resolvedCat.icon;
       }
 
-      const updateRes = await txService.updateTransactionAtomic({
-        userId: user.id,
-        txId: existing.id,
-        description: nextDescription,
-        amount: nextAmount,
-        type: nextType,
-        categoryId: nextCategoryId,
-        walletId: nextWallet.id,
-        transactionDate: existing.transaction_date,
-      });
+      let updateRes: Awaited<ReturnType<TransactionService['updateTransactionAtomic']>>;
+      try {
+        updateRes = await txService.updateTransactionAtomic({
+          userId: user.id,
+          txId: existing.id,
+          description: nextDescription,
+          amount: nextAmount,
+          type: nextType,
+          categoryId: nextCategoryId,
+          walletId: nextWallet.id,
+          transactionDate: existing.transaction_date,
+        });
+      } catch (err) {
+        return {
+          responsePayload: {
+            ok: false,
+            error: 'UPDATE_TRANSACTION_FAILED',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Gagal memperbarui transaksi di database.',
+          },
+        };
+      }
 
-      const updatedWallets = Array.isArray(updateRes.updatedWallets)
+      const rawUpdatedWallets = Array.isArray(updateRes.updatedWallets)
         ? updateRes.updatedWallets
         : [];
       const walletChanged = existing.wallet_id !== nextWallet.id;
@@ -2226,7 +2287,7 @@ export async function executeAgentTool(params: {
       const changePartsHtml: string[] = [];
       if (walletChanged) {
         changePartsPlain.push(
-          `dompet diubah dari *${prevWalletName}* ke *${nextWallet.name}*`
+          `dompet diubah dari **${prevWalletName}** ke **${nextWallet.name}**`
         );
         changePartsHtml.push(
           `dompet diubah dari <b>${escapeHtml(prevWalletName)}</b> ke <b>${escapeHtml(nextWallet.name)}</b>`
@@ -2234,48 +2295,68 @@ export async function executeAgentTool(params: {
       }
       if (amountChanged) {
         changePartsPlain.push(
-          `nominal diubah dari *${formatRupiah(existing.amount)}* ke *${formatRupiah(nextAmount)}*`
+          `nominal diubah dari **${formatRupiah(existing.amount)}** ke **${formatRupiah(nextAmount)}**`
         );
         changePartsHtml.push(
           `nominal diubah dari <b>${escapeHtml(formatRupiah(existing.amount))}</b> ke <b>${escapeHtml(formatRupiah(nextAmount))}</b>`
         );
       }
       if (descChanged) {
-        changePartsPlain.push(`item diubah menjadi *${nextDescription}*`);
+        changePartsPlain.push(`item diubah menjadi **${nextDescription}**`);
         changePartsHtml.push(`item diubah menjadi <b>${escapeHtml(nextDescription)}</b>`);
       }
       if (catChanged) {
         changePartsPlain.push(
-          `kategori diubah menjadi *${nextCategoryIcon} ${nextCategoryName}*`
+          `kategori diubah menjadi **${nextCategoryIcon} ${nextCategoryName}**`
         );
         changePartsHtml.push(
           `kategori diubah menjadi <b>${escapeHtml(nextCategoryIcon)} ${escapeHtml(nextCategoryName)}</b>`
         );
       }
 
+      const relevantWalletIds = new Set<string>([existing.wallet_id, nextWallet.id]);
+      const displayWallets = rawUpdatedWallets.filter((w) =>
+        relevantWalletIds.has(w.id)
+      );
+      const walletsForLines =
+        displayWallets.length > 0 ? displayWallets : rawUpdatedWallets;
+
+      const refundClause = walletChanged
+        ? `saldo ${prevWalletName} dikembalikan, tidak dicatat ganda`
+        : 'tidak dicatat ganda';
+      const refundClauseHtml = walletChanged
+        ? `saldo ${escapeHtml(prevWalletName)} dikembalikan, tidak dicatat ganda`
+        : 'tidak dicatat ganda';
+
       const changeSummaryPlain =
         changePartsPlain.length > 0
-          ? changePartsPlain.join(', ')
-          : `tetap di dompet *${nextWallet.name}*`;
+          ? `${changePartsPlain.join(', ')} (${refundClause})`
+          : `tetap di dompet **${nextWallet.name}** (tidak dicatat ganda)`;
       const changeSummaryHtml =
         changePartsHtml.length > 0
-          ? changePartsHtml.join(', ')
-          : `tetap di dompet <b>${escapeHtml(nextWallet.name)}</b>`;
+          ? `${changePartsHtml.join(', ')} (${refundClauseHtml})`
+          : `tetap di dompet <b>${escapeHtml(nextWallet.name)}</b> (tidak dicatat ganda)`;
 
-      const balanceLinesPlain = updatedWallets.map(
-        (w) => `• Saldo ${w.name}: *${formatRupiah(w.balance)}*`
-      );
-      const balanceLinesHtml = updatedWallets.map(
-        (w) => `• Saldo ${escapeHtml(w.name)}: <b>${escapeHtml(formatRupiah(w.balance))}</b>`
-      );
+      const balanceLinesPlain = walletsForLines.map((w) => {
+        const bal = Number(
+          w.balance ?? (w as unknown as { current_balance?: number }).current_balance ?? 0
+        );
+        return `• Saldo ${w.name}: **${formatRupiah(bal)}**`;
+      });
+      const balanceLinesHtml = walletsForLines.map((w) => {
+        const bal = Number(
+          w.balance ?? (w as unknown as { current_balance?: number }).current_balance ?? 0
+        );
+        return `• Saldo ${escapeHtml(w.name)}: <b>${escapeHtml(formatRupiah(bal))}</b>`;
+      });
 
       const plainText = [
-        `✅ Transaksi *${nextDescription} ${formatRupiah(nextAmount)}* berhasil diperbarui: ${changeSummaryPlain} (tidak dicatat ganda).`,
+        `✅ Transaksi **${nextDescription} ${formatRupiah(nextAmount)}** berhasil diperbarui: ${changeSummaryPlain}.`,
         ...balanceLinesPlain,
       ].join('\n');
 
       const htmlText = [
-        `✅ Transaksi <b>${escapeHtml(nextDescription)} ${escapeHtml(formatRupiah(nextAmount))}</b> berhasil diperbarui: ${changeSummaryHtml} (tidak dicatat ganda).`,
+        `✅ Transaksi <b>${escapeHtml(nextDescription)} ${escapeHtml(formatRupiah(nextAmount))}</b> berhasil diperbarui: ${changeSummaryHtml}.`,
         ...balanceLinesHtml,
       ].join('\n');
 
@@ -2315,38 +2396,55 @@ export async function executeAgentTool(params: {
         };
       }
 
-      const existing = await txService.getTransactionDetail(user.id, targetTxId);
-      if (!existing) {
+      try {
+        const existing = await txService.getTransactionDetail(user.id, targetTxId);
+        if (!existing) {
+          return {
+            responsePayload: {
+              ok: false,
+              error: `Transaksi dengan id "${targetTxId}" tidak ditemukan atau sudah dihapus.`,
+            },
+          };
+        }
+
+        const delRes = await txService.deleteTransactionAtomic(user.id, existing.id);
+        if (!delRes.deleted) {
+          return {
+            responsePayload: {
+              ok: false,
+              error: 'Transaksi tidak ditemukan atau sudah dihapus sebelumnya.',
+            },
+          };
+        }
+
+        const walletSummary = (delRes.updatedWallets ?? [])
+          .filter((w) => w.id === existing.wallet_id)
+          .map((w) => {
+            const bal = Number(
+              w.balance ?? (w as unknown as { current_balance?: number }).current_balance ?? 0
+            );
+            return `Saldo ${w.name}: ${formatRupiah(bal)}`;
+          })
+          .join(', ');
+        const suffix = walletSummary ? ` (${walletSummary})` : '';
+
+        return {
+          mutated: true,
+          shortCircuit: {
+            htmlText: `↩️ Transaksi <b>${escapeHtml(existing.description)} (${escapeHtml(formatRupiah(existing.amount))})</b> berhasil dibatalkan.${escapeHtml(suffix)}`,
+            plainText: `↩️ Transaksi **${existing.description} (${formatRupiah(existing.amount)})** berhasil dibatalkan.${suffix}`,
+          },
+        };
+      } catch (err) {
         return {
           responsePayload: {
             ok: false,
-            error: `Transaksi dengan id "${targetTxId}" tidak ditemukan atau sudah dihapus.`,
+            error: 'DELETE_TRANSACTION_FAILED',
+            message:
+              err instanceof Error ? err.message : 'Gagal membatalkan transaksi.',
           },
         };
       }
-
-      const delRes = await txService.deleteTransactionAtomic(user.id, existing.id);
-      if (!delRes.deleted) {
-        return {
-          responsePayload: {
-            ok: false,
-            error: 'Transaksi tidak ditemukan atau sudah dihapus sebelumnya.',
-          },
-        };
-      }
-
-      const walletSummary = (delRes.updatedWallets ?? [])
-        .map((w) => `Saldo ${w.name}: ${formatRupiah(w.balance)}`)
-        .join(', ');
-      const suffix = walletSummary ? ` (${walletSummary})` : '';
-
-      return {
-        mutated: true,
-        shortCircuit: {
-          htmlText: `↩️ Transaksi <b>${escapeHtml(existing.description)} (${escapeHtml(formatRupiah(existing.amount))})</b> berhasil dibatalkan.${escapeHtml(suffix)}`,
-          plainText: `↩️ Transaksi *${existing.description} (${formatRupiah(existing.amount)})* berhasil dibatalkan.${suffix}`,
-        },
-      };
     }
 
     default:

@@ -238,7 +238,7 @@ export class TransactionService {
     const { data, error } = await this.supabase
       .from('transactions')
       .select(
-        'id, type, amount, description, transaction_date, wallet_id, category_id, wallet:wallets!inner(name, current_balance), category:categories!inner(name, icon)'
+        'id, type, amount, description, transaction_date, wallet_id, category_id'
       )
       .eq('id', transactionId)
       .eq('user_id', userId)
@@ -247,8 +247,10 @@ export class TransactionService {
 
     if (error || !data) return null;
 
-    const wallets = await this.getUserWallets(userId);
-    const totalBalance = wallets.reduce((sum, w) => sum + w.current_balance, 0);
+    const wallets = await this.getAllUserWallets(userId);
+    const totalBalance = wallets
+      .filter((w) => !w.is_archived)
+      .reduce((sum, w) => sum + w.current_balance, 0);
     const row = data as unknown as {
       id: string;
       type: 'expense' | 'income' | 'transfer' | 'adjustment';
@@ -256,25 +258,40 @@ export class TransactionService {
       description: string;
       transaction_date: string;
       wallet_id: string;
-      category_id: string;
-      wallet: { name: string; current_balance: number } | { name: string; current_balance: number }[];
-      category: { name: string; icon: string } | { name: string; icon: string }[];
+      category_id: string | null;
+      wallet?: { name: string; current_balance: number } | { name: string; current_balance: number }[];
+      category?: { name: string; icon: string } | { name: string; icon: string }[];
     };
-    const wallet = Array.isArray(row.wallet) ? row.wallet[0] : row.wallet;
-    const category = Array.isArray(row.category) ? row.category[0] : row.category;
+
+    const walletFromList = wallets.find((w) => w.id === row.wallet_id);
+    const walletEmbedded = Array.isArray(row.wallet) ? row.wallet[0] : row.wallet;
+    let categoryEmbedded = Array.isArray(row.category) ? row.category[0] : row.category;
+
+    if (!categoryEmbedded && row.category_id) {
+      const catRes = await this.supabase
+        .from('categories')
+        .select('name, icon')
+        .eq('id', row.category_id)
+        .maybeSingle();
+      if (!catRes.error && catRes.data) {
+        categoryEmbedded = catRes.data as { name: string; icon: string };
+      }
+    }
 
     return {
       id: row.id,
       type: row.type,
-      amount: row.amount,
+      amount: Number(row.amount),
       description: row.description,
       transaction_date: row.transaction_date,
       wallet_id: row.wallet_id,
-      wallet_name: wallet.name,
-      wallet_balance: wallet.current_balance,
-      category_id: row.category_id,
-      category_name: category.name,
-      category_icon: category.icon,
+      wallet_name: walletFromList?.name ?? walletEmbedded?.name ?? 'Dompet',
+      wallet_balance: Number(
+        walletFromList?.current_balance ?? walletEmbedded?.current_balance ?? 0
+      ),
+      category_id: row.category_id ?? '',
+      category_name: categoryEmbedded?.name ?? 'Lainnya',
+      category_icon: categoryEmbedded?.icon ?? '📌',
       total_balance: totalBalance,
     };
   }
@@ -462,9 +479,25 @@ export class TransactionService {
       throw new Error(`Supabase update_transaction_atomic failed: ${error.code ?? 'ERR'}`);
     }
 
-    return data as {
-      transaction: Record<string, unknown>;
-      updatedWallets: Array<{ id: string; name: string; balance: number }>;
+    const raw = (data ?? {}) as {
+      transaction?: Record<string, unknown>;
+      updatedWallets?: Array<{
+        id?: string;
+        name?: string;
+        balance?: number;
+        current_balance?: number;
+      }>;
+    };
+
+    return {
+      transaction: raw.transaction ?? {},
+      updatedWallets: Array.isArray(raw.updatedWallets)
+        ? raw.updatedWallets.map((w) => ({
+            id: String(w.id ?? ''),
+            name: String(w.name ?? ''),
+            balance: Number(w.balance ?? w.current_balance ?? 0),
+          }))
+        : [],
     };
   }
 
@@ -489,10 +522,27 @@ export class TransactionService {
       throw new Error(`Supabase delete_transaction_atomic failed: ${error.code ?? 'ERR'}`);
     }
 
-    return data as {
-      deleted: boolean;
-      deletedId: string | null;
-      updatedWallets: Array<{ id: string; name: string; balance: number }>;
+    const raw = (data ?? {}) as {
+      deleted?: boolean;
+      deletedId?: string | null;
+      updatedWallets?: Array<{
+        id?: string;
+        name?: string;
+        balance?: number;
+        current_balance?: number;
+      }>;
+    };
+
+    return {
+      deleted: Boolean(raw.deleted),
+      deletedId: raw.deletedId ?? null,
+      updatedWallets: Array.isArray(raw.updatedWallets)
+        ? raw.updatedWallets.map((w) => ({
+            id: String(w.id ?? ''),
+            name: String(w.name ?? ''),
+            balance: Number(w.balance ?? w.current_balance ?? 0),
+          }))
+        : [],
     };
   }
 

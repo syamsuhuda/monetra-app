@@ -687,9 +687,7 @@ export class FinancialQueryService {
     const buildQuery = () =>
       this.supabase
         .from('transactions')
-        .select(
-          'id, type, amount, description, transaction_date, wallet:wallets!inner(name, slug), category:categories!inner(name, slug, icon)'
-        )
+        .select('id, type, amount, description, transaction_date, wallet_id, category_id')
         .eq('user_id', userId)
         .is('deleted_at', null)
         .gte('transaction_date', startIso)
@@ -729,28 +727,34 @@ export class FinancialQueryService {
       rawRows.push(...(data ?? []));
     }
 
+    const [walletsMap, categoriesMap] = await this.loadLookupMaps(userId);
+
     const normalizedRows: FinancialQueryRow[] = (rawRows as unknown as Array<{
       id: string;
       type: string;
       amount: number;
       description: string;
       transaction_date: string;
-      wallet: { name: string; slug: string } | { name: string; slug: string }[];
-      category: { name: string; slug: string; icon: string } | { name: string; slug: string; icon: string }[];
+      wallet_id?: string | null;
+      category_id?: string | null;
+      wallet?: { name: string; slug: string } | { name: string; slug: string }[];
+      category?: { name: string; slug: string; icon: string } | { name: string; slug: string; icon: string }[];
     }>).map((r) => {
-      const w = Array.isArray(r.wallet) ? r.wallet[0] : r.wallet;
-      const c = Array.isArray(r.category) ? r.category[0] : r.category;
+      const embeddedW = Array.isArray(r.wallet) ? r.wallet[0] : r.wallet;
+      const embeddedC = Array.isArray(r.category) ? r.category[0] : r.category;
+      const mappedW = r.wallet_id ? walletsMap.get(String(r.wallet_id)) : undefined;
+      const mappedC = r.category_id ? categoriesMap.get(String(r.category_id)) : undefined;
       return {
         id: r.id,
         type: r.type,
         amount: Number(r.amount),
         description: r.description,
         transaction_date: r.transaction_date,
-        wallet_name: w?.name ?? '-',
-        wallet_slug: w?.slug ?? '-',
-        category_name: c?.name ?? 'Lainnya',
-        category_slug: c?.slug ?? 'lainnya',
-        category_icon: c?.icon ?? '📌',
+        wallet_name: mappedW?.name ?? embeddedW?.name ?? '-',
+        wallet_slug: mappedW?.slug ?? embeddedW?.slug ?? '-',
+        category_name: mappedC?.name ?? embeddedC?.name ?? 'Lainnya',
+        category_slug: mappedC?.slug ?? embeddedC?.slug ?? 'lainnya',
+        category_icon: mappedC?.icon ?? embeddedC?.icon ?? '📌',
       };
     });
 
@@ -765,9 +769,73 @@ export class FinancialQueryService {
     });
   }
 
+  private async loadLookupMaps(userId: string): Promise<[
+    Map<string, { name: string; slug: string }>,
+    Map<string, { name: string; slug: string; icon: string }>
+  ]> {
+    const walletsMap = new Map<string, { name: string; slug: string }>();
+    const categoriesMap = new Map<string, { name: string; slug: string; icon: string }>();
+    if (!this.supabase || typeof this.supabase.from !== 'function') {
+      return [walletsMap, categoriesMap];
+    }
+
+    const [walletsRes, categoriesRes] = await Promise.all([
+      (async () => {
+        try {
+          return await this.supabase
+            .from('wallets')
+            .select('id, name, slug')
+            .eq('user_id', userId);
+        } catch {
+          return { data: null, error: null };
+        }
+      })(),
+      (async () => {
+        try {
+          return await this.supabase
+            .from('categories')
+            .select('id, name, slug, icon')
+            .or(`user_id.eq.${userId},user_id.is.null`);
+        } catch {
+          return { data: null, error: null };
+        }
+      })(),
+    ]);
+
+    if (Array.isArray(walletsRes?.data)) {
+      for (const w of walletsRes.data as Array<{ id?: string; name?: string; slug?: string }>) {
+        if (w?.id) {
+          walletsMap.set(String(w.id), {
+            name: String(w.name ?? '-'),
+            slug: String(w.slug ?? '-'),
+          });
+        }
+      }
+    }
+    if (Array.isArray(categoriesRes?.data)) {
+      for (const c of categoriesRes.data as Array<{
+        id?: string;
+        name?: string;
+        slug?: string;
+        icon?: string;
+      }>) {
+        if (c?.id) {
+          categoriesMap.set(String(c.id), {
+            name: String(c.name ?? 'Lainnya'),
+            slug: String(c.slug ?? 'lainnya'),
+            icon: String(c.icon ?? '📌'),
+          });
+        }
+      }
+    }
+
+    return [walletsMap, categoriesMap];
+  }
+
   /**
    * Fetches up to `limit` most recent non-deleted expense/income transactions within `lookbackHours`
-   * for AI prompt context and atomic correction matching. Fails open (`[]`) on minimal test mocks.
+   * for AI prompt context and atomic correction matching. Uses flat selects to avoid PostgREST FK
+   * embedding ambiguity (`transactions -> wallets`). Fails open (`[]`) on minimal test mocks.
    */
   async getRecentTransactionsForContext(
     userId: string,
@@ -783,17 +851,20 @@ export class FinancialQueryService {
     ).toISOString();
 
     try {
-      const { data, error } = await this.supabase
-        .from('transactions')
-        .select(
-          'id, type, description, amount, wallet_id, category_id, transaction_date, created_at, wallet:wallets(name), category:categories(name)'
-        )
-        .eq('user_id', userId)
-        .in('type', ['expense', 'income'])
-        .is('deleted_at', null)
-        .gte('created_at', cutoffIso)
-        .order('created_at', { ascending: false })
-        .limit(limit);
+      const [{ data, error }, [walletsMap, categoriesMap]] = await Promise.all([
+        this.supabase
+          .from('transactions')
+          .select(
+            'id, type, description, amount, wallet_id, category_id, transaction_date, created_at'
+          )
+          .eq('user_id', userId)
+          .in('type', ['expense', 'income'])
+          .is('deleted_at', null)
+          .gte('created_at', cutoffIso)
+          .order('created_at', { ascending: false })
+          .limit(limit),
+        this.loadLookupMaps(userId),
+      ]);
 
       if (error || !Array.isArray(data)) return [];
 
@@ -811,17 +882,19 @@ export class FinancialQueryService {
           category?: { name?: string } | Array<{ name?: string }> | null;
         }>
       ).map((r) => {
-        const w = Array.isArray(r.wallet) ? r.wallet[0] : r.wallet;
-        const c = Array.isArray(r.category) ? r.category[0] : r.category;
+        const wEmbedded = Array.isArray(r.wallet) ? r.wallet[0] : r.wallet;
+        const cEmbedded = Array.isArray(r.category) ? r.category[0] : r.category;
+        const wMapped = r.wallet_id ? walletsMap.get(String(r.wallet_id)) : undefined;
+        const cMapped = r.category_id ? categoriesMap.get(String(r.category_id)) : undefined;
         return {
           id: String(r.id),
           type: r.type,
           description: String(r.description ?? ''),
           amount: Number(r.amount ?? 0),
           walletId: String(r.wallet_id ?? ''),
-          walletName: String(w?.name ?? '-'),
+          walletName: String(wMapped?.name ?? wEmbedded?.name ?? '-'),
           categoryId: r.category_id ? String(r.category_id) : null,
-          categoryName: String(c?.name ?? 'Lainnya'),
+          categoryName: String(cMapped?.name ?? cEmbedded?.name ?? 'Lainnya'),
           transactionDate: String(r.transaction_date ?? r.created_at),
           createdAt: String(r.created_at ?? r.transaction_date),
         };

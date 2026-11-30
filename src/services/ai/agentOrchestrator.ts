@@ -153,7 +153,13 @@ function didToolMutateDatabase(
 }
 
 export type AgentExecutionResult =
-  | { status: 'fallback'; reason: string; transientUnavailable?: boolean }
+  | {
+    status: 'fallback';
+    reason: string;
+    transientUnavailable?: boolean;
+    executionError?: boolean;
+    errorMessage?: string;
+  }
   | {
     status: 'ok';
     htmlText: string;
@@ -164,6 +170,21 @@ export type AgentExecutionResult =
     reconciliationPreview?: ReconciliationPreviewPayload;
     toolCalls: string[];
   };
+
+function sanitizeErrorMessageForLog(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : 'Unknown error';
+  return raw
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
+    .replace(/([?&](?:key|token|apikey|secret)=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(0, 240);
+}
 
 async function callProviderModel(params: {
   model: string;
@@ -361,213 +382,243 @@ export async function runAiAgent(params: {
       ? txService.getClient()
       : ({} as ReturnType<TransactionService['getClient']>);
 
-  const [
-    initialWallets,
-    expenseCategories,
-    incomeCategories,
-    receivables,
-    activeDraft,
-    history,
-    activeDebtsRes,
-    recentReceiptMemories,
-    recentTransactions,
-  ] = await Promise.all([
-    txService.getUserWallets(user.id),
-    txService.getCategoriesByType(user.id, 'expense'),
-    txService.getCategoriesByType(user.id, 'income'),
-    txService.listUnpaidReceivables(user.id),
-    txService.getActiveReceiptDraft(user.id),
-    params.historyOverride
-      ? Promise.resolve(prepareAiContextHistory(params.historyOverride))
-      : getRecentHistory(supabase, user.id, AI_CONTEXT_MAX_MESSAGES),
-    typeof supabase?.from === 'function'
-      ? listDebts(supabase, user.id, { direction: 'all', status: 'active' }).catch(
-        () => ({ debts: [] as DebtItem[] })
-      )
-      : Promise.resolve({ debts: [] as DebtItem[] }),
-    getRecentReceiptMemories(supabase, user.id, MAX_GEMINI_RECEIPT_MEMORIES),
-    typeof txService.getRecentTransactionsForContext === 'function'
-      ? txService.getRecentTransactionsForContext(user.id, 8, 24).catch(
-          () => [] as RecentContextTransactionItem[]
-        )
-      : Promise.resolve([] as RecentContextTransactionItem[]),
-  ]);
-
-  let wallets = initialWallets;
-  const buildLiveSystemInstruction = () =>
-    buildAgentSystemInstruction({
-      now: new Date(),
-      timeZone,
-      wallets,
-      defaultWalletId: user.default_wallet_id,
-      expenseCategories,
-      incomeCategories,
-      receivables,
-      activeDebts: activeDebtsRes.debts,
-      activeDraft,
-      recentReceiptMemories,
-      recentTransactions,
-      replyTarget,
-      botName: env.BOT_NAME || 'Monetra',
-      userFullName: env.USER_FULL_NAME || 'Syamsu Huda',
-      userNickname: env.USER_NICKNAME || 'Bos',
-    });
-
-  let systemInstructionText = buildLiveSystemInstruction();
-
-  const safeHistory = sanitizeHistoryForAgent(history, text);
-  const { contextualWalletText, contextualAmountText } =
-    extractClarificationContextFromHistory(safeHistory, replyTarget);
-
-  const hasReplyOrReceiptContext = Boolean(
-    replyTarget ||
-    activeDraft ||
-    contextualAmountText ||
-    (recentReceiptMemories.length > 0 && /\b(?:struk|nota|bon|receipt)\b/i.test(text))
-  );
-
-  const contents = await buildContentsWithVisualMemory({
-    safeHistory,
-    latestUserText: text,
-    replyTarget,
-    env,
-    supabaseOverride: supabase,
-  });
-
   const executedTools: string[] = [];
   const executedMutatingTools: string[] = [];
   let clarificationBlockCount = 0;
   let correctionBlockCount = 0;
   let activeModelIndex = 0;
   let activeModel = modelChain[activeModelIndex];
-
-  const executeToolWithRepeatGuard = async (
-    fnName: string,
-    fnArgs: Record<string, unknown>,
-    isLastIteration: boolean
-  ) => {
-    const toolOutcome = await executeAgentTool({
-      fnName,
-      fnArgs,
-      rawUserText: text,
-      user,
-      userNickname: env.USER_NICKNAME || 'Bos',
-      wallets,
-      activeDraft,
-      externalMessageId,
-      timeZone,
-      txService,
-      hasReplyOrReceiptContext,
-      contextualWalletText,
-      contextualAmountText,
-      recentTransactions,
-    });
-
-    const payloadObj =
-      toolOutcome.responsePayload && typeof toolOutcome.responsePayload === 'object'
-        ? (toolOutcome.responsePayload as {
-            code?: string;
-            candidateTransaction?: RecentContextTransactionItem;
-            candidateTransactions?: RecentContextTransactionItem[];
-          })
-        : null;
-
-    if (payloadObj?.code === 'WALLET_CLARIFICATION_REQUIRED') {
-      clarificationBlockCount += 1;
-      if (clarificationBlockCount >= 2 || isLastIteration) {
-        const txItems = Array.isArray(fnArgs.transactions)
-          ? (fnArgs.transactions as Array<{ description?: string; amount?: number }>)
-          : [];
-        const summaryParts = txItems
-          .filter((it) => it.description && typeof it.amount === 'number' && it.amount > 0)
-          .map((it) => `${it.description} ${formatRupiah(Math.round(it.amount!))}`);
-        const clarificationText = buildWalletClarificationPrompt({
-          itemSummary: summaryParts.join(', ') || undefined,
-          wallets,
-        });
-        return {
-          ...toolOutcome,
-          shortCircuit: {
-            htmlText: escapeHtml(clarificationText).replace(
-              /\*([^*\n]+)\*/g,
-              '<b>$1</b>'
-            ),
-            plainText: clarificationText,
-          },
-        };
-      }
-    }
-
-    if (payloadObj?.code === 'CORRECTION_INTENT_USE_UPDATE') {
-      correctionBlockCount += 1;
-      if (correctionBlockCount >= 2 || isLastIteration) {
-        const singleCandidate = payloadObj.candidateTransaction;
-        if (singleCandidate) {
-          const explicitWallets = extractExplicitWalletMentions(text, wallets).matchedWallets;
-          const firstProposed = Array.isArray(fnArgs.transactions)
-            ? (fnArgs.transactions[0] as { wallet_name?: string; amount?: number } | undefined)
-            : undefined;
-          const nextWalletName =
-            explicitWallets.length === 1
-              ? explicitWallets[0].name
-              : firstProposed?.wallet_name;
-
-          const safeUpdateOutcome = await executeAgentTool({
-            fnName: 'update_transaction',
-            fnArgs: {
-              transaction_id: singleCandidate.id,
-              ...(nextWalletName ? { wallet_name: nextWalletName } : {}),
-              ...(typeof firstProposed?.amount === 'number' &&
-              firstProposed.amount > 0 &&
-              Math.round(firstProposed.amount) !== singleCandidate.amount
-                ? { amount: firstProposed.amount }
-                : {}),
-            },
-            rawUserText: text,
-            user,
-            userNickname: env.USER_NICKNAME || 'Bos',
-            wallets,
-            activeDraft,
-            externalMessageId,
-            timeZone,
-            txService,
-            hasReplyOrReceiptContext,
-            recentTransactions,
-          });
-          if (safeUpdateOutcome.shortCircuit) {
-            return safeUpdateOutcome;
-          }
-        }
-
-        const candidates = payloadObj.candidateTransactions ?? [];
-        const clarifyList = candidates
-          .map(
-            (c, idx) =>
-              `${idx + 1}. ${c.description} (${formatRupiah(c.amount)} — ${c.walletName})`
-          )
-          .join('\n');
-        const clarificationText =
-          candidates.length > 1
-            ? `Ditemukan beberapa transaksi yang mirip, ${env.USER_NICKNAME || 'Bos'}. Transaksi mana yang ingin diubah?\n${clarifyList}`
-            : `Transaksi mana yang ingin dikoreksi, ${env.USER_NICKNAME || 'Bos'}? Sebutkan detailnya agar Monetra perbarui tanpa mencatat ganda.`;
-        return {
-          ...toolOutcome,
-          shortCircuit: {
-            htmlText: escapeHtml(clarificationText),
-            plainText: clarificationText,
-          },
-        };
-      }
-    }
-
-    return toolOutcome;
-  };
-
-  const configuredExternalConfigs = resolveTextFallbackConfigs(env);
-  const hasExternalFallback = configuredExternalConfigs.length > 0;
+  let currentPhase:
+    | 'context_load'
+    | 'llm_request'
+    | 'response_parse'
+    | 'tool_execution'
+    | 'persist' = 'context_load';
+  let failedTool: string | null = null;
 
   try {
+    const [
+      initialWallets,
+      expenseCategories,
+      incomeCategories,
+      receivables,
+      activeDraft,
+      history,
+      activeDebtsRes,
+      recentReceiptMemories,
+      recentTransactions,
+    ] = await Promise.all([
+      txService.getUserWallets(user.id),
+      txService.getCategoriesByType(user.id, 'expense'),
+      txService.getCategoriesByType(user.id, 'income'),
+      txService.listUnpaidReceivables(user.id),
+      txService.getActiveReceiptDraft(user.id),
+      params.historyOverride
+        ? Promise.resolve(prepareAiContextHistory(params.historyOverride))
+        : getRecentHistory(supabase, user.id, AI_CONTEXT_MAX_MESSAGES),
+      typeof supabase?.from === 'function'
+        ? listDebts(supabase, user.id, { direction: 'all', status: 'active' }).catch(
+          () => ({ debts: [] as DebtItem[] })
+        )
+        : Promise.resolve({ debts: [] as DebtItem[] }),
+      getRecentReceiptMemories(supabase, user.id, MAX_GEMINI_RECEIPT_MEMORIES),
+      typeof txService.getRecentTransactionsForContext === 'function'
+        ? txService.getRecentTransactionsForContext(user.id, 8, 24).catch(
+            () => [] as RecentContextTransactionItem[]
+          )
+        : Promise.resolve([] as RecentContextTransactionItem[]),
+    ]);
+
+    let wallets = initialWallets;
+    const buildLiveSystemInstruction = () =>
+      buildAgentSystemInstruction({
+        now: new Date(),
+        timeZone,
+        wallets,
+        defaultWalletId: user.default_wallet_id,
+        expenseCategories,
+        incomeCategories,
+        receivables,
+        activeDebts: activeDebtsRes.debts,
+        activeDraft,
+        recentReceiptMemories,
+        recentTransactions,
+        replyTarget,
+        botName: env.BOT_NAME || 'Monetra',
+        userFullName: env.USER_FULL_NAME || 'Syamsu Huda',
+        userNickname: env.USER_NICKNAME || 'Bos',
+      });
+
+    let systemInstructionText = buildLiveSystemInstruction();
+
+    const safeHistory = sanitizeHistoryForAgent(history, text);
+    const { contextualWalletText, contextualAmountText } =
+      extractClarificationContextFromHistory(safeHistory, replyTarget);
+
+    const hasReplyOrReceiptContext = Boolean(
+      replyTarget ||
+      activeDraft ||
+      contextualAmountText ||
+      (recentReceiptMemories.length > 0 && /\b(?:struk|nota|bon|receipt)\b/i.test(text))
+    );
+
+    const contents = await buildContentsWithVisualMemory({
+      safeHistory,
+      latestUserText: text,
+      replyTarget,
+      env,
+      supabaseOverride: supabase,
+    });
+
+    const executeToolWithRepeatGuard = async (
+      fnName: string,
+      fnArgs: Record<string, unknown>,
+      isLastIteration: boolean
+    ) => {
+      currentPhase = 'tool_execution';
+      failedTool = fnName;
+      let toolOutcome: Awaited<ReturnType<typeof executeAgentTool>>;
+      try {
+        toolOutcome = await executeAgentTool({
+          fnName,
+          fnArgs,
+          rawUserText: text,
+          user,
+          userNickname: env.USER_NICKNAME || 'Bos',
+          wallets,
+          activeDraft,
+          externalMessageId,
+          timeZone,
+          txService,
+          hasReplyOrReceiptContext,
+          contextualWalletText,
+          contextualAmountText,
+          recentTransactions,
+        });
+      } catch (toolErr) {
+        const errName = toolErr instanceof Error ? toolErr.name : 'ToolError';
+        const errMsg = sanitizeErrorMessageForLog(toolErr);
+        console.warn('[ai-agent] tool execution error', {
+          model: activeModel,
+          phase: 'tool_execution',
+          failedTool: fnName,
+          errorName: errName,
+          errorMessage: errMsg,
+        });
+        return {
+          responsePayload: {
+            ok: false,
+            error: 'TOOL_EXECUTION_ERROR',
+            message: `Terjadi kendala saat menjalankan tool ${fnName}: ${errMsg}`,
+          },
+        };
+      }
+      failedTool = null;
+
+      const payloadObj =
+        toolOutcome.responsePayload && typeof toolOutcome.responsePayload === 'object'
+          ? (toolOutcome.responsePayload as {
+              code?: string;
+              candidateTransaction?: RecentContextTransactionItem;
+              candidateTransactions?: RecentContextTransactionItem[];
+            })
+          : null;
+
+      if (payloadObj?.code === 'WALLET_CLARIFICATION_REQUIRED') {
+        clarificationBlockCount += 1;
+        if (clarificationBlockCount >= 2 || isLastIteration) {
+          const txItems = Array.isArray(fnArgs.transactions)
+            ? (fnArgs.transactions as Array<{ description?: string; amount?: number }>)
+            : [];
+          const summaryParts = txItems
+            .filter((it) => it.description && typeof it.amount === 'number' && it.amount > 0)
+            .map((it) => `${it.description} ${formatRupiah(Math.round(it.amount!))}`);
+          const clarificationText = buildWalletClarificationPrompt({
+            itemSummary: summaryParts.join(', ') || undefined,
+            wallets,
+          });
+          return {
+            ...toolOutcome,
+            shortCircuit: {
+              htmlText: escapeHtml(clarificationText)
+                .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
+                .replace(/\*([^*\n]+?)\*/g, '<b>$1</b>'),
+              plainText: clarificationText,
+            },
+          };
+        }
+      }
+
+      if (payloadObj?.code === 'CORRECTION_INTENT_USE_UPDATE') {
+        correctionBlockCount += 1;
+        if (correctionBlockCount >= 2 || isLastIteration) {
+          const singleCandidate = payloadObj.candidateTransaction;
+          if (singleCandidate) {
+            const explicitWallets = extractExplicitWalletMentions(text, wallets).matchedWallets;
+            const firstProposed = Array.isArray(fnArgs.transactions)
+              ? (fnArgs.transactions[0] as { wallet_name?: string; amount?: number } | undefined)
+              : undefined;
+            const nextWalletName =
+              explicitWallets.length === 1
+                ? explicitWallets[0].name
+                : firstProposed?.wallet_name;
+
+            const safeUpdateOutcome = await executeAgentTool({
+              fnName: 'update_transaction',
+              fnArgs: {
+                transaction_id: singleCandidate.id,
+                ...(nextWalletName ? { wallet_name: nextWalletName } : {}),
+                ...(typeof firstProposed?.amount === 'number' &&
+                firstProposed.amount > 0 &&
+                Math.round(firstProposed.amount) !== singleCandidate.amount
+                  ? { amount: firstProposed.amount }
+                  : {}),
+              },
+              rawUserText: text,
+              user,
+              userNickname: env.USER_NICKNAME || 'Bos',
+              wallets,
+              activeDraft,
+              externalMessageId,
+              timeZone,
+              txService,
+              hasReplyOrReceiptContext,
+              recentTransactions,
+            });
+            if (safeUpdateOutcome.shortCircuit) {
+              return safeUpdateOutcome;
+            }
+          }
+
+          const candidates = payloadObj.candidateTransactions ?? [];
+          const clarifyList = candidates
+            .map(
+              (c, idx) =>
+                `${idx + 1}. ${c.description} (${formatRupiah(c.amount)} — ${c.walletName})`
+            )
+            .join('\n');
+          const clarificationText =
+            candidates.length > 1
+              ? `Ditemukan beberapa transaksi yang mirip, ${env.USER_NICKNAME || 'Bos'}. Transaksi mana yang ingin diubah?\n${clarifyList}`
+              : `Transaksi mana yang ingin dikoreksi, ${env.USER_NICKNAME || 'Bos'}? Sebutkan detailnya agar Monetra perbarui tanpa mencatat ganda.`;
+          return {
+            ...toolOutcome,
+            shortCircuit: {
+              htmlText: escapeHtml(clarificationText),
+              plainText: clarificationText,
+            },
+          };
+        }
+      }
+
+      return toolOutcome;
+    };
+
+    const configuredExternalConfigs = resolveTextFallbackConfigs(env);
+    const hasExternalFallback = configuredExternalConfigs.length > 0;
+
     for (let iter = 0; iter < MAX_AGENT_ITERATIONS; iter++) {
+      currentPhase = 'llm_request';
       const geminiChainStartMs = nowFn();
       const getRemainingGeminiBudgetMs = () =>
         geminiChainBudgetMs - (nowFn() - geminiChainStartMs);
@@ -829,13 +880,14 @@ export async function runAiAgent(params: {
         };
       }
 
+      currentPhase = 'response_parse';
       const parts = callRes.parts;
-      const fcPart = parts.find(
+      const fcParts = parts.filter(
         (p): p is AiFunctionCallPart =>
           typeof p === 'object' && p !== null && 'functionCall' in p
       );
 
-      if (!fcPart) {
+      if (fcParts.length === 0) {
         const textPart = parts.find(
           (p): p is AiTextPart =>
             typeof p === 'object' && p !== null && 'text' in p
@@ -856,6 +908,7 @@ export async function runAiAgent(params: {
           replyText = HALLUCINATED_MUTATION_FALLBACK_TEXT;
         }
 
+        currentPhase = 'persist';
         await persistTurn(supabase, user.id, text, replyText, {
           replyToMessageId: replyTarget?.id ?? null,
           userMessageId,
@@ -876,27 +929,53 @@ export async function runAiAgent(params: {
         };
       }
 
-      const fnName = fcPart.functionCall.name;
-      const fnArgs = fcPart.functionCall.args ?? {};
-      executedTools.push(fnName);
+      const functionResponseParts: Array<{
+        functionResponse: {
+          name: string;
+          response: { result: unknown };
+        };
+      }> = [];
+      let pendingShortCircuit:
+        | NonNullable<
+            Awaited<ReturnType<typeof executeAgentTool>>['shortCircuit']
+          >
+        | undefined;
 
-      const toolOutcome = await executeToolWithRepeatGuard(
-        fnName,
-        fnArgs,
-        iter === MAX_AGENT_ITERATIONS - 1
-      );
+      for (const fcPart of fcParts) {
+        const fnName = fcPart.functionCall.name;
+        const fnArgs = fcPart.functionCall.args ?? {};
+        executedTools.push(fnName);
 
-      if (didToolMutateDatabase(fnName, toolOutcome)) {
-        executedMutatingTools.push(fnName);
-        // Refresh live wallet balances for any subsequent iteration in this turn
-        wallets = await txService.getUserWallets(user.id).catch(() => wallets);
-        systemInstructionText = buildLiveSystemInstruction();
+        const toolOutcome = await executeToolWithRepeatGuard(
+          fnName,
+          fnArgs,
+          iter === MAX_AGENT_ITERATIONS - 1
+        );
+
+        if (didToolMutateDatabase(fnName, toolOutcome)) {
+          executedMutatingTools.push(fnName);
+          // Refresh live wallet balances for any subsequent iteration in this turn
+          wallets = await txService.getUserWallets(user.id).catch(() => wallets);
+          systemInstructionText = buildLiveSystemInstruction();
+        }
+
+        if (toolOutcome.shortCircuit && (!pendingShortCircuit || toolOutcome.mutated)) {
+          pendingShortCircuit = toolOutcome.shortCircuit;
+        }
+
+        functionResponseParts.push({
+          functionResponse: {
+            name: fnName,
+            response: { result: toolOutcome.responsePayload },
+          },
+        });
       }
 
-      if (toolOutcome.shortCircuit) {
-        const sc = toolOutcome.shortCircuit;
+      if (pendingShortCircuit) {
+        const sc = pendingShortCircuit;
         const cleanPlain = sanitizeMathFormatting(sc.plainText);
         const cleanHtml = sanitizeMathFormatting(sc.htmlText);
+        currentPhase = 'persist';
         await persistTurn(supabase, user.id, text, cleanPlain, {
           replyToMessageId: replyTarget?.id ?? null,
           userMessageId,
@@ -925,27 +1004,37 @@ export async function runAiAgent(params: {
         };
       }
 
-      contents.push({ role: 'model', parts: [fcPart] });
+      contents.push({ role: 'model', parts: fcParts });
       contents.push({
         role: 'user',
-        parts: [
-          {
-            functionResponse: {
-              name: fnName,
-              response: { result: toolOutcome.responsePayload },
-            },
-          },
-        ],
+        parts: functionResponseParts,
       });
     }
 
-    return { status: 'fallback', reason: 'max_iterations' };
+    return {
+      status: 'fallback',
+      reason: 'max_iterations',
+      executionError: true,
+      errorMessage: 'Melebihi batas iterasi pemanggilan tool AI.',
+    };
   } catch (err) {
-    console.log('[ai-agent]', {
+    const errorName = err instanceof Error ? err.name : 'Error';
+    const errorMessage = sanitizeErrorMessageForLog(err);
+    console.error('[ai-agent]', {
       latencyMs: Date.now() - startMs,
+      model: activeModel,
+      phase: currentPhase,
+      ...(failedTool ? { failedTool } : {}),
       toolCalls: executedTools,
-      status: err instanceof Error ? err.name : 'error',
+      status: errorName,
+      errorName,
+      errorMessage,
     });
-    return { status: 'fallback', reason: 'exception' };
+    return {
+      status: 'fallback',
+      reason: 'exception',
+      executionError: true,
+      errorMessage,
+    };
   }
 }

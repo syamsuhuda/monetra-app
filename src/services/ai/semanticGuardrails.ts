@@ -256,13 +256,13 @@ export function buildWalletClarificationPrompt(params: {
       .map((w) => w.name);
     const list = (candidateNames.length > 0 ? candidateNames : wallets.map((w) => w.name)).join(', ');
     if (transferContext.missingSide === 'source') {
-      return `Mau transfer *${formatRupiah(transferContext.amount)}* ke *${transferContext.knownWalletName}* dari dompet mana?\nDompet aktif: ${list}`;
+      return `Mau transfer **${formatRupiah(transferContext.amount)}** ke **${transferContext.knownWalletName}** dari dompet mana?\nDompet aktif: ${list}`;
     }
-    return `Mau transfer *${formatRupiah(transferContext.amount)}* dari *${transferContext.knownWalletName}* ke dompet mana?\nDompet aktif: ${list}`;
+    return `Mau transfer **${formatRupiah(transferContext.amount)}** dari **${transferContext.knownWalletName}** ke dompet mana?\nDompet aktif: ${list}`;
   }
 
   const walletList = wallets.map((w) => w.name).join(', ');
-  const subject = itemSummary?.trim() ? ` untuk *${itemSummary.trim()}*` : '';
+  const subject = itemSummary?.trim() ? ` untuk **${itemSummary.trim()}**` : '';
   return `Mau dicatat ke dompet mana${subject}?\nDompet aktif: ${walletList}`;
 }
 
@@ -740,7 +740,7 @@ export function validateTransactionDateWib(params: {
 }
 
 const CORRECTION_INTENT_REGEX =
-  /\b(?:itu\s+(?:dari|pakai|pake|via|lewat)|(?:yang\s+)?tadi\s+(?:dari|pakai|pake|via|lewat)|salah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik)|harusnya|seharusnya|ganti\s+(?:dompet|ke|jadi)|ubah\s+(?:dompet|ke|jadi)|pindah\s+ke\s+dompet|ralat|koreksi|revisi|maksudnya|maksudku|edit\s+transaksi)\b|(?:\bbukan\b[\s\S]{1,40}\btapi\b)/i;
+  /\b(?:itu\s+(?:dari|pakai|pake|via|lewat)|(?:yang\s+)?tadi\s+(?:dari|pakai|pake|via|lewat)|salah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik|pilih)|salah(?=\s*(?:,|$|\s+(?:maksud|tapi|harusnya|seharusnya|pakai|pake|dari|ke|ya|nih|dong|bos|bro)))|harusnya|seharusnya|ganti\s+(?:dompet|ke|jadi)|ubah\s+(?:dompet|ke|jadi)|pindah\s+ke\s+dompet|ralat|koreksi|revisi|maksud(?:\s+(?:saya|aku|gue|gw))|maksudnya|maksudku|edit\s+transaksi)\b|(?:\bbukan\b[\s\S]{1,40}\btapi\b)/i;
 
 const BALANCE_RECONCILE_EXCLUSION_REGEX =
   /^\s*\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo)\b|\bsaldo\b[\s\S]{0,40}\b(?:aslinya|asli|sebenarnya|nyata|riil)\b/i;
@@ -787,8 +787,28 @@ const CORRECTION_STOPWORDS = new Set([
   'ralat',
   'koreksi',
   'revisi',
+  'maksud',
   'maksudnya',
   'maksudku',
+  'saya',
+  'aku',
+  'gue',
+  'gw',
+  'ku',
+  'nya',
+  'dong',
+  'ya',
+  'nih',
+  'aja',
+  'saja',
+  'eh',
+  'maaf',
+  'ups',
+  'tolong',
+  'coba',
+  'mohon',
+  'bro',
+  'bos',
   'bukan',
   'tapi',
   'nominal',
@@ -913,17 +933,26 @@ export function findCorrectionCandidateTransactions(params: {
     }
   }
 
-  if (scored.length > 0) {
-    scored.sort((a, b) => b.score - a.score);
-    const topScore = scored[0].score;
-    return scored
+  const strongScored = scored.filter((s) => s.score >= 4);
+  if (strongScored.length > 0) {
+    strongScored.sort((a, b) => b.score - a.score);
+    const topScore = strongScored[0].score;
+    return strongScored
       .filter((s) => s.score >= Math.max(4, topScore - 1))
       .map((s) => s.tx);
   }
 
-  // Generic correction without item/amount ("salah dompet harusnya gopay") -> latest fresh tx if recent
+  // Generic correction without item/amount ("salah maksud saya tunai", "salah dompet harusnya gopay")
   if (freshTxs.length > 0 && rawTokens.length === 0) {
-    return [freshTxs[0]];
+    if (targetWalletMentions.length === 1) {
+      const movable = freshTxs.filter(
+        (tx) => tx.walletId !== targetWalletMentions[0].id
+      );
+      if (movable.length > 0) {
+        return movable.length === 1 ? [movable[0]] : movable.slice(0, 5);
+      }
+    }
+    return freshTxs.length === 1 ? [freshTxs[0]] : freshTxs.slice(0, 5);
   }
 
   return [];

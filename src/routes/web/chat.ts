@@ -349,7 +349,10 @@ webChatDomainRoutes.post('/chat', async (c) => {
         };
       }
 
-      const cleanText = result.text.replace(/\*/g, '');
+      const cleanText = result.text.replace(
+        /\*\*([^*\n]+?)\*\*|\*/g,
+        (_m, bold: string | undefined) => (bold ? `**${bold}**` : '')
+      );
       const buttons = buildWebButtonsFromResult(result, externalMessageId);
       const splitBillPayload = result.splitBillPayload ?? null;
       const txMeta = result.txMeta ?? null;
