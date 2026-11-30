@@ -13,6 +13,10 @@ export interface Env {
   // Self-hosted WA Gateway (Baileys v7 / tanda-wa-gateway)
   WA_GATEWAY_WEBHOOK_SECRET?: string;
   ALLOWED_WA_PHONES?: string;
+  WA_GATEWAY_HEALTH_URL?: string;
+  WA_WATCHDOG_FAIL_THRESHOLD?: string;
+  WA_WATCHDOG_ALERT_COOLDOWN_MINUTES?: string;
+  WA_WATCHDOG_TIMEOUT_MS?: string;
 
   // Telegram Bot API (optional so WhatsApp/Web-only deployments work cleanly)
   TELEGRAM_BOT_TOKEN?: string;

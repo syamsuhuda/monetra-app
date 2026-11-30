@@ -2,6 +2,10 @@ import { createApp } from './app';
 import { createSupabaseAdmin } from './lib/supabase';
 import { pruneExpiredIdempotencyKeys } from './services/idempotencyService';
 import { runSupabaseKeepAlive } from './services/keepAliveService';
+import {
+  WA_WATCHDOG_CRON_EXPRESSION,
+  runWaGatewayWatchdog,
+} from './services/waWatchdogService';
 import type { Env } from './types/env';
 
 const app = createApp();
@@ -24,6 +28,11 @@ export default {
     env: Env,
     ctx: ExecutionContext
   ): Promise<void> {
+    if (controller?.cron === WA_WATCHDOG_CRON_EXPRESSION) {
+      ctx.waitUntil(runWaGatewayWatchdog(env));
+      return;
+    }
+
     ctx.waitUntil(
       (async () => {
         await runSupabaseKeepAlive(env);
