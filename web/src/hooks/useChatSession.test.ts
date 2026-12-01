@@ -479,4 +479,82 @@ describe("useChatSession", () => {
     ).toContain("Catatan pinjaman dibatalkan");
     expect(notifyDataChanged).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves forceDuplicate=true when retrying a failed duplicate-receipt confirmation", async () => {
+    const onUnauthorized = vi.fn();
+    const notifyDataChanged = vi.fn();
+    const { ApiError } = await import("../lib/api");
+
+    apiMocks.sendReceiptImage
+      .mockRejectedValueOnce(new ApiError("AI busy", 503))
+      .mockResolvedValueOnce({
+        messages: [
+          {
+            id: "rcpt-reply-1",
+            role: "assistant",
+            text: "Ringkasan Struk",
+            createdAt: "2026-12-01T08:00:00.000Z",
+          },
+        ],
+      });
+
+    const { result } = renderHook(() =>
+      useChatSession({
+        token: "jwt-token",
+        isActive: true,
+        onUnauthorized,
+        notifyDataChanged,
+        queuedMessage: null,
+        onConsumeQueuedMessage: vi.fn(),
+      }),
+    );
+
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
+
+    const failedDupMsg: WebChatMessage = {
+      id: "temp-rcpt-dup-1",
+      role: "user",
+      text: "📸 Kirim foto struk",
+      createdAt: "2026-12-01T08:00:00.000Z",
+      status: "error",
+      retryPayload: {
+        kind: "receipt",
+        blob: new Blob(["fake-img"], { type: "image/jpeg" }),
+        fileName: "struk.jpg",
+        caption: "makan siang",
+        clientRequestId: "dup-key-123",
+        forceDuplicate: true,
+      },
+    };
+
+    // First retry fails with 503 -> must preserve forceDuplicate: true on retryPayload
+    await act(async () => {
+      await result.current.retryMessage(failedDupMsg);
+    });
+    expect(apiMocks.sendReceiptImage).toHaveBeenNthCalledWith(
+      1,
+      "jwt-token",
+      expect.any(Blob),
+      "struk.jpg",
+      "makan siang",
+      onUnauthorized,
+      null,
+      { idempotencyKey: "dup-key-123", forceDuplicate: true },
+    );
+
+    // Second retry succeeds and still passes forceDuplicate: true with same key
+    await act(async () => {
+      await result.current.retryMessage(failedDupMsg);
+    });
+    expect(apiMocks.sendReceiptImage).toHaveBeenNthCalledWith(
+      2,
+      "jwt-token",
+      expect.any(Blob),
+      "struk.jpg",
+      "makan siang",
+      onUnauthorized,
+      null,
+      { idempotencyKey: "dup-key-123", forceDuplicate: true },
+    );
+  });
 });

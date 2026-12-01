@@ -124,6 +124,7 @@ export function useChatSession({
   const isRefreshingUrlsRef = useRef<boolean>(false);
   const isSendingRef = useRef<boolean>(false);
   isSendingRef.current = isSending;
+  const isActionPendingRef = useRef<boolean>(false);
   const messagesRef = useRef<WebChatMessage[]>(messages);
   messagesRef.current = messages;
 
@@ -549,6 +550,7 @@ export function useChatSession({
                     fileName,
                     caption,
                     clientRequestId,
+                    ...(forceDuplicate ? { forceDuplicate: true } : {}),
                     ...(replyTo ? { replyTo } : {}),
                   },
                 }
@@ -631,7 +633,7 @@ export function useChatSession({
   );
 
   const confirmDuplicateReceipt = useCallback(async () => {
-    if (!duplicateReceiptPrompt || isSendingRef.current) return;
+    if (!duplicateReceiptPrompt || isSendingRef.current || isActionPendingRef.current) return;
     isSendingRef.current = true;
     const prompt = duplicateReceiptPrompt;
     const freshKey = generateIdempotencyKey();
@@ -653,6 +655,7 @@ export function useChatSession({
         fileName: prompt.fileName,
         caption: prompt.caption,
         clientRequestId: freshKey,
+        forceDuplicate: true,
         ...(prompt.replyTo ? { replyTo: prompt.replyTo } : {}),
       },
     };
@@ -677,7 +680,7 @@ export function useChatSession({
 
   const retryMessage = useCallback(
     async (msg: WebChatMessage) => {
-      if (isSendingRef.current || !msg.retryPayload) return;
+      if (isSendingRef.current || isActionPendingRef.current || !msg.retryPayload) return;
       isSendingRef.current = true;
       const clientRequestId =
         msg.retryPayload.clientRequestId || generateIdempotencyKey();
@@ -705,7 +708,7 @@ export function useChatSession({
           msg.imagePreviewUrl,
           msg.retryPayload.replyTo,
           clientRequestId,
-          false,
+          Boolean(msg.retryPayload.forceDuplicate),
         );
       }
     },
@@ -714,10 +717,17 @@ export function useChatSession({
 
   const handleActionClick = useCallback(
     async (messageId: string, btn: WebChatButton, index: number) => {
-      if (isSending || pendingActionKey || disabledMessageIds.has(messageId)) {
+      if (
+        isSendingRef.current ||
+        isActionPendingRef.current ||
+        isSending ||
+        pendingActionKey ||
+        disabledMessageIds.has(messageId)
+      ) {
         return;
       }
 
+      isActionPendingRef.current = true;
       const key = `${messageId}:${index}`;
       const actionIdempotencyKey = sanitizeActionIdempotencyKey(
         messageId,
@@ -729,13 +739,32 @@ export function useChatSession({
       onBeforeSend?.();
 
       try {
-        const replyMessages = await sendAction(
-          token,
-          btn.action,
-          btn.payload,
-          onUnauthorized,
-          actionIdempotencyKey,
-        );
+        let replyMessages: WebChatMessage[] | null = null;
+        for (let attempt = 0; attempt <= IN_PROGRESS_MAX_RETRIES; attempt++) {
+          try {
+            replyMessages = await sendAction(
+              token,
+              btn.action,
+              btn.payload,
+              onUnauthorized,
+              actionIdempotencyKey,
+            );
+            break;
+          } catch (err) {
+            const isInProgressConflict =
+              err instanceof ApiError &&
+              err.status === 409 &&
+              err.code === "REQUEST_IN_PROGRESS";
+            if (isInProgressConflict && attempt < IN_PROGRESS_MAX_RETRIES) {
+              await new Promise((r) =>
+                window.setTimeout(r, inProgressRetryDelayMs),
+              );
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!replyMessages) return;
         setDisabledMessageIds((prev) => {
           const next = new Set(prev);
           next.add(messageId);
@@ -751,6 +780,7 @@ export function useChatSession({
           toFriendlyErrorMessage(err, "Ada gangguan sebentar, coba lagi ya."),
         );
       } finally {
+        isActionPendingRef.current = false;
         setPendingActionKey(null);
       }
     },

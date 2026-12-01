@@ -361,10 +361,22 @@ export async function verifyPinOtpStep(params: {
   if (!timingSafeEqualStrings(providedHash, String(activeOtp.code_hash))) {
     const nextAttempts = attempts + 1;
     const remainingAttempts = Math.max(0, maxAttempts - nextAttempts);
-    await supabase
+    const { data: casRow, error: incErr } = await supabase
       .from('pin_otp_codes')
       .update({ attempts: nextAttempts })
-      .eq('id', activeOtp.id);
+      .eq('id', activeOtp.id)
+      .eq('attempts', attempts)
+      .select('id')
+      .maybeSingle();
+    if (incErr) {
+      throw new PinOtpError(500, 'Gagal memperbarui status percobaan OTP.');
+    }
+    if (!casRow) {
+      throw new PinOtpError(
+        400,
+        'Terlalu banyak percobaan bersamaan. Coba lagi atau minta kode baru ya.'
+      );
+    }
     throw new PinOtpError(
       400,
       `Kode verifikasi salah. Sisa percobaan: ${remainingAttempts}x.`,
@@ -828,10 +840,22 @@ export async function confirmChangeEmailNewOtp(params: {
   if (!timingSafeEqualStrings(providedHash, String(activeNewOtp.code_hash))) {
     const nextAttempts = attempts + 1;
     const remainingAttempts = Math.max(0, maxAttempts - nextAttempts);
-    await supabase
+    const { data: casRow, error: incErr } = await supabase
       .from('pin_otp_codes')
       .update({ attempts: nextAttempts })
-      .eq('id', activeNewOtp.id);
+      .eq('id', activeNewOtp.id)
+      .eq('attempts', attempts)
+      .select('id')
+      .maybeSingle();
+    if (incErr) {
+      throw new PinOtpError(500, 'Gagal memperbarui status percobaan OTP.');
+    }
+    if (!casRow) {
+      throw new PinOtpError(
+        400,
+        'Terlalu banyak percobaan bersamaan. Coba lagi atau minta kode baru ya.'
+      );
+    }
     throw new PinOtpError(
       400,
       `Kode verifikasi salah. Sisa percobaan: ${remainingAttempts}x.`,
@@ -840,14 +864,33 @@ export async function confirmChangeEmailNewOtp(params: {
   }
 
   const nowIso = new Date(nowMs).toISOString();
-  await supabase
+  const { data: consumedNew, error: consumeNewErr } = await supabase
     .from('pin_otp_codes')
     .update({ verified_at: nowIso, consumed_at: nowIso })
-    .eq('id', activeNewOtp.id);
-  await supabase
+    .eq('id', activeNewOtp.id)
+    .is('consumed_at', null)
+    .select('id')
+    .maybeSingle();
+  if (consumeNewErr) {
+    throw new PinOtpError(500, 'Gagal menyimpan status verifikasi email baru.');
+  }
+  if (!consumedNew) {
+    throw new PinOtpError(400, 'Kode verifikasi sudah digunakan. Minta kode baru ya.');
+  }
+
+  const { data: consumedOld, error: consumeOldErr } = await supabase
     .from('pin_otp_codes')
     .update({ consumed_at: nowIso })
-    .eq('id', oldOtpRow.id);
+    .eq('id', oldOtpRow.id)
+    .is('consumed_at', null)
+    .select('id')
+    .maybeSingle();
+  if (consumeOldErr) {
+    throw new PinOtpError(500, 'Gagal menyimpan status verifikasi email lama.');
+  }
+  if (!consumedOld) {
+    throw new PinOtpError(400, 'Sesi verifikasi sudah digunakan. Mulai ulang proses ganti email ya.');
+  }
 
   let currentSettings;
   try {

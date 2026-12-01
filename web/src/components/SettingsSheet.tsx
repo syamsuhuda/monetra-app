@@ -78,8 +78,10 @@ export function SettingsSheet({
   );
   const [paymentAccounts, setPaymentAccounts] = useState<PaymentAccount[]>([]);
   const [isLoadingAccounts, setIsLoadingAccounts] = useState(false);
+  const [accountsLoadFailed, setAccountsLoadFailed] = useState(false);
   const [isSavingAccounts, setIsSavingAccounts] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
+  const [accountsReloadTick, setAccountsReloadTick] = useState(0);
   const [editingAccount, setEditingAccount] = useState<{
     id?: string;
     label: string;
@@ -92,23 +94,34 @@ export function SettingsSheet({
     if (!isOpen) return;
     let active = true;
     setIsLoadingAccounts(true);
+    setAccountsLoadFailed(false);
     setAccountError(null);
     fetchPaymentAccounts(token, onUnauthorized)
       .then((list) => {
-        if (active) setPaymentAccounts(list);
+        if (active) {
+          setPaymentAccounts(list);
+          setAccountsLoadFailed(false);
+        }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) return;
+        setAccountsLoadFailed(true);
+        setAccountError(
+          toFriendlyErrorMessage(err, "Gagal memuat daftar rekening pembayaran."),
+        );
+      })
       .finally(() => {
         if (active) setIsLoadingAccounts(false);
       });
     return () => {
       active = false;
     };
-  }, [isOpen, token, onUnauthorized]);
+  }, [isOpen, token, onUnauthorized, accountsReloadTick]);
 
   const handleSaveAccountForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingAccount || isSavingAccounts) return;
+    if (!editingAccount || isSavingAccounts || accountsLoadFailed) return;
     const label = editingAccount.label.trim();
     const accountNumber = editingAccount.accountNumber.trim();
     const accountName = editingAccount.accountName.trim();
@@ -545,7 +558,7 @@ export function SettingsSheet({
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Info Pembayaran (untuk Tagihan WA)
             </h3>
-            {paymentAccounts.length < 5 && !editingAccount && (
+            {!isLoadingAccounts && !accountsLoadFailed && paymentAccounts.length < 5 && !editingAccount && (
               <button
                 type="button"
                 onClick={() => {
@@ -647,6 +660,17 @@ export function SettingsSheet({
               </form>
             ) : isLoadingAccounts ? (
               <div className="text-xs text-slate-400">Memuat rekening...</div>
+            ) : accountsLoadFailed ? (
+              <div className="flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-400">
+                <span>Gagal memuat daftar rekening tersimpan.</span>
+                <button
+                  type="button"
+                  onClick={() => setAccountsReloadTick((t) => t + 1)}
+                  className="shrink-0 font-bold underline"
+                >
+                  Coba Lagi
+                </button>
+              </div>
             ) : paymentAccounts.length === 0 ? (
               <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
                 <CreditCard className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />

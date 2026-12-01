@@ -11,7 +11,9 @@ import {
 } from "./audit/AuditReconcileSheet";
 import { formatMessageTime } from "./chat/chatMessageUtils";
 import { QuickEditTransactionSheet } from "./chat/QuickEditTransactionSheet";
+import { DebtsSubTab } from "./DebtsSubTab";
 import { QuickAddSheet } from "./QuickAddSheet";
+import { SettingsSheet } from "./SettingsSheet";
 
 describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
   afterEach(() => {
@@ -181,5 +183,163 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
     expect(firstKey).toBeTruthy();
     expect(secondKey).toBeTruthy();
     expect(secondKey).not.toBe(firstKey);
+  });
+
+  it("reuses the same rotated duplicate-confirm Idempotency-Key across retries when 'Tetap Simpan' fails transiently", async () => {
+    vi.spyOn(api, "fetchManagedWallets").mockResolvedValue({
+      defaultWalletId: "w-bca",
+      wallets: [
+        {
+          id: "w-bca",
+          name: "BCA",
+          slug: "bca",
+          type: "bank",
+          initialBalance: 2_000_000,
+          currentBalance: 2_000_000,
+          isArchived: false,
+          archivedAt: null,
+          lastReconciledAt: null,
+          isDefault: true,
+        },
+      ],
+    });
+
+    const createSpy = vi
+      .spyOn(api, "createManualTransaction")
+      .mockRejectedValueOnce(
+        new ApiError("Transaksi serupa terdeteksi", 409, {
+          code: "DUPLICATE_TRANSACTION_DETECTED",
+        }),
+      )
+      .mockRejectedValueOnce(new ApiError("Timeout", 504))
+      .mockResolvedValueOnce({ transaction: { transaction_id: "tx-3" } });
+
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <FinancialDataProvider>
+        <QuickAddSheet
+          isOpen={true}
+          onClose={vi.fn()}
+          token="test-token"
+          onUnauthorized={vi.fn()}
+          onSaved={onSaved}
+        />
+      </FinancialDataProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Dompet")).toHaveValue("w-bca");
+    });
+
+    fireEvent.change(screen.getByLabelText("Nominal (Rp)"), {
+      target: { value: "25000" },
+    });
+    await user.type(screen.getByLabelText("Keterangan"), "Kopi Susu");
+    await user.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Tetap Simpan" }),
+      ).toBeInTheDocument();
+    });
+
+    // Retry #1 fails with 504 timeout
+    await user.click(screen.getByRole("button", { name: "Tetap Simpan" }));
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(2);
+    });
+
+    // Retry #2 after timeout MUST reuse the EXACT same duplicate-confirm Idempotency-Key
+    await user.click(screen.getByRole("button", { name: "Tetap Simpan" }));
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(3);
+    });
+
+    expect(createSpy.mock.calls[1][3]).not.toBe(createSpy.mock.calls[0][3]);
+    expect(createSpy.mock.calls[2][3]).toBe(createSpy.mock.calls[1][3]);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks adding/overwriting payment accounts in SettingsSheet when initial fetchPaymentAccounts fails", async () => {
+    vi.spyOn(api, "fetchManagedWallets").mockResolvedValue({
+      defaultWalletId: null,
+      wallets: [],
+    });
+    vi.spyOn(api, "fetchPaymentAccounts").mockRejectedValue(
+      new ApiError("Network down", 503),
+    );
+    const saveSpy = vi.spyOn(api, "savePaymentAccounts");
+
+    render(
+      <FinancialDataProvider>
+        <SettingsSheet
+          isOpen={true}
+          onClose={vi.fn()}
+          token="test-token"
+          onUnauthorized={vi.fn()}
+          securityStatus={null}
+          biometricStatus={null}
+          notifPermission="default"
+          urgentDebtCount={0}
+          isResettingChat={false}
+          onOpenBiometric={vi.fn()}
+          onOpenChangePin={vi.fn()}
+          onOpenChangeEmail={vi.fn()}
+          onOpenExportCsv={vi.fn()}
+          onRequestNotifications={vi.fn()}
+          onConfirmResetChat={vi.fn()}
+          onLogout={vi.fn()}
+        />
+      </FinancialDataProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Gagal memuat daftar rekening tersimpan."),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: "Tambah" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Belum ada rekening/)).not.toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders _italic_ cleanly without leaking underscores and trims trailing blank spacers in MarkdownLite", () => {
+    const { container } = render(
+      <MarkdownLite text={"Header\n\n_Catatan penting_\n\n"} />,
+    );
+    const ems = container.querySelectorAll("em");
+    expect(ems).toHaveLength(1);
+    expect(ems[0].textContent).toBe("Catatan penting");
+    expect(container.textContent).not.toContain("_Catatan penting_");
+    // Only 1 spacer between Header and _Catatan penting_, zero trailing spacer
+    expect(container.querySelectorAll("div.h-2\\.5")).toHaveLength(1);
+  });
+
+  it("does not display false 'Semua catatan pinjamanmu sudah beres' or Rp0 cards when initial fetchDebts fails", async () => {
+    vi.spyOn(api, "fetchDebts").mockRejectedValue(new ApiError("DB Error", 503));
+    vi.spyOn(api, "fetchManagedWallets").mockResolvedValue({
+      defaultWalletId: null,
+      wallets: [],
+    });
+
+    render(
+      <FinancialDataProvider>
+        <DebtsSubTab
+          token="test-token"
+          wallets={[]}
+          onUnauthorized={vi.fn()}
+        />
+      </FinancialDataProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Coba Lagi" })).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText(/Semua catatan pinjamanmu sudah beres/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("debts-summary-payable")).not.toBeInTheDocument();
   });
 });

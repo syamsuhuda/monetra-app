@@ -737,6 +737,39 @@ export async function deleteDebt(
   deletedId: string | null;
   updatedWallet: DebtUpdatedWallet | null;
 }> {
+  // Prevent deleting split-bill / quick-talangan receivables without reversing the underlying wallet outflow
+  if (typeof supabase.from === 'function') {
+    const rcvTable = supabase.from('receivables') as unknown as
+      | {
+          select?: (cols: string) => {
+            eq?: (col: string, val: string) => {
+              eq?: (col: string, val: string) => {
+                maybeSingle?: () => PromiseLike<{
+                  data: unknown;
+                  error: { code?: string } | null;
+                }>;
+              };
+            };
+          };
+        }
+      | undefined;
+    if (rcvTable && typeof rcvTable.select === 'function') {
+      const q1 = rcvTable.select('id');
+      const q2 = typeof q1?.eq === 'function' ? q1.eq('id', debtId) : null;
+      const q3 = typeof q2?.eq === 'function' ? q2.eq('user_id', userId) : null;
+      if (q3 && typeof q3.maybeSingle === 'function') {
+        const { data: linkedRcv, error: linkedErr } = await q3.maybeSingle();
+        if (linkedErr) {
+          console.error('[supabase] receivables lookup failed before deleteDebt:', linkedErr);
+          throw new Error(`Supabase receivables lookup failed: ${linkedErr.code ?? 'ERR'}`);
+        }
+        if (linkedRcv) {
+          throw new Error('TALANGAN_DELETE_UNSUPPORTED');
+        }
+      }
+    }
+  }
+
   const { data, error } = await supabase.rpc('delete_debt_atomic', {
     p_user_id: userId,
     p_debt_id: debtId,
@@ -748,6 +781,9 @@ export async function deleteDebt(
     if (isWalletArchivedError(error)) throw new WalletArchivedError();
     const msg = error.message ?? '';
     if (msg.includes('DEBT_HAS_PAYMENTS')) throw new Error('DEBT_HAS_PAYMENTS');
+    if (msg.includes('TALANGAN_DELETE_UNSUPPORTED')) {
+      throw new Error('TALANGAN_DELETE_UNSUPPORTED');
+    }
     console.error('[supabase] delete_debt_atomic failed:', error);
     throw new Error(`Supabase delete_debt_atomic failed: ${error.code ?? 'ERR'}`);
   }

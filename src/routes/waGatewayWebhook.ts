@@ -598,12 +598,16 @@ async function handleWaReceiptImage(params: {
         });
 
   const formattedPreview = formatReplyForWhatsApp(previewHtml);
+  const tailPrompt =
+    initialStatus === 'awaiting_split'
+      ? 'Kirim rincian pembagiannya, atau balas *batal* untuk membatalkan.'
+      : WA_TEXT_CONFIRM_PROMPT;
   const fullReply = [
     formattedPreview,
     ...warningLines,
     ...(splitClarificationNote ? [splitClarificationNote.trim()] : []),
     '',
-    WA_TEXT_CONFIRM_PROMPT,
+    tailPrompt,
   ].join('\n');
 
   return {
@@ -858,9 +862,14 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
         const needsBalanceConfirmPrompt = result.webButtons?.some(
           (btn) => btn.action === 'confirm_balance_adjustment'
         );
+        const needsReceiptOrSplitConfirmPrompt =
+          result.event.type === 'split_ready' ||
+          result.webButtons?.some(
+            (btn) => btn.action === 'split_talangan' || btn.action === 'receipt_confirm'
+          );
         if (needsBalanceConfirmPrompt) {
           replyText = `${replyText}\n\n${WA_BALANCE_CONFIRM_PROMPT}`;
-        } else if (result.event.type === 'split_ready') {
+        } else if (needsReceiptOrSplitConfirmPrompt) {
           replyText = `${replyText}\n\n${WA_TEXT_CONFIRM_PROMPT}`;
         }
 

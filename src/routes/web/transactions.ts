@@ -33,11 +33,12 @@ const MAX_SEARCH_QUERY_LENGTH = 100;
 async function isCategoryAccessibleToUser(
   supabase: ReturnType<typeof import('../../lib/supabase').createSupabaseAdmin>,
   userId: string,
-  categoryId: string
-): Promise<boolean> {
+  categoryId: string,
+  expectedType?: 'income' | 'expense'
+): Promise<{ ok: boolean; reason?: 'not_found' | 'type_mismatch' }> {
   const { data, error } = await supabase
     .from('categories')
-    .select('id')
+    .select('id, type')
     .eq('id', categoryId)
     .or(`user_id.eq.${userId},user_id.is.null`)
     .maybeSingle();
@@ -45,7 +46,12 @@ async function isCategoryAccessibleToUser(
   if (error) {
     throw new Error(`Supabase category lookup failed: ${error.code ?? 'ERR'}`);
   }
-  return Boolean(data);
+  if (!data) return { ok: false, reason: 'not_found' };
+  const rowType = (data as { id?: string; type?: string }).type;
+  if (expectedType && rowType && rowType !== expectedType) {
+    return { ok: false, reason: 'type_mismatch' };
+  }
+  return { ok: true };
 }
 
 const CreateTransactionSchema = z
@@ -359,15 +365,21 @@ webTransactionRoutes.post('/transactions', async (c) => {
       }
 
       if (parsed.data.categoryId) {
-        const accessible = await isCategoryAccessibleToUser(
+        const catCheck = await isCategoryAccessibleToUser(
           supabase,
           user.id,
-          parsed.data.categoryId
+          parsed.data.categoryId,
+          parsed.data.type
         );
-        if (!accessible) {
+        if (!catCheck.ok) {
           return {
             status: 400,
-            body: { error: 'Kategori tidak ditemukan atau tidak valid.' },
+            body: {
+              error:
+                catCheck.reason === 'type_mismatch'
+                  ? 'Kategori tidak sesuai dengan tipe transaksi (Pemasukan/Pengeluaran).'
+                  : 'Kategori tidak ditemukan atau tidak valid.',
+            },
           };
         }
       }
@@ -499,7 +511,7 @@ webTransactionRoutes.post('/transactions/transfer', async (c) => {
           description: transferDesc,
           source: 'web',
           externalMessageId: idempCheck.key
-            ? `web_trf_${idempCheck.key}`
+            ? `web_trf_${idempCheck.key}`.slice(0, 120)
             : `web_trf_${crypto.randomUUID()}`,
           transactionDate: parsed.data.transactionDate ?? null,
         });
@@ -537,13 +549,26 @@ webTransactionRoutes.patch('/transactions/:id', async (c) => {
   const { supabase, txService, user } = resolvedCtx.ctx;
 
   if (parsed.data.categoryId) {
-    const accessible = await isCategoryAccessibleToUser(
+    const expectedCatType =
+      parsed.data.type === 'expense' || parsed.data.type === 'income'
+        ? parsed.data.type
+        : undefined;
+    const catCheck = await isCategoryAccessibleToUser(
       supabase,
       user.id,
-      parsed.data.categoryId
+      parsed.data.categoryId,
+      expectedCatType
     );
-    if (!accessible) {
-      return c.json({ error: 'Kategori tidak ditemukan atau tidak valid.' }, 400);
+    if (!catCheck.ok) {
+      return c.json(
+        {
+          error:
+            catCheck.reason === 'type_mismatch'
+              ? 'Kategori tidak sesuai dengan tipe transaksi (Pemasukan/Pengeluaran).'
+              : 'Kategori tidak ditemukan atau tidak valid.',
+        },
+        400
+      );
     }
   }
 

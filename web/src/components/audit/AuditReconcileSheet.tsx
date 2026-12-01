@@ -981,7 +981,13 @@ export function AuditReconcileSheet({
                   </span>
                 </div>
 
-                {flaggedCount === 0 ? (
+                {!health ? (
+                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                    {isLoadingHealth
+                      ? "Memuat data pemeriksaan..."
+                      : "Data pemeriksaan belum tersedia. Tekan Periksa Ulang."}
+                  </p>
+                ) : flaggedCount === 0 ? (
                   <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
                     Tidak ada transaksi janggal sejak pemeriksaan terakhir.
                   </p>
@@ -1048,7 +1054,13 @@ export function AuditReconcileSheet({
                   </h3>
                 </div>
 
-                {history.length === 0 ? (
+                {history.length === 0 && !health ? (
+                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                    {isLoadingHealth
+                      ? "Memuat riwayat pemeriksaan..."
+                      : "Riwayat pemeriksaan belum tersedia."}
+                  </p>
+                ) : history.length === 0 ? (
                   <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
                     Belum ada riwayat rekonsiliasi saldo.
                   </p>

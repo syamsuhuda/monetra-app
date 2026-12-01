@@ -531,6 +531,8 @@ export async function runWaGatewayWatchdog(
     updated_at: nowIso,
   };
 
+  let stateReadFailed = false;
+
   if (supabase && typeof supabase.from === 'function') {
     try {
       const { data, error } = await supabase
@@ -539,7 +541,13 @@ export async function runWaGatewayWatchdog(
         .eq('service_name', WA_WATCHDOG_SERVICE_NAME)
         .maybeSingle();
 
-      if (!error && data) {
+      if (error) {
+        stateReadFailed = true;
+        console.warn(
+          '[watchdog:wa-gateway] Failed reading service_health_state:',
+          error.message ?? error.code ?? 'DB error'
+        );
+      } else if (data) {
         const row = data as Partial<ServiceHealthStateRow>;
         prevState = {
           service_name: WA_WATCHDOG_SERVICE_NAME,
@@ -561,11 +569,21 @@ export async function runWaGatewayWatchdog(
         };
       }
     } catch (err) {
+      stateReadFailed = true;
       console.warn(
         '[watchdog:wa-gateway] Failed reading service_health_state:',
         err instanceof Error ? err.message : 'Unknown error'
       );
     }
+  }
+
+  if (stateReadFailed) {
+    return {
+      skipped: true,
+      reason: 'state_read_failed',
+      classification: probe.classification,
+      alertSent: null,
+    };
   }
 
   const previousStatus = prevState.status;

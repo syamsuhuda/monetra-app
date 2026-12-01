@@ -123,7 +123,12 @@ describe("BackupRestoreSheet", () => {
 
     expect(createObjectUrlSpy).toHaveBeenCalled();
     expect(anchorClickSpy).toHaveBeenCalled();
-    expect(revokeObjectUrlSpy).toHaveBeenCalled();
+    await waitFor(
+      () => {
+        expect(revokeObjectUrlSpy).toHaveBeenCalled();
+      },
+      { timeout: 2500 },
+    );
     expect(onBackupCompleted).toHaveBeenCalledTimes(1);
   });
 

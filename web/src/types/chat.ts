@@ -40,6 +40,7 @@ export type RetryPayload =
       caption: string;
       replyTo?: WebChatReplyPreview;
       clientRequestId?: string;
+      forceDuplicate?: boolean;
     };
 
 export interface PaymentAccount {

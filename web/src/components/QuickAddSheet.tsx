@@ -78,6 +78,8 @@ export function QuickAddSheet({
     generateIdempotencyKey(),
   );
   const lockedTimeRef = useRef<{ key: string; timeHm: string } | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
+  const duplicateConfirmKeyRef = useRef<string | null>(null);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -99,6 +101,8 @@ export function QuickAddSheet({
     setShowDateInput(false);
     setDuplicateWarning(null);
     setFormError(null);
+    duplicateConfirmKeyRef.current = null;
+    isSubmittingRef.current = false;
     setIdempotencyKey(generateIdempotencyKey());
 
     let active = true;
@@ -179,12 +183,13 @@ export function QuickAddSheet({
   }, [txType, effectiveCategories]);
 
   const resetFormIdempotency = () => {
+    duplicateConfirmKeyRef.current = null;
     setIdempotencyKey(generateIdempotencyKey());
     setDuplicateWarning(null);
   };
 
   const submitTransaction = async (allowDuplicate: boolean) => {
-    if (isSubmitting) return;
+    if (isSubmittingRef.current || isSubmitting) return;
     setFormError(null);
 
     const parsedAmount = amountDigits
@@ -226,10 +231,17 @@ export function QuickAddSheet({
       return;
     }
 
-    const effectiveKey = allowDuplicate
-      ? generateIdempotencyKey()
-      : idempotencyKey;
+    if (!dateStr) {
+      setFormError("Tanggal transaksi wajib diisi.");
+      return;
+    }
+
+    let effectiveKey = idempotencyKey;
     if (allowDuplicate) {
+      if (!duplicateConfirmKeyRef.current) {
+        duplicateConfirmKeyRef.current = generateIdempotencyKey();
+      }
+      effectiveKey = duplicateConfirmKeyRef.current;
       setIdempotencyKey(effectiveKey);
     }
 
@@ -244,6 +256,7 @@ export function QuickAddSheet({
       dateStr === todayYmd ? `${lockedTimeRef.current.timeHm}:00` : "12:00:00";
     const transactionDateIso = `${dateStr}T${timePart}+07:00`;
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       await createManualTransaction(
@@ -266,6 +279,7 @@ export function QuickAddSheet({
         effectiveKey,
       );
 
+      duplicateConfirmKeyRef.current = null;
       const toastMsg =
         txType === "transfer"
           ? "Transfer saldo berhasil dicatat."
@@ -280,6 +294,7 @@ export function QuickAddSheet({
         err.status === 409 &&
         err.code === "DUPLICATE_TRANSACTION_DETECTED"
       ) {
+        duplicateConfirmKeyRef.current = generateIdempotencyKey();
         setDuplicateWarning(
           "Transaksi serupa baru saja dicatat. Tetap simpan?",
         );
@@ -289,6 +304,7 @@ export function QuickAddSheet({
         toFriendlyErrorMessage(err, "Gagal menyimpan catatan. Coba lagi ya."),
       );
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

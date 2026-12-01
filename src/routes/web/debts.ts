@@ -322,6 +322,15 @@ webDebtRoutes.delete('/debts/:id', async (c) => {
         409
       );
     }
+    if (msg === 'TALANGAN_DELETE_UNSUPPORTED') {
+      return c.json(
+        {
+          error:
+            'Piutang dari split bill atau talangan tidak dapat dihapus langsung agar kekayaan bersih dan saldo dompet tetap akurat. Tandai lunas saat dana sudah kembali.',
+        },
+        409
+      );
+    }
     throw err;
   }
 });

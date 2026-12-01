@@ -533,10 +533,15 @@ export async function runAiAgent(params: {
     const executeToolWithRepeatGuard = async (
       fnName: string,
       fnArgs: Record<string, unknown>,
-      isLastIteration: boolean
+      isLastIteration: boolean,
+      callIndex: number = 0
     ) => {
       currentPhase = 'tool_execution';
       failedTool = fnName;
+      const callExternalMessageId =
+        callIndex > 0
+          ? `${externalMessageId.slice(0, 114)}_c${callIndex}`
+          : externalMessageId;
       let toolOutcome: Awaited<ReturnType<typeof executeAgentTool>>;
       try {
         toolOutcome = await executeAgentTool({
@@ -547,7 +552,7 @@ export async function runAiAgent(params: {
           userNickname: env.USER_NICKNAME || 'Bos',
           wallets,
           activeDraft,
-          externalMessageId,
+          externalMessageId: callExternalMessageId,
           timeZone,
           txService,
           hasReplyOrReceiptContext,
@@ -630,9 +635,10 @@ export async function runAiAgent(params: {
             ...toolOutcome,
             mutated: false,
             shortCircuit: {
-              htmlText: escapeHtml(clarificationText)
-                .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
-                .replace(/\*([^*\n]+?)\*/g, '<b>$1</b>'),
+              htmlText: escapeHtml(clarificationText).replace(
+                /\*\*([^*\n]+?)\*\*/g,
+                '<b>$1</b>'
+              ),
               plainText: clarificationText,
             },
           };
@@ -913,8 +919,13 @@ export async function runAiAgent(params: {
               systemInstructionText,
               contents,
               timeoutMs: Math.min(OPENAI_FALLBACK_CHAT_TIMEOUT_MS, remainingExternalMs),
-              executeTool: (fnName, fnArgs, isLastIter) =>
-                executeToolWithRepeatGuard(fnName, fnArgs, Boolean(isLastIter)),
+              executeTool: (fnName, fnArgs, isLastIter, callIndex) =>
+                executeToolWithRepeatGuard(
+                  fnName,
+                  fnArgs,
+                  Boolean(isLastIter),
+                  callIndex ?? 0
+                ),
               didMutateTool: didToolMutateDatabase,
               onMutation: async () => {
                 wallets = await txService.getUserWallets(user.id).catch(() => wallets);
@@ -1030,20 +1041,19 @@ export async function runAiAgent(params: {
       );
 
       if (fcParts.length === 0) {
-        const textPart =
-          parts.find(
+        const nonThoughtTexts = parts
+          .filter(
             (p): p is AiTextPart =>
               typeof p === 'object' &&
               p !== null &&
               'text' in p &&
+              typeof p.text === 'string' &&
               !(p as { thought?: boolean }).thought
-          ) ??
-          parts.find(
-            (p): p is AiTextPart =>
-              typeof p === 'object' && p !== null && 'text' in p
-          );
+          )
+          .map((p) => p.text.trim())
+          .filter(Boolean);
         const rawReplyText =
-          textPart?.text?.trim() || 'Siap, ada lagi yang bisa saya bantu?';
+          nonThoughtTexts.join('\n').trim() || 'Siap, ada lagi yang bisa saya bantu?';
         const replyText = applyOutputSafetyGuards({
           rawReply: rawReplyText,
           allExecutedTools: executedTools,
@@ -1086,7 +1096,8 @@ export async function runAiAgent(params: {
           >
         | undefined;
 
-      for (const fcPart of fcParts) {
+      for (let fcIdx = 0; fcIdx < fcParts.length; fcIdx++) {
+        const fcPart = fcParts[fcIdx];
         const fnName = fcPart.functionCall.name;
         const fnArgs = fcPart.functionCall.args ?? {};
         executedTools.push(fnName);
@@ -1094,7 +1105,8 @@ export async function runAiAgent(params: {
         const toolOutcome = await executeToolWithRepeatGuard(
           fnName,
           fnArgs,
-          iter === MAX_AGENT_ITERATIONS - 1
+          iter === MAX_AGENT_ITERATIONS - 1,
+          fcIdx
         );
 
         if (toolOutcome.responsePayload !== undefined) {
@@ -1108,8 +1120,25 @@ export async function runAiAgent(params: {
           systemInstructionText = buildLiveSystemInstruction();
         }
 
-        if (toolOutcome.shortCircuit && (!pendingShortCircuit || toolOutcome.mutated)) {
-          pendingShortCircuit = toolOutcome.shortCircuit;
+        if (toolOutcome.shortCircuit) {
+          if (!pendingShortCircuit) {
+            pendingShortCircuit = toolOutcome.shortCircuit;
+          } else {
+            pendingShortCircuit = {
+              ...pendingShortCircuit,
+              plainText: `${pendingShortCircuit.plainText}\n\n${toolOutcome.shortCircuit.plainText}`,
+              htmlText: `${pendingShortCircuit.htmlText}\n\n${toolOutcome.shortCircuit.htmlText}`,
+              replyMarkup: toolOutcome.shortCircuit.replyMarkup ?? pendingShortCircuit.replyMarkup,
+              splitBillPayload:
+                toolOutcome.shortCircuit.splitBillPayload ?? pendingShortCircuit.splitBillPayload,
+              txMeta: toolOutcome.mutated
+                ? (toolOutcome.shortCircuit.txMeta ?? pendingShortCircuit.txMeta)
+                : (pendingShortCircuit.txMeta ?? toolOutcome.shortCircuit.txMeta),
+              reconciliationPreview:
+                toolOutcome.shortCircuit.reconciliationPreview ??
+                pendingShortCircuit.reconciliationPreview,
+            };
+          }
         }
 
         functionResponseParts.push({

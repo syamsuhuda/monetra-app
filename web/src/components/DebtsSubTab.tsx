@@ -132,6 +132,7 @@ export function DebtsSubTab({
   return (
     <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
       {/* 2 Summary Cards */}
+      {!(errorMsg && !data) && (
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-3xl border border-rose-200/80 bg-rose-50/70 p-4 dark:border-rose-900/50 dark:bg-rose-950/30">
           <div className="text-[11px] font-bold text-rose-700 dark:text-rose-400">
@@ -156,6 +157,7 @@ export function DebtsSubTab({
           </div>
         </div>
       </div>
+      )}
 
       {/* Filters & + Catat */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -230,7 +232,7 @@ export function DebtsSubTab({
             />
           ))}
         </div>
-      ) : (data?.debts.length ?? 0) === 0 ? (
+      ) : (data?.debts.length ?? 0) === 0 && !errorMsg ? (
         <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-6 text-center shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
           <CheckCircle2
             className="mx-auto h-8 w-8 text-emerald-500"

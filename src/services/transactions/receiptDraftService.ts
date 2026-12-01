@@ -121,7 +121,7 @@ export class ReceiptDraftService {
       .from('pending_receipts')
       .select('id')
       .eq('user_id', userId)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'split_ready'])
       .order('created_at', { ascending: false })
       .limit(50);
 

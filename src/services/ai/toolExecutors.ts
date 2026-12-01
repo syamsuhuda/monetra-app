@@ -426,6 +426,16 @@ export async function executeAgentTool(params: {
             }
             throw err;
           }
+          if (tfRes.duplicate) {
+            return {
+              mutated: false,
+              responsePayload: {
+                ok: false,
+                duplicate: true,
+                message: 'Transfer ini sudah tercatat sebelumnya (duplikat dicegah).',
+              },
+            };
+          }
           const html = [
             '🔄 <b>Transfer Antar-Dompet Berhasil</b>',
             '',
@@ -546,6 +556,17 @@ export async function executeAgentTool(params: {
             return buildWalletArchivedOutcome(err);
           }
           throw err;
+        }
+
+        if (rec.duplicate) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              duplicate: true,
+              message: 'Transaksi ini sudah tercatat sebelumnya (duplikat dicegah).',
+            },
+          };
         }
 
         const occurredAt = dateCheck.dateIso ? new Date(dateCheck.dateIso) : now;
@@ -1619,6 +1640,17 @@ export async function executeAgentTool(params: {
         throw err;
       }
 
+      if (res.duplicate) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            duplicate: true,
+            message: 'Talangan ini sudah tercatat sebelumnya (duplikat dicegah).',
+          },
+        };
+      }
+
       const html = [
         '🤝 <b>Talangan Teman Tercatat</b>',
         '',
@@ -2388,6 +2420,15 @@ export async function executeAgentTool(params: {
               ok: false,
               code: 'DEBT_HAS_PAYMENTS',
               error: `Pinjaman ${target.counterpartyName} (${formatRupiah(target.totalAmount)}) sudah memiliki cicilan/pembayaran sebesar ${formatRupiah(target.paidAmount)} sehingga tidak dapat dihapus langsung. Sisa saat ini ${formatRupiah(target.remainingAmount)}.`,
+            },
+          };
+        }
+        if (msg === 'TALANGAN_DELETE_UNSUPPORTED') {
+          return {
+            responsePayload: {
+              ok: false,
+              code: 'TALANGAN_DELETE_UNSUPPORTED',
+              error: `Tagihan talangan/split bill untuk ${target.counterpartyName} (${formatRupiah(target.totalAmount)}) tidak dapat dihapus langsung karena dananya sudah keluar dari dompet. Tandai lunas saat dana sudah dikembalikan.`,
             },
           };
         }

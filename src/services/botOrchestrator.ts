@@ -1884,12 +1884,14 @@ export class BotOrchestrator {
           return {
             kind: 'reply',
             text: '✅ Tidak ada catatan pinjaman aktif saat ini.',
+            htmlText: '✅ <b>Tidak ada catatan pinjaman aktif saat ini.</b>',
             transactionRecorded: false,
             event: { type: 'receivables_list', receivables },
           };
         }
 
         const sections: string[] = [];
+        const htmlSections: string[] = [];
         if (payablesList.length > 0) {
           sections.push(
             `💸 **Harus Kubayar (Utang)** — Total **${formatRupiah(totalPayable)}**`,
@@ -1898,9 +1900,19 @@ export class BotOrchestrator {
                 `${i + 1}. ${p.counterpartyName}: **${formatRupiah(p.remainingAmount)}**${p.dueDate ? ` (jatuh tempo ${p.dueDate})` : ''}`
             )
           );
+          htmlSections.push(
+            `💸 <b>Harus Kubayar (Utang)</b> — Total <b>${escapeHtml(formatRupiah(totalPayable))}</b>`,
+            ...payablesList.map(
+              (p, i) =>
+                `${i + 1}. ${escapeHtml(p.counterpartyName)}: <b>${escapeHtml(formatRupiah(p.remainingAmount))}</b>${p.dueDate ? ` (jatuh tempo ${escapeHtml(p.dueDate)})` : ''}`
+            )
+          );
         }
         if (combinedReceivables.length > 0) {
-          if (sections.length > 0) sections.push('');
+          if (sections.length > 0) {
+            sections.push('');
+            htmlSections.push('');
+          }
           sections.push(
             `📒 **Tagihan di Teman (Piutang)** — Total **${formatRupiah(totalReceivable)}**`,
             ...combinedReceivables.map(
@@ -1908,11 +1920,19 @@ export class BotOrchestrator {
                 `${i + 1}. ${r.name}: **${formatRupiah(r.owed)}**${r.extra ? ` (${r.extra})` : ''}`
             )
           );
+          htmlSections.push(
+            `📒 <b>Tagihan di Teman (Piutang)</b> — Total <b>${escapeHtml(formatRupiah(totalReceivable))}</b>`,
+            ...combinedReceivables.map(
+              (r, i) =>
+                `${i + 1}. ${escapeHtml(r.name)}: <b>${escapeHtml(formatRupiah(r.owed))}</b>${r.extra ? ` (${escapeHtml(r.extra)})` : ''}`
+            )
+          );
         }
 
         return {
           kind: 'reply',
           text: sections.join('\n'),
+          htmlText: htmlSections.join('\n'),
           transactionRecorded: false,
           event: { type: 'receivables_list', receivables },
         };
@@ -2227,9 +2247,7 @@ const AI_EXECUTION_ERROR_MESSAGE =
   '⚠️ Maaf, gagal memproses perubahan transaksi barusan karena kendala teknis sementara. Saldo belum berubah, silakan coba kirim ulang atau gunakan tombol Edit.';
 
 function formatClarificationHtml(text: string): string {
-  return escapeHtml(text)
-    .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
-    .replace(/\*([^*\n]+?)\*/g, '<b>$1</b>');
+  return escapeHtml(text).replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>');
 }
 
 const CONVERSATIONAL_OR_AMBIGUOUS_CUES =

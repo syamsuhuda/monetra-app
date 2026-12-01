@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { formatRupiah } from '../../lib/formatter';
 import {
   InsufficientBalanceError,
+  NegativeTargetBalanceError,
   WalletArchivedError,
   formatInsufficientBalanceText,
 } from '../../lib/insufficientBalance';
@@ -645,30 +646,48 @@ webChatDomainRoutes.post('/action', async (c) => {
 
         case 'receivable_settle': {
           if (!payload) return { status: 400, body: { error: 'payload receivableId wajib diisi' } };
-          const res = await txService.settleReceivable({
-            userId: user.id,
-            receivableId: payload,
-            externalMessageId: idempCheck.key
-              ? `web_settle_${idempCheck.key}`.slice(0, 128)
-              : `web_settle_${crypto.randomUUID()}`,
-          });
-          replyText = res.settled
-            ? `✅ **Pelunasan Tagihan Tercatat**\n\n• Dari: **${res.debtor_name}** (**+${formatRupiah(res.paid_amount ?? 0)}**)\n• Masuk ke dompet: ${res.wallet_name}\n• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`
-            : `ℹ️ ${res.message ?? 'Tagihan ini sudah lunas.'}`;
+          try {
+            const res = await txService.settleReceivable({
+              userId: user.id,
+              receivableId: payload,
+              externalMessageId: idempCheck.key
+                ? `web_settle_${idempCheck.key}`.slice(0, 128)
+                : `web_settle_${crypto.randomUUID()}`,
+            });
+            replyText = res.settled
+              ? `✅ **Pelunasan Tagihan Tercatat**\n\n• Dari: **${res.debtor_name}** (**+${formatRupiah(res.paid_amount ?? 0)}**)\n• Masuk ke dompet: ${res.wallet_name}\n• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`
+              : `ℹ️ ${res.message ?? 'Tagihan ini sudah lunas.'}`;
+          } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              replyText = formatInsufficientBalanceText(err.details, 'markdown');
+            } else if (err instanceof WalletArchivedError) {
+              replyText = `⚠️ ${err.message}`;
+            } else {
+              throw err;
+            }
+          }
           break;
         }
 
         case 'confirm_balance_adjustment': {
           if (!payload) return { status: 400, body: { error: 'payload adjustmentId wajib diisi' } };
-          const res = await confirmBalanceAdjustment({
-            txService,
-            userId: user.id,
-            adjustmentId: payload,
-            externalMessageIdPrefix: idempCheck.key
-              ? `web_bal_${idempCheck.key}`.slice(0, 110)
-              : `web_bal_${crypto.randomUUID()}`,
-          });
-          replyText = res.plainText;
+          try {
+            const res = await confirmBalanceAdjustment({
+              txService,
+              userId: user.id,
+              adjustmentId: payload,
+              externalMessageIdPrefix: idempCheck.key
+                ? `web_bal_${idempCheck.key}`.slice(0, 110)
+                : `web_bal_${crypto.randomUUID()}`,
+            });
+            replyText = res.plainText;
+          } catch (err) {
+            if (err instanceof WalletArchivedError || err instanceof NegativeTargetBalanceError) {
+              replyText = `⚠️ ${err.message}`;
+            } else {
+              throw err;
+            }
+          }
           break;
         }
 
@@ -697,7 +716,7 @@ webChatDomainRoutes.post('/action', async (c) => {
             }
           } catch (err) {
             if (err instanceof InsufficientBalanceError) {
-              replyText = formatInsufficientBalanceText(err.details, 'plain');
+              replyText = formatInsufficientBalanceText(err.details, 'markdown');
               break;
             }
             if (err instanceof WalletArchivedError) {
@@ -708,6 +727,9 @@ webChatDomainRoutes.post('/action', async (c) => {
             if (msg === 'DEBT_HAS_PAYMENTS') {
               replyText =
                 '⚠️ Pinjaman ini sudah memiliki pembayaran/cicilan sehingga tidak dapat dibatalkan langsung. Kelola melalui tab Riwayat → Pinjaman.';
+            } else if (msg === 'TALANGAN_DELETE_UNSUPPORTED') {
+              replyText =
+                '⚠️ Tagihan dari split bill atau talangan tidak dapat dihapus langsung agar kekayaan bersih tetap akurat. Tandai lunas saat teman sudah mengganti.';
             } else {
               throw err;
             }

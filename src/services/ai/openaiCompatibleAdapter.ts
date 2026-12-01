@@ -491,7 +491,8 @@ export async function runOpenAiCompatibleChat(params: {
   executeTool: (
     fnName: string,
     fnArgs: Record<string, unknown>,
-    isLastIteration?: boolean
+    isLastIteration?: boolean,
+    callIndex?: number
   ) => Promise<ToolExecutionOutcome>;
   didMutateTool?: (fnName: string, outcome: ToolExecutionOutcome) => boolean;
   onMutation?: () => Promise<string | void>;
@@ -684,7 +685,8 @@ export async function runOpenAiCompatibleChat(params: {
         | undefined;
       const isLastIter = iter === maxIterations - 1;
 
-      for (const tc of toolCalls) {
+      for (let tcIdx = 0; tcIdx < toolCalls.length; tcIdx++) {
+        const tc = toolCalls[tcIdx];
         const fnName = tc.function.name;
         const rawArgs = tc.function.arguments ?? '{}';
         let parsedArgs: Record<string, unknown>;
@@ -715,7 +717,7 @@ export async function runOpenAiCompatibleChat(params: {
         }
 
         executedTools.push(fnName);
-        const toolOutcome = await executeTool(fnName, parsedArgs, isLastIter);
+        const toolOutcome = await executeTool(fnName, parsedArgs, isLastIter, tcIdx);
         if (toolOutcome.responsePayload !== undefined) {
           toolPayloads.push(toolOutcome.responsePayload);
         }
@@ -732,8 +734,25 @@ export async function runOpenAiCompatibleChat(params: {
           }
         }
 
-        if (toolOutcome.shortCircuit && (!pendingShortCircuit || mutated)) {
-          pendingShortCircuit = toolOutcome.shortCircuit;
+        if (toolOutcome.shortCircuit) {
+          if (!pendingShortCircuit) {
+            pendingShortCircuit = toolOutcome.shortCircuit;
+          } else {
+            pendingShortCircuit = {
+              ...pendingShortCircuit,
+              plainText: `${pendingShortCircuit.plainText}\n\n${toolOutcome.shortCircuit.plainText}`,
+              htmlText: `${pendingShortCircuit.htmlText}\n\n${toolOutcome.shortCircuit.htmlText}`,
+              replyMarkup: toolOutcome.shortCircuit.replyMarkup ?? pendingShortCircuit.replyMarkup,
+              splitBillPayload:
+                toolOutcome.shortCircuit.splitBillPayload ?? pendingShortCircuit.splitBillPayload,
+              txMeta: mutated
+                ? (toolOutcome.shortCircuit.txMeta ?? pendingShortCircuit.txMeta)
+                : (pendingShortCircuit.txMeta ?? toolOutcome.shortCircuit.txMeta),
+              reconciliationPreview:
+                toolOutcome.shortCircuit.reconciliationPreview ??
+                pendingShortCircuit.reconciliationPreview,
+            };
+          }
         }
 
         messages.push({
