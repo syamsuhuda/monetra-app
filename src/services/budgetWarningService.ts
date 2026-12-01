@@ -47,22 +47,26 @@ export async function checkExpenseBudgetWarnings(
 ): Promise<string[]> {
   try {
     if (!supabase || typeof supabase.from !== 'function') return [];
-    const uniqueCategories = Array.from(
-      new Set(categories.map((c) => normalizeExpenseCategory(c)))
+    const uniqueCategorySet = new Set(
+      categories.map((c) => normalizeExpenseCategory(c))
     );
-    if (uniqueCategories.length === 0) return [];
+    if (uniqueCategorySet.size === 0) return [];
 
-    const { data: budgets, error: budgetErr } = await supabase
+    const uniqueCanonical = Array.from(uniqueCategorySet);
+    const { data: rawBudgets, error: budgetErr } = await supabase
       .from('category_budgets')
       .select('category, monthly_limit')
       .eq('user_id', userId)
-      .in('category', uniqueCategories);
+      .in('category', uniqueCanonical);
 
     if (budgetErr) {
       console.error('[budget-warning] Failed to query category_budgets:', budgetErr);
       return [];
     }
-    if (!budgets || budgets.length === 0) return [];
+    const budgets = ((rawBudgets ?? []) as Array<{ category: string; monthly_limit: number }>).filter(
+      (b) => uniqueCategorySet.has(normalizeExpenseCategory(b.category))
+    );
+    if (budgets.length === 0) return [];
 
     const refDate =
       referenceDateIso && !Number.isNaN(Date.parse(referenceDateIso))
@@ -71,25 +75,59 @@ export async function checkExpenseBudgetWarnings(
     const targetMonth = getCurrentWibMonth(refDate);
     const { startIso, endExclusiveIso } = getWibMonthRange(targetMonth);
 
-    const { data: txRows, error: txErr } = await supabase
-      .from('transactions')
-      .select('amount, categories(name)')
-      .eq('user_id', userId)
-      .eq('type', 'expense')
-      .is('deleted_at', null)
-      .gte('transaction_date', startIso)
-      .lt('transaction_date', endExclusiveIso);
+    // Paginate deterministically so months with >1,000 expenses never truncate budget warnings
+    const txRows: Array<{
+      amount: number;
+      categories?: { name?: string } | Array<{ name?: string }> | null;
+    }> = [];
+    const buildTxQuery = () => {
+      const base = supabase
+        .from('transactions')
+        .select('amount, categories(name)')
+        .eq('user_id', userId)
+        .eq('type', 'expense')
+        .is('deleted_at', null)
+        .gte('transaction_date', startIso)
+        .lt('transaction_date', endExclusiveIso) as unknown as {
+          order?: (col: string, opts?: { ascending?: boolean }) => unknown;
+          range?: (from: number, to: number) => Promise<{ data: typeof txRows | null; error: unknown }>;
+        } & PromiseLike<{ data: typeof txRows | null; error: unknown }>;
+      return (typeof base.order === 'function'
+        ? base.order('id', { ascending: true })
+        : base) as {
+          range?: (from: number, to: number) => Promise<{ data: typeof txRows | null; error: unknown }>;
+        } & PromiseLike<{ data: typeof txRows | null; error: unknown }>;
+    };
 
-    if (txErr) {
-      console.error('[budget-warning] Failed to query monthly expenses:', txErr);
-      return [];
+    const firstTxQuery = buildTxQuery();
+    if (typeof firstTxQuery.range !== 'function') {
+      const { data, error: txErr } = await firstTxQuery;
+      if (txErr) {
+        console.error('[budget-warning] Failed to query monthly expenses:', txErr);
+        return [];
+      }
+      if (Array.isArray(data)) txRows.push(...data);
+    } else {
+      const BATCH_SIZE = 1000;
+      const MAX_ROWS = 10000;
+      let offset = 0;
+      while (txRows.length < MAX_ROWS) {
+        const q = offset === 0 ? firstTxQuery : buildTxQuery();
+        const batchLimit = Math.min(BATCH_SIZE, MAX_ROWS - txRows.length);
+        const { data, error: txErr } = await q.range!(offset, offset + batchLimit - 1);
+        if (txErr) {
+          console.error('[budget-warning] Failed to query monthly expenses:', txErr);
+          return [];
+        }
+        const batch = data ?? [];
+        txRows.push(...batch);
+        if (batch.length < batchLimit) break;
+        offset += batch.length;
+      }
     }
 
     const spentByCategory = new Map<string, number>();
-    for (const row of (txRows ?? []) as Array<{
-      amount: number;
-      categories?: { name?: string } | Array<{ name?: string }> | null;
-    }>) {
+    for (const row of txRows) {
       const catObj = Array.isArray(row.categories)
         ? row.categories[0]
         : row.categories;
@@ -101,20 +139,21 @@ export async function checkExpenseBudgetWarnings(
     }
 
     const warnings: string[] = [];
-    for (const b of budgets as Array<{ category: string; monthly_limit: number }>) {
+    for (const b of budgets) {
       const limit = Number(b.monthly_limit ?? 0);
       if (limit <= 0) continue;
-      const spent = spentByCategory.get(b.category) ?? 0;
+      const canonicalCategory = normalizeExpenseCategory(b.category);
+      const spent = spentByCategory.get(canonicalCategory) ?? 0;
       const { percentage } = computeBudgetStatus(spent, limit);
       const pctLabel = formatPctLabel(percentage);
 
       if (percentage >= 100) {
         warnings.push(
-          `🚨 Batas ${b.category} sudah lewat (${pctLabel}%: ${formatRupiah(spent)} / ${formatRupiah(limit)}) bulan ini, Bos.`
+          `🚨 Batas ${canonicalCategory} sudah lewat (${pctLabel}%: ${formatRupiah(spent)} / ${formatRupiah(limit)}) bulan ini, Bos.`
         );
       } else if (percentage >= 80) {
         warnings.push(
-          `⚠️ Batas ${b.category} sudah terpakai ${pctLabel}% (${formatRupiah(spent)} / ${formatRupiah(limit)}) bulan ini, Bos.`
+          `⚠️ Batas ${canonicalCategory} sudah terpakai ${pctLabel}% (${formatRupiah(spent)} / ${formatRupiah(limit)}) bulan ini, Bos.`
         );
       }
     }

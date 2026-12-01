@@ -176,8 +176,8 @@ export function HistoryTab({
 }: HistoryTabProps) {
   const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
   const maskAmount = (value: string) => (isBalanceHidden ? "Rp ••••••" : value);
-  const currentWibMonth = useMemo(() => getCurrentWibMonth(), []);
-  const currentWibDate = useMemo(() => getCurrentWibDate(), []);
+  const currentWibMonth = getCurrentWibMonth();
+  const currentWibDate = getCurrentWibDate();
 
   const [subTab, setSubTab] = useState<"transactions" | "debts">(
     initialSubTab ?? "transactions",
@@ -217,6 +217,14 @@ export function HistoryTab({
   const [editingTx, setEditingTx] = useState<WebTransactionItem | null>(null);
 
   const requestSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Debounce search input (300ms); reset scope back to "all" when starting a fresh query
   useEffect(() => {
@@ -266,7 +274,7 @@ export function HistoryTab({
           onUnauthorized,
         );
 
-        if (seq !== requestSeqRef.current) return;
+        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
 
         setTransactions((prev) =>
           append ? [...prev, ...res.transactions] : res.transactions,
@@ -279,13 +287,13 @@ export function HistoryTab({
         setSummary(res.summary);
         setHasMore(res.pagination.hasMore);
       } catch (err) {
-        if (seq !== requestSeqRef.current) return;
+        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
         if (err instanceof ApiError && err.status === 401) return;
         setErrorMsg(
           toFriendlyErrorMessage(err, "Ada gangguan sebentar, coba lagi ya."),
         );
       } finally {
-        if (seq === requestSeqRef.current) {
+        if (isMountedRef.current && seq === requestSeqRef.current) {
           setIsLoading(false);
           setIsLoadingMore(false);
         }
@@ -621,7 +629,9 @@ export function HistoryTab({
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               {isGlobalSearchActive
                 ? `Hasil Pencarian Semua Bulan`
-                : `Ringkasan ${formatMonthLabel(month)}`}
+                : selectedDate
+                  ? `Ringkasan ${selectedDate}`
+                  : `Ringkasan ${formatMonthLabel(month)}`}
             </span>
             <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
               {summary.count} catatan
@@ -1197,7 +1207,7 @@ function TransactionEditSheet({
                 onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               >
-                <option value="">Tanpa Kategori</option>
+                <option value="">Otomatis (Monetra pilih)</option>
                 {canonicalCategoryOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.label}

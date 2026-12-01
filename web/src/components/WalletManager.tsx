@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -11,6 +11,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { useOptionalFinancialData } from "../context/FinancialDataContext";
 import {
   ApiError,
   createWallet,
@@ -39,6 +40,8 @@ export function WalletManager({
   onUnauthorized,
   onWalletsChanged,
 }: WalletManagerProps) {
+  const fin = useOptionalFinancialData();
+  const dataVersion = fin?.dataVersion ?? 0;
   const [wallets, setWallets] = useState<ManagedWalletItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isMutating, setIsMutating] = useState<boolean>(false);
@@ -52,24 +55,45 @@ export function WalletManager({
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState<string>("");
+  const createPayloadRef = useRef<{
+    name: string;
+    initialBalance: number;
+    type: ManagedWalletType;
+  } | null>(null);
+  const requestSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadWallets = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setIsLoading(true);
     setErrorMsg(null);
     try {
       const res = await fetchManagedWallets(token, onUnauthorized, true);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setWallets(res.wallets);
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) {
+        return;
+      }
       if (err instanceof ApiError && err.status === 401) return;
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal memuat daftar dompet."));
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [token, onUnauthorized]);
 
   useEffect(() => {
     void loadWallets();
-  }, [loadWallets]);
+  }, [loadWallets, dataVersion]);
 
   const activeWallets = wallets.filter((w) => !w.isArchived);
   const archivedWallets = wallets.filter((w) => w.isArchived);
@@ -90,14 +114,21 @@ export function WalletManager({
       return;
     }
 
+    const prev = createPayloadRef.current;
+    const payload =
+      prev &&
+      prev.name === cleanName &&
+      prev.initialBalance === parsedBalance &&
+      prev.type === newType
+        ? prev
+        : { name: cleanName, initialBalance: parsedBalance, type: newType };
+    createPayloadRef.current = payload;
+
     setIsMutating(true);
     setErrorMsg(null);
     try {
-      await createWallet(
-        token,
-        { name: cleanName, initialBalance: parsedBalance, type: newType },
-        onUnauthorized,
-      );
+      await createWallet(token, payload, onUnauthorized);
+      createPayloadRef.current = null;
       setNewName("");
       setNewBalanceDigits("");
       setShowAddForm(false);
@@ -105,6 +136,9 @@ export function WalletManager({
       onWalletsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        createPayloadRef.current = null;
+      }
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal menambah dompet."));
     } finally {
       setIsMutating(false);

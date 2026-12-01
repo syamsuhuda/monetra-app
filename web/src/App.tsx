@@ -90,18 +90,24 @@ function AuthenticatedShell({
   });
   const hideBottomNavForKeyboard = activeTab === "chat" && isKeyboardOpen;
 
-  const loadReminders = useCallback(async () => {
-    try {
-      const res = await fetchDebtReminders(session.token, onUnauthorized);
-      setReminders(res);
-      void maybeSendBrowserDebtNotification(res);
-    } catch {
-      // Ignore transient reminder fetch failures
-    }
-  }, [session.token, onUnauthorized]);
+  const loadReminders = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const res = await fetchDebtReminders(session.token, onUnauthorized, signal);
+        if (signal?.aborted) return;
+        setReminders(res);
+        void maybeSendBrowserDebtNotification(res);
+      } catch {
+        // Ignore transient or aborted reminder fetch failures
+      }
+    },
+    [session.token, onUnauthorized],
+  );
 
   useEffect(() => {
-    void loadReminders();
+    const controller = new AbortController();
+    void loadReminders(controller.signal);
+    return () => controller.abort();
   }, [loadReminders, dataVersion]);
 
   const handleGoToChatWithPrompt = useCallback((prompt: string) => {

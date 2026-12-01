@@ -48,25 +48,56 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+const MAX_RECEIPT_AMOUNT_IDR = 9_000_000_000_000;
+
 /**
- * Parses Indonesian receipt numeric formats ("15.000", "15,000", "15.000,00", "Rp 15.000")
- * into an integer IDR amount.
+ * Parses Indonesian receipt numeric formats ("15.000", "15,000", "15.000,00", "15.000,50", "-10.000", "Rp 15.000")
+ * into an integer IDR amount. Preserves negative sign & handles fractional cents without 100x inflation.
  */
 export function parseIndonesianReceiptAmount(raw: unknown): number {
   if (typeof raw === 'number') {
-    return Number.isFinite(raw) ? Math.round(raw) : 0;
+    if (!Number.isFinite(raw)) return 0;
+    const rounded = Math.round(raw);
+    return Math.abs(rounded) <= MAX_RECEIPT_AMOUNT_IDR ? rounded : 0;
   }
   if (typeof raw !== 'string') return 0;
 
-  let cleaned = raw.trim().replace(/^rp\.?\s*/i, '').replace(/\s+/g, '');
+  let trimmed = raw.trim();
+  if (!trimmed) return 0;
+
+  const isNegative = /^-/.test(trimmed);
+  let cleaned = trimmed
+    .replace(/^[+-]\s*/, '')
+    .replace(/^rp\.?\s*/i, '')
+    .replace(/\s+/g, '');
   if (!cleaned) return 0;
+
+  // Handle decimal cents at end: "15.000,50" / "15000,50" -> round fractional rupiah instead of 100x inflation
+  const idDecimalMatch = cleaned.match(/^(\d+(?:\.\d{3})*),(\d{1,2})$/);
+  if (idDecimalMatch) {
+    const intPart = Number.parseInt(idDecimalMatch[1].replace(/\./g, ''), 10);
+    const fracPart = Number.parseFloat(`0.${idDecimalMatch[2]}`);
+    const val = Math.round(intPart + fracPart);
+    if (!Number.isFinite(val) || val > MAX_RECEIPT_AMOUNT_IDR) return 0;
+    return isNegative ? -val : val;
+  }
+
+  const enDecimalMatch = cleaned.match(/^(\d+(?:,\d{3})*)\.(\d{1,2})$/);
+  if (enDecimalMatch) {
+    const intPart = Number.parseInt(enDecimalMatch[1].replace(/,/g, ''), 10);
+    const fracPart = Number.parseFloat(`0.${enDecimalMatch[2]}`);
+    const val = Math.round(intPart + fracPart);
+    if (!Number.isFinite(val) || val > MAX_RECEIPT_AMOUNT_IDR) return 0;
+    return isNegative ? -val : val;
+  }
 
   cleaned = cleaned.replace(/[.,]00$/, '');
   const digitsOnly = cleaned.replace(/[.,]/g, '');
   if (!/^\d+$/.test(digitsOnly)) return 0;
 
   const parsed = Number.parseInt(digitsOnly, 10);
-  return Number.isFinite(parsed) ? parsed : 0;
+  if (!Number.isFinite(parsed) || parsed > MAX_RECEIPT_AMOUNT_IDR) return 0;
+  return isNegative ? -parsed : parsed;
 }
 
 const ReceiptOcrItemSchema = z.object({
@@ -132,11 +163,17 @@ export function reconcileReceiptOcrMath(
   toleranceRp: number = OCR_MATH_DISCREPANCY_TOLERANCE_RP
 ): ReceiptOcrMathWarning {
   const items = Array.isArray(ocr.items) ? ocr.items : [];
+  let lineItemMismatchWarning: string | undefined;
   const itemsSum = items.reduce((sum, it) => {
-    const lineTotal =
-      it.subtotal > 0
-        ? Math.round(it.subtotal)
-        : Math.round(Math.max(1, it.qty || 1) * Math.max(0, it.unit_price || 0));
+    const qty = Math.max(1, it.qty || 1);
+    const unit = Math.max(0, it.unit_price || 0);
+    const expectedLine = Math.round(qty * unit);
+    if (it.subtotal > 0 && unit > 0 && Math.abs(expectedLine - it.subtotal) > toleranceRp) {
+      lineItemMismatchWarning =
+        lineItemMismatchWarning ??
+        `Item "${it.name}" (${qty} × ${unit} = ${expectedLine}) berbeda dengan subtotal terbaca (${it.subtotal}).`;
+    }
+    const lineTotal = it.subtotal > 0 ? Math.round(it.subtotal) : expectedLine;
     return sum + Math.max(0, lineTotal);
   }, 0);
 
@@ -158,9 +195,13 @@ export function reconcileReceiptOcrMath(
 
   const baseSum = itemsSum > 0 ? itemsSum : referenceSubtotal;
   const computedTotal = Math.max(0, baseSum + tax + service - normalizedDiscount);
-  const discrepancy = Math.abs(computedTotal - ocrGrandTotal);
+  const discrepancy = baseSum > 0 ? Math.abs(computedTotal - ocrGrandTotal) : 0;
+  const combinedWarning =
+    discountWarning && lineItemMismatchWarning
+      ? `${discountWarning} ${lineItemMismatchWarning}`
+      : discountWarning ?? lineItemMismatchWarning;
   const hasDiscrepancy =
-    (items.length > 0 && discrepancy > toleranceRp) || Boolean(discountWarning);
+    (baseSum > 0 && discrepancy > toleranceRp) || Boolean(combinedWarning);
 
   return {
     hasDiscrepancy,
@@ -169,7 +210,7 @@ export function reconcileReceiptOcrMath(
     ocrGrandTotal,
     discrepancy,
     normalizedDiscount,
-    ...(discountWarning ? { discountWarning } : {}),
+    ...(combinedWarning ? { discountWarning: combinedWarning } : {}),
   };
 }
 
@@ -423,7 +464,7 @@ export async function analyzeReceiptImage(
     `OCR & ekstraksi terstruktur struk Indonesia. Hari ini (WIB): ${todayWib}.`,
     `Kategori (pilih slug): ${categoryList}.`,
     `Dompet: ${walletList}.`,
-    'Aturan: angka "15.000"/"15.000,00"=15000 integer IDR. total_amount=Grand Total akhir (setelah pajak/biaya layanan/diskon/ongkir), BUKAN subtotal/tunai/kembali. Ekstrak seluruh item penting (maks 20 item) beserta qty, unit_price, dan subtotal. Ekstrak tanggal (YYYY-MM-DD) & jam struk (HH:mm) jika terlihat, payment_method (misal QRIS/BCA/GoPay/Tunai), summary_text (ringkasan 1 kalimat akurat), dan raw_notes (info tambahan seperti promo/catatan/deskripsi gambar jika bukan struk). Caption user=prioritas tertinggi. Jika bukan struk, is_valid_receipt=false namun tetap isi summary_text & raw_notes singkat tentang isi gambar.',
+    'Aturan: angka "15.000"/"15.000,00"=15000 integer IDR. total_amount=Grand Total akhir (setelah pajak/biaya layanan/diskon/ongkir), BUKAN subtotal/tunai/kembali. Ekstrak seluruh item penting (maks 20 item) beserta qty, unit_price, dan subtotal. DILARANG KERAS mengarang item atau angka harga yang buram/terpotong; jika gambar bukan struk atau total pembayaran tidak terbaca jelas, wajib set is_valid_receipt=false dan confidence="low". Ekstrak tanggal (YYYY-MM-DD) & jam struk (HH:mm) jika terlihat, payment_method (misal QRIS/BCA/GoPay/Tunai), summary_text (ringkasan 1 kalimat akurat), dan raw_notes (info tambahan seperti promo/catatan/deskripsi gambar jika bukan struk). Caption user=prioritas tertinggi.',
     'Output WAJIB JSON valid tanpa markdown: {"is_valid_receipt":boolean,"rejection_reason":string,"merchant":string,"items":[{"name":string,"qty":number,"unit_price":number,"subtotal":number}],"subtotal":number,"tax_amount":number,"service_charge":number,"discount_amount":number,"total_amount":number,"transaction_date":"YYYY-MM-DD"|"" ,"receipt_time":"HH:mm"|"" ,"suggested_category":string,"detected_wallet":string,"payment_method":string,"summary_text":string,"raw_notes":string,"confidence":"high"|"medium"|"low"}.',
   ];
 
@@ -552,13 +593,13 @@ export async function analyzeReceiptImage(
     if (!response || !response.ok) {
       const status = response?.status ?? 500;
       console.error('[ai-vision] Non-200 response:', {
+        url,
         stage: 'vision',
         elapsedMs: aiMs,
         status,
-        url,
         model,
         attempt: attemptNumber,
-        body: errorBody,
+        body: errorBody.slice(0, 300),
       });
 
       return {
@@ -572,11 +613,15 @@ export async function analyzeReceiptImage(
     try {
       const body = (await response.json()) as {
         candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         }>;
       };
 
-      const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text;
+      const candidateParts = body.candidates?.[0]?.content?.parts ?? [];
+      const nonThoughtText =
+        candidateParts.find((p) => typeof p?.text === 'string' && !p.thought)?.text ??
+        candidateParts.find((p) => typeof p?.text === 'string')?.text;
+      const rawText = nonThoughtText;
       if (!rawText) {
         return {
           ok: false,
@@ -1016,11 +1061,15 @@ export async function mapSplitInstructions(
     try {
       const body = (await response.json()) as {
         candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         }>;
       };
 
-      const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text;
+      const candidateParts = body.candidates?.[0]?.content?.parts ?? [];
+      const nonThoughtText =
+        candidateParts.find((p) => typeof p?.text === 'string' && !p.thought)?.text ??
+        candidateParts.find((p) => typeof p?.text === 'string')?.text;
+      const rawText = nonThoughtText;
       if (!rawText) {
         return {
           ok: false,

@@ -132,9 +132,9 @@ export function DashboardTab({
     isBalanceHidden,
     toggleBalanceHidden,
   } = useFinancialData();
-  const currentWibMonth = useMemo(() => getCurrentWibMonth(), []);
+  const currentWibMonth = getCurrentWibMonth();
 
-  const [month, setMonth] = useState<string>(currentWibMonth);
+  const [month, setMonth] = useState<string>(() => currentWibMonth);
   const [trendMode, setTrendMode] = useState<DashboardTrendMode>("6m");
   const [isPickerOpen, setIsPickerOpen] = useState<boolean>(false);
   const [isAuditSheetOpen, setIsAuditSheetOpen] = useState<boolean>(false);
@@ -365,7 +365,7 @@ export function DashboardTab({
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             <div className="flex min-w-0 items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{errorMsg}</span>
+              <span className="whitespace-pre-line break-words">{errorMsg}</span>
             </div>
             <button
               type="button"
@@ -849,7 +849,7 @@ export function DashboardTab({
                                 </span>
                               )}
                               <span className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
-                                {b.percentage.toFixed(0)}%
+                                {Number.isFinite(b.percentage) ? b.percentage.toFixed(0) : "0"}%
                               </span>
                             </div>
                           </div>

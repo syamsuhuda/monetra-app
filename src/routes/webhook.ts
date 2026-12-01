@@ -1,7 +1,12 @@
 import { Hono } from 'hono';
-import { verifyMetaSignature } from '../lib/crypto';
+import { timingSafeEqualStrings, verifyMetaSignature } from '../lib/crypto';
 import { createSupabaseAdmin } from '../lib/supabase';
+import { formatReplyForWhatsApp } from '../lib/whatsappFormatter';
 import { BotOrchestrator } from '../services/botOrchestrator';
+import {
+  computeSha256Hex,
+  executeIdempotent,
+} from '../services/idempotencyService';
 import { TransactionService } from '../services/transactionService';
 import {
   WhatsAppService,
@@ -38,7 +43,7 @@ webhookRoutes.get('/webhook/whatsapp', (c) => {
     mode === 'subscribe' &&
     token &&
     c.env.META_VERIFY_TOKEN &&
-    token === c.env.META_VERIFY_TOKEN &&
+    timingSafeEqualStrings(token, c.env.META_VERIFY_TOKEN) &&
     challenge
   ) {
     return c.text(challenge, 200);
@@ -127,27 +132,47 @@ async function handleInboundMessages(
           return;
         }
 
-        if (msg.kind === 'unsupported') {
-          await waService.sendTextMessage(
-            msg.from,
-            formatUnsupportedMessageReply()
-          );
-          return;
-        }
+        const idemKey = `wa_meta:${msg.waMessageId}`.slice(0, 128);
+        const requestHash = await computeSha256Hex(
+          JSON.stringify({ waMessageId: msg.waMessageId, from: msg.from, kind: msg.kind })
+        );
+        await executeIdempotent({
+          supabase,
+          userId: user.id,
+          key: idemKey,
+          endpoint: 'POST /api/v1/webhook/whatsapp',
+          requestHash,
+          staleSeconds: 120,
+          execute: async () => {
+            if (msg.kind === 'unsupported') {
+              await waService.sendTextMessage(
+                msg.from,
+                formatUnsupportedMessageReply()
+              );
+              return { status: 200, body: { ok: true, kind: 'unsupported' } };
+            }
 
-        const result = await orchestrator.processMessage({
-          user,
-          text: msg.text,
-          source: 'whatsapp',
-          externalMessageId: msg.waMessageId,
-          timeZone,
+            const result = await orchestrator.processMessage({
+              user,
+              text: msg.text,
+              source: 'whatsapp',
+              externalMessageId: msg.waMessageId,
+              timeZone,
+            });
+
+            if (result.kind === 'duplicate') {
+              return { status: 200, body: { ok: true, kind: 'duplicate' } };
+            }
+
+            const waText = formatReplyForWhatsApp(result.text);
+            await waService.sendTextMessage(msg.from, waText);
+
+            if (result.aiUnavailable) {
+              return { status: 503, body: { ok: false, retryable: true } };
+            }
+            return { status: 200, body: { ok: true } };
+          },
         });
-
-        if (result.kind === 'duplicate') {
-          return;
-        }
-
-        await waService.sendTextMessage(msg.from, result.text);
       } catch (err) {
         const errCode = err instanceof Error ? err.message : 'Unknown error';
         console.error('[webhook] Processing failed:', errCode);

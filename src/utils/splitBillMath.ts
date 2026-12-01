@@ -191,7 +191,11 @@ export function buildSplitBillSharePayloadFromDraft(params: {
           weightSum > 0 ? weights : rawPeople.map(() => 1)
         );
 
-  const delta = Math.round(extraAmount ?? split.extra_delta ?? 0);
+  const delta = Math.round(
+    extraAmount !== undefined && extraAmount !== null && extraAmount !== 0
+      ? extraAmount
+      : (split.extra_delta ?? extraAmount ?? 0)
+  );
   const taxAndService = delta > 0 ? delta : 0;
   const discountAmount = delta < 0 ? Math.abs(delta) : 0;
 

@@ -349,8 +349,7 @@ export class TransactionService {
       const rpcUnavailable =
         error.code === 'PGRST202' ||
         error.code === '42883' ||
-        /record_transactions_batch/i.test(errText) ||
-        /unknown rpc|not found|unimplemented/i.test(errText);
+        /could not find the function|unknown rpc|unimplemented/i.test(errText);
 
       if (!rpcUnavailable) {
         throw new Error(
@@ -513,6 +512,9 @@ export class TransactionService {
     );
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'edit');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase update_transaction_wallet failed: ${error.code ?? 'ERR'}`
       );
@@ -915,7 +917,7 @@ export class TransactionService {
   queryFinancialData(
     userId: string,
     params: {
-      period?: 'today' | 'this_week' | 'this_month' | 'last_month' | 'custom';
+      period?: 'today' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'custom';
       start_date?: string;
       end_date?: string;
       category_name?: string;

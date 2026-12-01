@@ -197,36 +197,45 @@ export function ExportCsvSheet({
 
   const handleDownloadCsv = async () => {
     if (isBusy) return;
+    if (periodMode === "custom") {
+      if (!customFrom || !customTo) {
+        setFeedback({
+          kind: "error",
+          text: "Pilih tanggal mulai dan tanggal akhir terlebih dahulu.",
+        });
+        return;
+      }
+      if (customFrom > customTo) {
+        setFeedback({
+          kind: "error",
+          text: "Tanggal mulai tidak boleh lebih besar dari tanggal akhir.",
+        });
+        return;
+      }
+    }
     setActiveAction("csv");
     setFeedback(null);
     try {
-      const csvScope = periodMode === "month" ? "monthly" : "yearly";
-      const csvPeriod =
+      const csvParams =
         periodMode === "month"
-          ? monthString
+          ? { scope: "monthly" as const, period: monthString, delimiter }
           : periodMode === "custom"
-            ? customFrom.slice(0, 4) || String(currentWib.year)
-            : String(currentWib.year);
+            ? { scope: "custom" as const, from: customFrom, to: customTo, delimiter }
+            : { scope: "all" as const, delimiter };
 
-      const res = await downloadCsvReport(
-        token,
-        {
-          scope: csvScope,
-          period: csvPeriod,
-          delimiter,
-        },
-        onUnauthorized,
-      );
+      const res = await downloadCsvReport(token, csvParams, onUnauthorized);
       const label =
-        csvScope === "monthly"
+        periodMode === "month"
           ? `${MONTHS_FULL_ID[selectedMonth - 1]} ${selectedYear}`
-          : `Tahun ${csvPeriod}`;
+          : periodMode === "custom"
+            ? `${customFrom} s.d. ${customTo}`
+            : "Semua Riwayat";
       setFeedback({
         kind: "success",
         text:
           res.count > 0
-            ? `CSV Transaksi ${label} berhasil diunduh! (${res.count} catatan)`
-            : `CSV Transaksi ${label} berhasil diunduh! (Belum ada catatan pada periode ini)`,
+            ? `CSV Transaksi (${label}) berhasil diunduh! (${res.count} catatan)`
+            : `CSV Transaksi (${label}) berhasil diunduh! (Belum ada catatan pada periode ini)`,
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;

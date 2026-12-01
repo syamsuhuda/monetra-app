@@ -350,11 +350,7 @@ export class BotOrchestrator {
 
       if (agentRes.transientUnavailable) {
         aiTransientUnavailable = true;
-      } else if (
-        agentRes.executionError ||
-        agentRes.reason === 'exception' ||
-        agentRes.reason === 'max_iterations'
-      ) {
+      } else if (agentRes.reason !== 'missing_api_key') {
         aiExecutionError = true;
       }
     }
@@ -446,7 +442,33 @@ export class BotOrchestrator {
     ).length;
 
     if (lines.length > 1 && (hasNewline || amountSegmentCount >= 2)) {
-      return this.processBatchLines(lines, input);
+      const batchRes = await this.processBatchLines(lines, input);
+      if (
+        batchRes.kind === 'reply' &&
+        batchRes.event.type === 'batch_recorded' &&
+        batchRes.event.items.length === 0
+      ) {
+        if (aiTransientUnavailable) {
+          const escaped = escapeHtml(AI_UPSTREAM_BUSY_MESSAGE);
+          return {
+            ...batchRes,
+            text: AI_UPSTREAM_BUSY_MESSAGE,
+            htmlText: escaped,
+            aiUnavailable: true,
+            event: { type: 'agent_reply', htmlText: escaped },
+          };
+        }
+        if (aiExecutionError || detectTransactionCorrectionIntent(trimmedText)) {
+          const escaped = escapeHtml(AI_EXECUTION_ERROR_MESSAGE);
+          return {
+            ...batchRes,
+            text: AI_EXECUTION_ERROR_MESSAGE,
+            htmlText: escaped,
+            event: { type: 'agent_reply', htmlText: escaped },
+          };
+        }
+      }
+      return batchRes;
     }
 
     // Also support leading-amount single transactions like "74 ribu esteh" in local fallback
@@ -462,20 +484,24 @@ export class BotOrchestrator {
     const singleRes = await this.processSingleLine(targetLine, input);
     if (singleRes.kind === 'reply' && singleRes.event.type === 'parse_error') {
       if (aiTransientUnavailable) {
+        const escaped = escapeHtml(AI_UPSTREAM_BUSY_MESSAGE);
         return {
           ...singleRes,
           text: AI_UPSTREAM_BUSY_MESSAGE,
+          htmlText: escaped,
           aiUnavailable: true,
+          event: { type: 'agent_reply', htmlText: escaped },
         };
       }
       if (aiExecutionError || detectTransactionCorrectionIntent(trimmedText)) {
+        const escaped = escapeHtml(AI_EXECUTION_ERROR_MESSAGE);
         return {
           ...singleRes,
           text: AI_EXECUTION_ERROR_MESSAGE,
-          htmlText: escapeHtml(AI_EXECUTION_ERROR_MESSAGE),
+          htmlText: escaped,
           event: {
             type: 'agent_reply',
-            htmlText: escapeHtml(AI_EXECUTION_ERROR_MESSAGE),
+            htmlText: escaped,
           },
         };
       }
@@ -778,22 +804,21 @@ export class BotOrchestrator {
         const w = walletsById.get(failedId)!;
         const init = initialMap.get(failedId) ?? 0;
         const shortfall = Math.abs(minRunningMap.get(failedId)!);
-        const msg = formatInsufficientBalanceText(
-          {
-            walletName: w.name,
-            currentBalance: Math.max(0, init),
-            requiredAmount: Math.max(0, init) + shortfall,
-            shortfall,
-            operation: 'batch',
-          },
-          'whatsapp'
-        );
+        const balDetails = {
+          walletName: w.name,
+          currentBalance: Math.max(0, init),
+          requiredAmount: Math.max(0, init) + shortfall,
+          shortfall,
+          operation: 'batch' as const,
+        };
+        const msg = formatInsufficientBalanceText(balDetails, 'markdown');
+        const htmlMsg = formatInsufficientBalanceText(balDetails, 'html');
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
     }
@@ -864,10 +889,18 @@ export class BotOrchestrator {
           });
         }
       } catch (err) {
+        const safeReason =
+          err instanceof InsufficientBalanceError
+            ? err.details.walletName
+              ? `Saldo ${err.details.walletName} tidak cukup (kurang ${formatRupiah(err.details.shortfall)})`
+              : 'Saldo dompet tidak mencukupi'
+            : err instanceof WalletArchivedError || err instanceof NegativeTargetBalanceError
+              ? err.message
+              : 'Gagal memproses baris transaksi';
         errors.push({
           lineNumber,
           rawLine: lineText,
-          reason: err instanceof Error ? err.message : 'Gagal memproses baris',
+          reason: safeReason,
         });
       }
     }
@@ -1014,22 +1047,21 @@ export class BotOrchestrator {
 
       const requiredTotal = parsed.amount + parsed.adminFee;
       if (fromWallet.current_balance < requiredTotal) {
-        const msg = formatInsufficientBalanceText(
-          {
-            walletName: fromWallet.name,
-            currentBalance: fromWallet.current_balance,
-            requiredAmount: requiredTotal,
-            shortfall: requiredTotal - Math.max(0, fromWallet.current_balance),
-            operation: 'transfer',
-          },
-          'whatsapp'
-        );
+        const balDetails = {
+          walletName: fromWallet.name,
+          currentBalance: fromWallet.current_balance,
+          requiredAmount: requiredTotal,
+          shortfall: requiredTotal - Math.max(0, fromWallet.current_balance),
+          operation: 'transfer' as const,
+        };
+        const msg = formatInsufficientBalanceText(balDetails, 'markdown');
+        const htmlMsg = formatInsufficientBalanceText(balDetails, 'html');
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
 
@@ -1050,13 +1082,14 @@ export class BotOrchestrator {
         });
       } catch (err) {
         if (err instanceof InsufficientBalanceError) {
-          const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+          const msg = formatInsufficientBalanceText(err.details, 'markdown');
+          const htmlMsg = formatInsufficientBalanceText(err.details, 'html');
           return {
             kind: 'reply',
             text: msg,
-            htmlText: msg,
+            htmlText: htmlMsg,
             transactionRecorded: false,
-            event: { type: 'agent_reply', htmlText: msg },
+            event: { type: 'agent_reply', htmlText: htmlMsg },
           };
         }
         throw err;
@@ -1072,7 +1105,7 @@ export class BotOrchestrator {
 
       return {
         kind: 'reply',
-        text: formatTransferReply(transferResult, timeZone),
+        text: formatTransferReply(transferResult, timeZone, occurredAt),
         transactionRecorded: false,
         event: {
           type: 'transfer_recorded',
@@ -1203,22 +1236,21 @@ export class BotOrchestrator {
       }
 
       if (fromWallet.current_balance < ambTransfer.amount) {
-        const msg = formatInsufficientBalanceText(
-          {
-            walletName: fromWallet.name,
-            currentBalance: fromWallet.current_balance,
-            requiredAmount: ambTransfer.amount,
-            shortfall: ambTransfer.amount - Math.max(0, fromWallet.current_balance),
-            operation: 'transfer',
-          },
-          'whatsapp'
-        );
+        const balDetails = {
+          walletName: fromWallet.name,
+          currentBalance: fromWallet.current_balance,
+          requiredAmount: ambTransfer.amount,
+          shortfall: ambTransfer.amount - Math.max(0, fromWallet.current_balance),
+          operation: 'transfer' as const,
+        };
+        const msg = formatInsufficientBalanceText(balDetails, 'markdown');
+        const htmlMsg = formatInsufficientBalanceText(balDetails, 'html');
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
 
@@ -1238,13 +1270,14 @@ export class BotOrchestrator {
         });
       } catch (err) {
         if (err instanceof InsufficientBalanceError) {
-          const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+          const msg = formatInsufficientBalanceText(err.details, 'markdown');
+          const htmlMsg = formatInsufficientBalanceText(err.details, 'html');
           return {
             kind: 'reply',
             text: msg,
-            htmlText: msg,
+            htmlText: htmlMsg,
             transactionRecorded: false,
-            event: { type: 'agent_reply', htmlText: msg },
+            event: { type: 'agent_reply', htmlText: htmlMsg },
           };
         }
         throw err;
@@ -1344,22 +1377,21 @@ export class BotOrchestrator {
     }
 
     if (parsed.type === 'expense' && wallet.current_balance < parsed.amount) {
-      const msg = formatInsufficientBalanceText(
-        {
-          walletName: wallet.name,
-          currentBalance: wallet.current_balance,
-          requiredAmount: parsed.amount,
-          shortfall: parsed.amount - Math.max(0, wallet.current_balance),
-          operation: 'outflow',
-        },
-        'whatsapp'
-      );
+      const balDetails = {
+        walletName: wallet.name,
+        currentBalance: wallet.current_balance,
+        requiredAmount: parsed.amount,
+        shortfall: parsed.amount - Math.max(0, wallet.current_balance),
+        operation: 'outflow' as const,
+      };
+      const msg = formatInsufficientBalanceText(balDetails, 'markdown');
+      const htmlMsg = formatInsufficientBalanceText(balDetails, 'html');
       return {
         kind: 'reply',
         text: msg,
-        htmlText: msg,
+        htmlText: htmlMsg,
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: msg },
+        event: { type: 'agent_reply', htmlText: htmlMsg },
       };
     }
 
@@ -1395,23 +1427,25 @@ export class BotOrchestrator {
       });
     } catch (err) {
       if (err instanceof InsufficientBalanceError) {
-        const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+        const msg = formatInsufficientBalanceText(err.details, 'markdown');
+        const htmlMsg = formatInsufficientBalanceText(err.details, 'html');
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
       if (err instanceof WalletArchivedError) {
         const msg = `⚠️ ${err.message}`;
+        const htmlMsg = escapeHtml(msg);
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
       throw err;
@@ -1549,23 +1583,25 @@ export class BotOrchestrator {
         });
       } catch (err) {
         if (err instanceof InsufficientBalanceError) {
-          const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+          const msg = formatInsufficientBalanceText(err.details, 'markdown');
+          const htmlMsg = formatInsufficientBalanceText(err.details, 'html');
           return {
             kind: 'reply',
             text: msg,
-            htmlText: msg,
+            htmlText: htmlMsg,
             transactionRecorded: false,
-            event: { type: 'agent_reply', htmlText: msg },
+            event: { type: 'agent_reply', htmlText: htmlMsg },
           };
         }
         if (err instanceof WalletArchivedError) {
           const msg = `⚠️ ${err.message}`;
+          const htmlMsg = escapeHtml(msg);
           return {
             kind: 'reply',
             text: msg,
-            htmlText: msg,
+            htmlText: htmlMsg,
             transactionRecorded: false,
-            event: { type: 'agent_reply', htmlText: msg },
+            event: { type: 'agent_reply', htmlText: htmlMsg },
           };
         }
         if (!allowLegacyReceivableFallback) {
@@ -1590,19 +1626,27 @@ export class BotOrchestrator {
 
       const lines = [
         dirTitle,
-        `• Nama: *${debtResult.counterpartyName}*`,
-        `• Nominal Dibayar: *${sign}${formatRupiah(debtResult.paidAmount)}*`,
-        `• Dompet: ${debtResult.walletName} (Saldo terbaru: *${formatRupiah(debtResult.updatedWalletBalance)}*)`,
-        `• Sisa Pinjaman: *${formatRupiah(debtResult.remainingTotalAfter)}*`,
+        `• Nama: **${debtResult.counterpartyName}**`,
+        `• Nominal Dibayar: **${sign}${formatRupiah(debtResult.paidAmount)}**`,
+        `• Dompet: ${debtResult.walletName} (Saldo terbaru: **${formatRupiah(debtResult.updatedWalletBalance)}**)`,
+        `• Sisa Pinjaman: **${formatRupiah(debtResult.remainingTotalAfter)}**`,
         `• Status: ${statusLabel}`,
       ];
       const text = lines.join('\n');
+      const htmlText = [
+        `<b>${escapeHtml(dirTitle)}</b>`,
+        `• Nama: <b>${escapeHtml(debtResult.counterpartyName)}</b>`,
+        `• Nominal Dibayar: <b>${escapeHtml(`${sign}${formatRupiah(debtResult.paidAmount)}`)}</b>`,
+        `• Dompet: ${escapeHtml(debtResult.walletName)} (Saldo terbaru: <b>${escapeHtml(formatRupiah(debtResult.updatedWalletBalance))}</b>)`,
+        `• Sisa Pinjaman: <b>${escapeHtml(formatRupiah(debtResult.remainingTotalAfter))}</b>`,
+        `• Status: ${escapeHtml(statusLabel)}`,
+      ].join('\n');
       return {
         kind: 'reply',
         text,
-        htmlText: text.replace(/\*/g, ''),
+        htmlText,
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: text.replace(/\*/g, '') },
+        event: { type: 'agent_reply', htmlText },
       };
     }
 
@@ -1648,12 +1692,13 @@ export class BotOrchestrator {
         ? debtResult.message
         : `Tidak ditemukan pinjaman aktif atas nama "${counterpartyQuery}".`;
 
+    const htmlFail = escapeHtml(`⚠️ ${failMsg}`);
     return {
       kind: 'reply',
       text: `⚠️ ${failMsg}`,
-      htmlText: `⚠️ ${failMsg}`,
+      htmlText: htmlFail,
       transactionRecorded: false,
-      event: { type: 'agent_reply', htmlText: `⚠️ ${failMsg}` },
+      event: { type: 'agent_reply', htmlText: htmlFail },
     };
   }
 
@@ -1692,23 +1737,25 @@ export class BotOrchestrator {
           };
         } catch (err) {
           if (err instanceof InsufficientBalanceError) {
-            const msg = formatInsufficientBalanceText(err.details, 'whatsapp');
+            const msg = formatInsufficientBalanceText(err.details, 'markdown');
+            const htmlMsg = formatInsufficientBalanceText(err.details, 'html');
             return {
               kind: 'reply',
               text: msg,
-              htmlText: msg,
+              htmlText: htmlMsg,
               transactionRecorded: false,
-              event: { type: 'agent_reply', htmlText: msg },
+              event: { type: 'agent_reply', htmlText: htmlMsg },
             };
           }
           if (err instanceof WalletArchivedError) {
             const msg = `⚠️ ${err.message}`;
+            const htmlMsg = escapeHtml(msg);
             return {
               kind: 'reply',
               text: msg,
-              htmlText: msg,
+              htmlText: htmlMsg,
               transactionRecorded: false,
-              event: { type: 'agent_reply', htmlText: msg },
+              event: { type: 'agent_reply', htmlText: htmlMsg },
             };
           }
           throw err;
@@ -1792,8 +1839,11 @@ export class BotOrchestrator {
                 dueDate: d.dueDate,
                 note: d.note,
               }));
-          } catch {
-            // Fail-open to legacy receivables if debts table is unavailable
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : '';
+            if (!/does not exist|relation .*debts/i.test(errMsg)) {
+              throw err;
+            }
           }
         }
 
@@ -1917,12 +1967,13 @@ export class BotOrchestrator {
     for (const target of targets) {
       if (!Number.isFinite(target.targetBalance) || Math.round(target.targetBalance) < 0) {
         const msg = `⚠️ Saldo dompet ${target.wallet.name} tidak boleh negatif (minimal Rp0).`;
+        const htmlMsg = escapeHtml(msg);
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
     }
@@ -1937,12 +1988,13 @@ export class BotOrchestrator {
     } catch (err) {
       if (err instanceof NegativeTargetBalanceError) {
         const msg = `⚠️ ${err.message}`;
+        const htmlMsg = escapeHtml(msg);
         return {
           kind: 'reply',
           text: msg,
-          htmlText: msg,
+          htmlText: htmlMsg,
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: msg },
+          event: { type: 'agent_reply', htmlText: htmlMsg },
         };
       }
       throw err;
@@ -2028,9 +2080,9 @@ export class BotOrchestrator {
         return {
           kind: 'reply',
           text,
-          htmlText: text,
+          htmlText: escapeHtml(text),
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: text },
+          event: { type: 'agent_reply', htmlText: escapeHtml(text) },
         };
       }
 
@@ -2045,9 +2097,9 @@ export class BotOrchestrator {
         return {
           kind: 'reply',
           text,
-          htmlText: text,
+          htmlText: escapeHtml(text),
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: text },
+          event: { type: 'agent_reply', htmlText: escapeHtml(text) },
         };
       }
 
@@ -2061,9 +2113,9 @@ export class BotOrchestrator {
       return {
         kind: 'reply',
         text,
-        htmlText: text,
+        htmlText: escapeHtml(text),
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: text },
+        event: { type: 'agent_reply', htmlText: escapeHtml(text) },
       };
     }
 
@@ -2090,9 +2142,9 @@ export class BotOrchestrator {
       return {
         kind: 'reply',
         text,
-        htmlText: text,
+        htmlText: escapeHtml(text),
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: text },
+        event: { type: 'agent_reply', htmlText: escapeHtml(text) },
       };
     }
 
@@ -2110,9 +2162,9 @@ export class BotOrchestrator {
     return {
       kind: 'reply',
       text,
-      htmlText: text,
+      htmlText: escapeHtml(text),
       transactionRecorded: false,
-      event: { type: 'agent_reply', htmlText: text },
+      event: { type: 'agent_reply', htmlText: escapeHtml(text) },
     };
   }
 }

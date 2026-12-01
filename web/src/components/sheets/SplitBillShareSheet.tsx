@@ -45,7 +45,8 @@ interface SplitBillShareSheetProps {
  */
 function renderWhatsAppInline(line: string): ReactNode {
   const parts: ReactNode[] = [];
-  const tokenRegex = /(\*[^*\n]+\*|_[^_\n]+_)/g;
+  const tokenRegex =
+    /((?<!\w)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\w)|(?<!\w)_(?!\s)[^_\n]+?(?<!\s)_(?!\w))/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   let keyIdx = 0;

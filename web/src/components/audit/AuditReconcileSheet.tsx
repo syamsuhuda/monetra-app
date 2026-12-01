@@ -86,26 +86,22 @@ function formatWibDateTimeShort(iso: string): string {
 }
 
 /**
- * Formats user numeric input with Indonesian thousands separator while preserving optional leading '-'.
+ * Formats user non-negative numeric input with Indonesian thousands separator.
  */
 export function formatThousandsInput(raw: string): string {
-  const trimmed = raw.trim();
-  const isNeg = trimmed.startsWith("-");
-  const digits = trimmed.replace(/[^\d]/g, "");
-  if (!digits) return isNeg ? "-" : "";
-  const formatted = Number(digits).toLocaleString("id-ID");
-  return isNeg ? `-${formatted}` : formatted;
+  const digits = raw.trim().replace(/[^\d]/g, "");
+  if (!digits) return "";
+  return Number(digits).toLocaleString("id-ID");
 }
 
 export function parseThousandsInput(formatted: string): number | null {
   const trimmed = formatted.trim();
-  if (!trimmed || trimmed === "-") return null;
-  const isNeg = trimmed.startsWith("-");
+  if (!trimmed || trimmed.startsWith("-")) return null;
   const digits = trimmed.replace(/[^\d]/g, "");
   if (!digits) return null;
   const num = Number.parseInt(digits, 10);
-  if (!Number.isFinite(num)) return null;
-  return isNeg ? -num : num;
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
 }
 
 function isAbortError(err: unknown): boolean {
@@ -181,6 +177,11 @@ export function AuditReconcileSheet({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+    } else {
+      setDrafts({});
+      setGlobalError(null);
+      overviewAbortRef.current?.abort();
+      healthAbortRef.current?.abort();
     }
   }, [isOpen, initialTab]);
 
@@ -309,6 +310,12 @@ export function AuditReconcileSheet({
   ) => {
     const draft = getDraft(wallet);
     if (draft.submitting) return;
+    if (!Number.isFinite(actualBalance) || actualBalance < 0) {
+      patchDraft(wallet, {
+        error: "Saldo dompet tidak boleh negatif (minimal Rp0).",
+      });
+      return;
+    }
 
     patchDraft(wallet, { submitting: true, error: null, doneMessage: null });
 
@@ -483,7 +490,7 @@ export function AuditReconcileSheet({
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
               <div className="flex min-w-0 items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{globalError}</span>
+                <span className="whitespace-pre-line break-words">{globalError}</span>
               </div>
               <button
                 type="button"
@@ -680,34 +687,45 @@ export function AuditReconcileSheet({
                                       </p>
                                     ) : (
                                       wallet.recentTransactionsSinceCheckpoint.map(
-                                        (tx) => (
-                                          <div
-                                            key={tx.id}
-                                            className="flex items-center justify-between gap-2 text-[11px]"
-                                          >
-                                            <div className="min-w-0">
-                                              <div className="truncate font-semibold text-slate-800 dark:text-slate-200">
-                                                {tx.description}
-                                              </div>
-                                              <div className="text-[10px] text-slate-400">
-                                                {formatWibDateTimeShort(
-                                                  tx.transactionDate,
-                                                )}{" "}
-                                                · {tx.categoryName}
-                                              </div>
-                                            </div>
-                                            <span
-                                              className={`shrink-0 font-bold tabular-nums ${
-                                                tx.type === "income"
-                                                  ? "text-emerald-600 dark:text-emerald-400"
-                                                  : "text-rose-600 dark:text-rose-400"
-                                              }`}
+                                        (tx) => {
+                                          const signedDelta =
+                                            typeof tx.signedDelta === "number"
+                                              ? tx.signedDelta
+                                              : tx.type === "income"
+                                                ? tx.amount
+                                                : -tx.amount;
+                                          const isPositive = signedDelta >= 0;
+                                          return (
+                                            <div
+                                              key={tx.id}
+                                              className="flex items-center justify-between gap-2 text-[11px]"
                                             >
-                                              {tx.type === "income" ? "+" : "-"}
-                                              {formatRupiah(tx.amount)}
-                                            </span>
-                                          </div>
-                                        ),
+                                              <div className="min-w-0">
+                                                <div className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                                                  {tx.description}
+                                                </div>
+                                                <div className="text-[10px] text-slate-400">
+                                                  {formatWibDateTimeShort(
+                                                    tx.transactionDate,
+                                                  )}{" "}
+                                                  · {tx.categoryName}
+                                                </div>
+                                              </div>
+                                              <span
+                                                className={`shrink-0 font-bold tabular-nums ${
+                                                  isPositive
+                                                    ? "text-emerald-600 dark:text-emerald-400"
+                                                    : "text-rose-600 dark:text-rose-400"
+                                                }`}
+                                              >
+                                                {isPositive ? "+" : "-"}
+                                                {formatRupiah(
+                                                  Math.abs(signedDelta),
+                                                )}
+                                              </span>
+                                            </div>
+                                          );
+                                        },
                                       )
                                     )}
                                   </div>
@@ -842,7 +860,7 @@ export function AuditReconcileSheet({
                       )}
 
                       {draft.error && (
-                        <div className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                        <div className="mt-2 whitespace-pre-line break-words rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
                           {draft.error}
                         </div>
                       )}

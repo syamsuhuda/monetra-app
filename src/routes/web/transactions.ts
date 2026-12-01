@@ -318,7 +318,7 @@ webTransactionRoutes.post('/transactions', async (c) => {
             description: transferDesc,
             source: 'web',
             externalMessageId: idempCheck.key
-              ? `web_trf_${idempCheck.key}`
+              ? `web_trf_${idempCheck.key}`.slice(0, 120)
               : `web_trf_${crypto.randomUUID()}`,
             transactionDate: parsed.data.transactionDate ?? null,
           });
@@ -409,7 +409,7 @@ webTransactionRoutes.post('/transactions', async (c) => {
           description: parsed.data.description,
           source: 'web',
           externalMessageId: idempCheck.key
-            ? `web_tx_${idempCheck.key}`
+            ? `web_tx_${idempCheck.key}`.slice(0, 128)
             : `web_tx_${crypto.randomUUID()}`,
           transactionDate: parsed.data.transactionDate ?? null,
         });

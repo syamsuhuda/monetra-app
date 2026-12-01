@@ -318,6 +318,11 @@ export async function processWebReceiptUpload(
         ocrWarnings.push(mathWarning.discountWarning);
       }
     }
+    if (ocr.confidence === 'low') {
+      ocrWarnings.push(
+        'Kualitas foto struk kurang jelas (confidence rendah). Mohon periksa item dan nominal sebelum menyimpan.'
+      );
+    }
     if (!ocr.is_valid_receipt || ocr.total_amount <= 0) {
       const invalidMsg =
         '⚠️ Gambar ini sepertinya bukan struk atau total pembayaran tidak terbaca jelas, Bos. Coba foto lebih terang atau catat manual.';
@@ -360,6 +365,7 @@ export async function processWebReceiptUpload(
     const extraVal = subtotalVal ? ocr.total_amount - subtotalVal : 0;
 
     let splitResult = null;
+    let splitClarificationError: string | null = null;
     let initialStatus: PendingReceiptRecord['status'] = 'pending';
     if (caption && hasSplitCaptionIntent(caption)) {
       const mapped = await mapSplitInstructions(
@@ -369,20 +375,28 @@ export async function processWebReceiptUpload(
         caption
       );
       if (mapped.ok) {
-        splitResult = calculateSplitBill({
-          merchant: ocr.merchant.trim() || 'Struk Belanja',
-          items: items.map((it) => ({
-            name: it.name,
-            qty: it.qty,
-            unit_price: it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
-            subtotal: it.subtotal,
-          })),
-          grand_total: ocr.total_amount,
-          mode: mapped.mapping.mode,
-          equal_count: mapped.mapping.equal_count,
-          people: mapped.mapping.people,
-        });
-        initialStatus = 'split_ready';
+        try {
+          splitResult = calculateSplitBill({
+            merchant: ocr.merchant.trim() || 'Struk Belanja',
+            items: items.map((it) => ({
+              name: it.name,
+              qty: it.qty,
+              unit_price: it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
+              subtotal: it.subtotal,
+            })),
+            grand_total: ocr.total_amount,
+            mode: mapped.mapping.mode,
+            equal_count: mapped.mapping.equal_count,
+            people: mapped.mapping.people,
+          });
+          initialStatus = 'split_ready';
+        } catch (splitErr) {
+          splitClarificationError =
+            splitErr instanceof Error
+              ? splitErr.message
+              : 'Instruksi split bill perlu dilengkapi agar semua item terbagi pas.';
+          initialStatus = 'awaiting_split';
+        }
       }
     }
 
@@ -421,6 +435,25 @@ export async function processWebReceiptUpload(
       .filter(Boolean)
       .join(', ');
 
+    const mathWarningLines = mathWarning.hasDiscrepancy
+      ? [
+          '',
+          `⚠️ Peringatan Selisih Hitung Struk:`,
+          `• Total Hitungan Item (+ pajak/servis - diskon): ${formatRupiah(mathWarning.computedTotal)}`,
+          `• Total Terbaca di Struk: ${formatRupiah(mathWarning.ocrGrandTotal)}`,
+          `• Selisih: ${formatRupiah(mathWarning.discrepancy)}`,
+          ...(mathWarning.discountWarning ? [`• Catatan Diskon: ${mathWarning.discountWarning}`] : []),
+          `Mohon cek nominal yang benar sebelum menekan Simpan ya, Bos.`,
+        ]
+      : [];
+    const lowConfidenceLines =
+      ocr.confidence === 'low'
+        ? [
+            '',
+            '⚠️ Kualitas foto struk kurang jelas (confidence rendah). Periksa ulang item dan total nominal sebelum menyimpan.',
+          ]
+        : [];
+
     if (initialStatus === 'split_ready' && splitResult) {
       const lines = [
         `✂️ Hasil Split Bill — ${draft.merchant}`,
@@ -428,6 +461,8 @@ export async function processWebReceiptUpload(
         ...splitResult.people.map(
           (p) => `• ${p.name}: ${formatRupiah(p.final_amount)} (${p.items_summary})`
         ),
+        ...mathWarningLines,
+        ...lowConfidenceLines,
       ];
       const summaryText = lines.join('\n');
       const splitBillPayload = buildSplitBillSharePayloadFromDraft({
@@ -456,7 +491,8 @@ export async function processWebReceiptUpload(
                 { label: '❌ Batal', action: 'receipt_cancel', payload: draft.id },
               ],
               modelMessageId,
-              splitBillPayload
+              splitBillPayload,
+              ocrWarnings
             ),
           ],
           ...imageResponseMeta,
@@ -467,17 +503,6 @@ export async function processWebReceiptUpload(
     const itemLines = items.map(
       (it, idx) => `${idx + 1}. ${it.qty}x ${it.name} — ${formatRupiah(it.subtotal)}`
     );
-    const mathWarningLines = mathWarning.hasDiscrepancy
-      ? [
-          '',
-          `⚠️ Peringatan Selisih Hitung Struk:`,
-          `• Total Hitungan Item (+ pajak/servis - diskon): ${formatRupiah(mathWarning.computedTotal)}`,
-          `• Total Terbaca di Struk: ${formatRupiah(mathWarning.ocrGrandTotal)}`,
-          `• Selisih: ${formatRupiah(mathWarning.discrepancy)}`,
-          ...(mathWarning.discountWarning ? [`• Catatan Diskon: ${mathWarning.discountWarning}`] : []),
-          `Mohon cek nominal yang benar sebelum menekan Simpan ya, Bos.`,
-        ]
-      : [];
     const previewLines = [
       `🧾 Preview Struk (Belum Disimpan)`,
       `• Merchant: ${draft.merchant}`,
@@ -486,7 +511,9 @@ export async function processWebReceiptUpload(
       `• Tanggal: ${formatDateWIB(draft.occurred_at, timeZone)}`,
       `• Kategori: ${resolved.category?.icon ?? '📌'} ${resolved.category?.name ?? 'Lainnya'}`,
       `• Dompet: ${resolved.wallet?.name ?? 'Tunai'}`,
+      ...(splitClarificationError ? ['', `⚠️ ${splitClarificationError}`] : []),
       ...mathWarningLines,
+      ...lowConfidenceLines,
     ];
     const previewText = previewLines.join('\n');
     await persistUserImageTurn(previewText, receiptContextSummary, receiptMemory);

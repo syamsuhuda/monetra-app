@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { normalizeExpenseCategory } from '../../constants/categories';
+import { resolveWalletAlias } from '../../parser/messageParser';
 import type { WalletRecord } from '../../types/domain';
 import {
+  formatWibDateAndTime,
   getCurrentWibMonth,
   getWibDayOfMonth,
   getWibDayRange,
@@ -28,6 +31,9 @@ export interface FinancialQuerySummary {
   total_income: number;
   net_cashflow: number;
   tx_count: number;
+  shown_count?: number;
+  truncated?: boolean;
+  is_empty?: boolean;
   expense_by_category: Array<{ category: string; icon: string; total: number }>;
   transactions: FinancialQueryRow[];
 }
@@ -52,9 +58,21 @@ const EXCLUDED_CASHFLOW_TYPES = new Set([
   'pelunasan',
 ]);
 
+function normalizeCustomWibYmd(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const formatted = formatWibDateAndTime(trimmed);
+  if (formatted.date) {
+    return formatted.date;
+  }
+  throw new Error(`INVALID_CUSTOM_DATE: Format tanggal tidak valid (${trimmed}).`);
+}
+
 export function computeWibQueryRange(
   params: {
-    period?: 'today' | 'this_week' | 'this_month' | 'last_month' | 'custom';
+    period?: 'today' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'custom';
     start_date?: string;
     end_date?: string;
   },
@@ -72,26 +90,25 @@ export function computeWibQueryRange(
   ).toISOString();
 
   if (period === 'custom' && params.start_date) {
-    let startIso: string;
-    try {
-      startIso = getWibDayRange(params.start_date).startIso;
-    } catch {
-      startIso = new Date(now.getTime() - 30 * 86400_000).toISOString();
-    }
+    const startYmd = normalizeCustomWibYmd(params.start_date);
+    const startIso = getWibDayRange(startYmd).startIso;
 
     let endExclusiveIso = tomorrowStartIso;
+    let endLabel = 'sekarang';
     if (params.end_date) {
-      try {
-        endExclusiveIso = getWibDayRange(params.end_date).endExclusiveIso;
-      } catch {
-        endExclusiveIso = tomorrowStartIso;
-      }
+      const endYmd = normalizeCustomWibYmd(params.end_date);
+      endExclusiveIso = getWibDayRange(endYmd).endExclusiveIso;
+      endLabel = endYmd;
+    }
+
+    if (Date.parse(endExclusiveIso) <= Date.parse(startIso)) {
+      throw new Error('INVALID_CUSTOM_DATE: Tanggal akhir tidak boleh sebelum tanggal awal.');
     }
 
     return {
       startIso,
       endExclusiveIso,
-      periodLabel: `${params.start_date} s/d ${params.end_date ?? 'sekarang'}`,
+      periodLabel: `${startYmd} s/d ${endLabel}`,
     };
   }
 
@@ -112,6 +129,18 @@ export function computeWibQueryRange(
       startIso: new Date(startUtc).toISOString(),
       endExclusiveIso: tomorrowStartIso,
       periodLabel: 'minggu ini',
+    };
+  }
+
+  if (period === 'last_week') {
+    const dow = wibNow.getUTCDay();
+    const diffToMonday = dow === 0 ? 6 : dow - 1;
+    const thisMondayUtc = Date.UTC(y, m, d - diffToMonday, 0, 0, 0) - WIB_MS;
+    const lastMondayUtc = Date.UTC(y, m, d - diffToMonday - 7, 0, 0, 0) - WIB_MS;
+    return {
+      startIso: new Date(lastMondayUtc).toISOString(),
+      endExclusiveIso: new Date(thisMondayUtc).toISOString(),
+      periodLabel: 'minggu lalu',
     };
   }
 
@@ -150,24 +179,43 @@ export function aggregateFinancialRows(
     limit?: number;
   }
 ): FinancialQuerySummary {
-  const catFilter = options.categoryFilter?.trim().toLowerCase();
-  const walFilter = options.walletFilter?.trim().toLowerCase();
+  const rawCatFilter = options.categoryFilter?.trim() || '';
+  const catFilter = rawCatFilter.toLowerCase();
+  const normalizedCatFilter = rawCatFilter
+    ? normalizeExpenseCategory(rawCatFilter).toLowerCase()
+    : '';
+  const rawWalFilter = options.walletFilter?.trim() || '';
+  const walFilter = rawWalFilter.toLowerCase();
+  const resolvedWalAlias = rawWalFilter
+    ? (resolveWalletAlias(rawWalFilter, true) ?? '').toLowerCase()
+    : '';
   const kwFilter = options.keywordFilter?.trim().toLowerCase();
 
   const filtered = rows.filter((r) => {
-    if (
-      catFilter &&
-      !r.category_name.toLowerCase().includes(catFilter) &&
-      !r.category_slug.toLowerCase().includes(catFilter)
-    ) {
-      return false;
+    if (catFilter) {
+      const rowCatLower = r.category_name.toLowerCase();
+      const rowSlugLower = r.category_slug.toLowerCase();
+      const rowCanonicalLower = normalizeExpenseCategory(r.category_name).toLowerCase();
+      const matchedCat =
+        rowCatLower.includes(catFilter) ||
+        rowSlugLower.includes(catFilter) ||
+        (normalizedCatFilter !== 'lainnya' && rowCanonicalLower === normalizedCatFilter);
+      if (!matchedCat) {
+        return false;
+      }
     }
-    if (
-      walFilter &&
-      !r.wallet_name.toLowerCase().includes(walFilter) &&
-      !r.wallet_slug.toLowerCase().includes(walFilter)
-    ) {
-      return false;
+    if (walFilter) {
+      const rowWalLower = r.wallet_name.toLowerCase();
+      const rowSlugLower = r.wallet_slug.toLowerCase();
+      const matchedWal =
+        rowWalLower.includes(walFilter) ||
+        rowSlugLower.includes(walFilter) ||
+        (resolvedWalAlias &&
+          (rowWalLower.includes(resolvedWalAlias) ||
+            rowSlugLower.includes(resolvedWalAlias)));
+      if (!matchedWal) {
+        return false;
+      }
     }
     if (kwFilter && !r.description.toLowerCase().includes(kwFilter)) {
       return false;
@@ -203,6 +251,7 @@ export function aggregateFinancialRows(
   const expenseByCategory = Array.from(byCatMap.values()).sort(
     (a, b) => b.total - a.total
   );
+  const shownTransactions = filtered.slice(0, options.limit ?? 10);
 
   return {
     period: options.periodLabel,
@@ -212,8 +261,11 @@ export function aggregateFinancialRows(
     total_income: totalIncome,
     net_cashflow: totalIncome - totalExpense,
     tx_count: filtered.length,
+    shown_count: shownTransactions.length,
+    truncated: filtered.length > shownTransactions.length,
+    is_empty: filtered.length === 0,
     expense_by_category: expenseByCategory,
-    transactions: filtered.slice(0, options.limit ?? 10),
+    transactions: shownTransactions,
   };
 }
 
@@ -673,7 +725,7 @@ export class FinancialQueryService {
   async queryFinancialData(
     userId: string,
     params: {
-      period?: 'today' | 'this_week' | 'this_month' | 'last_month' | 'custom';
+      period?: 'today' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'custom';
       start_date?: string;
       end_date?: string;
       category_name?: string;
@@ -727,7 +779,7 @@ export class FinancialQueryService {
       rawRows.push(...(data ?? []));
     }
 
-    const [walletsMap, categoriesMap] = await this.loadLookupMaps(userId);
+    const [walletsMap, categoriesMap] = await this.loadLookupMaps(userId, true);
 
     const normalizedRows: FinancialQueryRow[] = (rawRows as unknown as Array<{
       id: string;
@@ -769,7 +821,10 @@ export class FinancialQueryService {
     });
   }
 
-  private async loadLookupMaps(userId: string): Promise<[
+  private async loadLookupMaps(
+    userId: string,
+    strict: boolean = false
+  ): Promise<[
     Map<string, { name: string; slug: string }>,
     Map<string, { name: string; slug: string; icon: string }>
   ]> {
@@ -786,7 +841,9 @@ export class FinancialQueryService {
             .from('wallets')
             .select('id, name, slug')
             .eq('user_id', userId);
-        } catch {
+        } catch (err) {
+          if (strict) throw err;
+          console.warn('[financial-query] wallets lookup failed:', err);
           return { data: null, error: null };
         }
       })(),
@@ -796,11 +853,24 @@ export class FinancialQueryService {
             .from('categories')
             .select('id, name, slug, icon')
             .or(`user_id.eq.${userId},user_id.is.null`);
-        } catch {
+        } catch (err) {
+          if (strict) throw err;
+          console.warn('[financial-query] categories lookup failed:', err);
           return { data: null, error: null };
         }
       })(),
     ]);
+
+    if (strict && walletsRes?.error) {
+      throw new Error(
+        `Supabase lookup wallets failed: ${walletsRes.error.code ?? 'ERR'}`
+      );
+    }
+    if (strict && categoriesRes?.error) {
+      throw new Error(
+        `Supabase lookup categories failed: ${categoriesRes.error.code ?? 'ERR'}`
+      );
+    }
 
     if (Array.isArray(walletsRes?.data)) {
       for (const w of walletsRes.data as Array<{ id?: string; name?: string; slug?: string }>) {

@@ -107,6 +107,7 @@ export interface ReconciliationPreviewPayload {
     id: string;
     type: string;
     amount: number;
+    signedDelta?: number;
     description: string;
     categoryName: string;
     transactionDate: string;
@@ -368,6 +369,7 @@ export interface ReconciliationRecentTx {
   id: string;
   type: string;
   amount: number;
+  signedDelta?: number;
   description: string;
   categoryName: string;
   transactionDate: string;

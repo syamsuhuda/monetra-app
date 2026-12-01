@@ -140,6 +140,13 @@ export function matchWalletStrictly(
   );
 }
 
+const KNOWN_BANK_OR_EWALLET_TOKENS = new Set([
+  'bca', 'bri', 'bni', 'mandiri', 'bsi', 'cimb', 'permata', 'danamon',
+  'btn', 'ocbc', 'panin', 'jago', 'seabank', 'blu', 'jenius', 'allo',
+  'gopay', 'ovo', 'dana', 'shopeepay', 'spay', 'linkaja', 'isaku',
+  'flazz', 'emoney', 'brizzi', 'tapcash', 'qris', 'paypal', 'wise',
+]);
+
 /**
  * Deterministically extracts active user wallets explicitly mentioned in `rawUserText`.
  */
@@ -170,6 +177,31 @@ export function extractExplicitWalletMentions(
     const hasConnector = WALLET_CONNECTORS.has(prevNorm);
     const t1 = normalizeToken(rawTokens[i]);
     if (!t1) continue;
+
+    // Multi-word wallet name match (supports 3+ word wallet names like "Bank Central Asia")
+    let matchedMultiWord = false;
+    for (const w of wallets) {
+      const wWords = w.name
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      if (wWords.length >= 3 && i + wWords.length <= rawTokens.length) {
+        const candidateSlice = rawTokens
+          .slice(i, i + wWords.length)
+          .map(normalizeToken);
+        if (candidateSlice.every((tok, idx) => tok === wWords[idx])) {
+          pushMatch(w);
+          i += wWords.length - 1;
+          matchedMultiWord = true;
+          break;
+        }
+      }
+    }
+    if (matchedMultiWord) {
+      continue;
+    }
 
     // 2-word wallet phrases (e.g. "bank bca", "shopee pay", "sea bank", "go pay")
     if (i + 1 < rawTokens.length) {
@@ -214,6 +246,9 @@ export function extractExplicitWalletMentions(
         pushMatch(aliased);
         continue;
       }
+      if (!explicitUnknownHint && (hasConnector || KNOWN_BANK_OR_EWALLET_TOKENS.has(t1))) {
+        explicitUnknownHint = t1.toUpperCase();
+      }
     }
 
     // Explicit "pakai qris" / "lewat qris" / "qris" when user has a QRIS wallet or no matching QRIS wallet
@@ -228,6 +263,8 @@ export function extractExplicitWalletMentions(
       } else if (!explicitUnknownHint) {
         explicitUnknownHint = 'QRIS';
       }
+    } else if (!explicitUnknownHint && hasConnector && KNOWN_BANK_OR_EWALLET_TOKENS.has(t1)) {
+      explicitUnknownHint = t1.toUpperCase();
     }
   }
 
@@ -548,13 +585,14 @@ function parseNumericLiteral(numStr: string, unitRaw?: string): number | null {
     return Math.round(val * multiplier);
   }
 
-  // No scaling unit: handle Indonesian thousand separators (e.g., "25.000", "1.500.000", "25,000")
-  if (/^\d{1,3}(?:\.\d{3})+$/.test(numStr) || /^\d{1,3}(?:,\d{3})+$/.test(numStr)) {
-    const intVal = Number.parseInt(numStr.replace(/[.,]/g, ''), 10);
+  // No scaling unit: strip Indonesian trailing zero cents (",00") before thousand-separator check
+  const strippedCents = numStr.replace(/,00$/, '');
+  if (/^\d{1,3}(?:\.\d{3})+$/.test(strippedCents) || /^\d{1,3}(?:,\d{3})+$/.test(strippedCents)) {
+    const intVal = Number.parseInt(strippedCents.replace(/[.,]/g, ''), 10);
     return Number.isFinite(intVal) && intVal > 0 ? intVal : null;
   }
 
-  const cleaned = numStr.replace(',', '.');
+  const cleaned = strippedCents.replace(',', '.');
   const val = Number.parseFloat(cleaned);
   if (!Number.isFinite(val) || val <= 0) return null;
   return Math.round(val);
@@ -688,10 +726,20 @@ export function validateTransactionDateWib(params: {
   const todayYear = Number.parseInt(todayWib.slice(0, 4), 10);
 
   let llmWibYmd: string;
+  let normalizedDateIso: string | null = trimmed;
+
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
     llmWibYmd = trimmed;
+    // Bare YYYY-MM-DD for today uses actual server `now` (prevents 07:00 WIB future shift on UTC Workers);
+    // bare backdated YYYY-MM-DD is anchored at 12:00:00+07:00 (WIB noon) so it never crosses day/month boundaries.
+    normalizedDateIso = trimmed === todayWib ? null : `${trimmed}T12:00:00+07:00`;
   } else {
-    const formatted = formatWibDateAndTime(trimmed);
+    // Normalize timezone-naive ISO datetime (e.g. "2026-11-30T22:00:00") as explicit WIB (+07:00)
+    // BEFORE parsing on Cloudflare Workers (UTC runtime) so it never shifts +7h into the next day/month.
+    const isoToParse = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(trimmed)
+      ? `${trimmed}+07:00`
+      : trimmed;
+    const formatted = formatWibDateAndTime(isoToParse);
     if (!formatted.date) {
       return {
         ok: false,
@@ -702,6 +750,7 @@ export function validateTransactionDateWib(params: {
       };
     }
     llmWibYmd = formatted.date;
+    normalizedDateIso = isoToParse;
   }
 
   const llmYear = Number.parseInt(llmWibYmd.slice(0, 4), 10);
@@ -736,11 +785,11 @@ export function validateTransactionDateWib(params: {
     };
   }
 
-  return { ok: true, dateIso: trimmed };
+  return { ok: true, dateIso: normalizedDateIso };
 }
 
 const CORRECTION_INTENT_REGEX =
-  /\b(?:itu\s+(?:dari|pakai|pake|via|lewat)|(?:yang\s+)?tadi\s+(?:dari|pakai|pake|via|lewat)|salah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik|pilih)|salah(?=\s*(?:,|$|\s+(?:maksud|tapi|harusnya|seharusnya|pakai|pake|dari|ke|ya|nih|dong|bos|bro)))|harusnya|seharusnya|ganti\s+(?:dompet|ke|jadi)|ubah\s+(?:dompet|ke|jadi)|pindah\s+ke\s+dompet|ralat|koreksi|revisi|maksud(?:\s+(?:saya|aku|gue|gw))|maksudnya|maksudku|edit\s+transaksi)\b|(?:\bbukan\b[\s\S]{1,40}\btapi\b)/i;
+  /\b(?:itu\s+(?:dari|pakai|pake|via|lewat)|(?:yang\s+)?tadi\s+(?:dari|pakai|pake|via|lewat)|salah\s+(?:dompet|nominal|angka|jumlah|kategori|catat|ketik|pilih)|salah(?=\s*(?:,|$|\s+(?:maksud|tapi|harusnya|seharusnya|pakai|pake|dari|ke|ya|nih|dong|bos|bro)))|harusnya|seharusnya|mestinya|keliru|typo|ketuker|ganti\s+(?:dompet|ke|jadi)|diganti\s+(?:ke|jadi)|ubah\s+(?:dompet|ke|jadi)|diubah\s+(?:ke|jadi)|pindah(?:in)?\s+ke\s+(?:dompet\s+)?\w+|ralat|koreksi|revisi|maksud(?:\s+(?:saya|aku|gue|gw))|maksudnya|maksudku|edit\s+transaksi)\b|(?:\bbukan\b[\s\S]{1,40}(?:\btapi\b|\bmelainkan\b|,))/i;
 
 const BALANCE_RECONCILE_EXCLUSION_REGEX =
   /^\s*\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo)\b|\bsaldo\b[\s\S]{0,40}\b(?:aslinya|asli|sebenarnya|nyata|riil)\b/i;

@@ -4,6 +4,7 @@ import type { Env } from '../types/env';
 import {
   fromBase64Url,
   getSecuritySettings,
+  getSecuritySettingsStrict,
   hashPin,
   resetPinLockoutAtomic,
   toBase64Url,
@@ -464,13 +465,49 @@ export async function confirmPinWithVerificationToken(params: {
   }
 
   const nowIso = new Date(nowMs).toISOString();
-  await supabase
+  const consumeQuery = supabase
     .from('pin_otp_codes')
     .update({ consumed_at: nowIso })
-    .eq('id', otpRow.id);
+    .eq('id', otpRow.id) as unknown as {
+      is?: (col: string, val: null) => {
+        select?: (cols: string) => {
+          maybeSingle?: () => Promise<{ data: unknown; error: unknown }>;
+        };
+      };
+    } & PromiseLike<{ error?: unknown }>;
+
+  if (typeof consumeQuery.is === 'function') {
+    const guarded = consumeQuery.is('consumed_at', null);
+    if (typeof guarded?.select === 'function') {
+      const selected = guarded.select('id');
+      if (typeof selected?.maybeSingle === 'function') {
+        const { data: consumedRow, error: consumeErr } = await selected.maybeSingle();
+        if (consumeErr) {
+          throw new PinOtpError(500, 'Gagal memproses kode verifikasi.');
+        }
+        if (!consumedRow) {
+          throw new PinOtpError(
+            400,
+            'Kode verifikasi sudah pernah dipakai atau tidak valid.'
+          );
+        }
+      } else {
+        await (guarded as unknown as PromiseLike<unknown>);
+      }
+    } else {
+      await (guarded as unknown as PromiseLike<unknown>);
+    }
+  } else {
+    await consumeQuery;
+  }
 
   const newPinHash = await hashPin(newPin.trim());
-  const currentSettings = await getSecuritySettings(supabase, userId);
+  let currentSettings;
+  try {
+    currentSettings = await getSecuritySettingsStrict(supabase, userId);
+  } catch {
+    throw new PinOtpError(500, 'Gagal membaca konfigurasi keamanan saat ini.');
+  }
   const wasHardLockedBeforeReset = currentSettings.isHardLocked;
   const nextVersion = currentSettings.tokenVersion + 1;
 
@@ -812,7 +849,12 @@ export async function confirmChangeEmailNewOtp(params: {
     .update({ consumed_at: nowIso })
     .eq('id', oldOtpRow.id);
 
-  const currentSettings = await getSecuritySettings(supabase, userId);
+  let currentSettings;
+  try {
+    currentSettings = await getSecuritySettingsStrict(supabase, userId);
+  } catch {
+    throw new PinOtpError(500, 'Gagal membaca konfigurasi keamanan saat ini.');
+  }
   const { error: upsertErr } = await supabase
     .from('app_security_settings')
     .upsert(

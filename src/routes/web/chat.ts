@@ -177,6 +177,7 @@ async function handleWebReceiptUpload(c: Context<{ Bindings: Env }>) {
     key: idempCheck.key,
     endpoint: 'POST /api/v1/web/receipt',
     requestHash,
+    staleSeconds: 120,
     scheduleBackground: (task) => scheduleBackgroundTask(c, task),
     execute: () =>
       processWebReceiptUpload({
@@ -291,6 +292,7 @@ webChatDomainRoutes.post('/chat', async (c) => {
     key: idempCheck.key,
     endpoint: 'POST /api/v1/web/chat',
     requestHash,
+    staleSeconds: 120,
     scheduleBackground: (task) => scheduleBackgroundTask(c, task),
     execute: async () => {
       const rawReplyToId = parsed.data.replyToMessageId ?? null;
@@ -306,7 +308,9 @@ webChatDomainRoutes.post('/chat', async (c) => {
 
       const userMessageId = crypto.randomUUID();
       const modelMessageId = crypto.randomUUID();
-      const externalMessageId = `web_${crypto.randomUUID()}`;
+      const externalMessageId = idempCheck.key
+        ? `web_chat_${idempCheck.key}`.slice(0, 128)
+        : `web_${crypto.randomUUID()}`;
       const timeZone = c.env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
       const orchestrator = new BotOrchestrator(txService);
 
@@ -354,10 +358,14 @@ webChatDomainRoutes.post('/chat', async (c) => {
         };
       }
 
-      const cleanText = result.text.replace(
-        /\*\*([^*\n]+?)\*\*|\*/g,
-        (_m, bold: string | undefined) => (bold ? `**${bold}**` : '')
-      );
+      // Convert legacy paired WhatsApp single-*bold* -> Markdown **bold** on non-agent replies
+      // WITHOUT destroying "* bullet" lists or arithmetic "2 * 3 = 6"
+      const cleanText = result.persistedByAgent
+        ? result.text
+        : result.text.replace(
+            /(^|[\s(>])\*([^\s*][^*\n]*?[^\s*]|[^\s*])\*(?!\*)/gm,
+            '$1**$2**'
+          );
       const buttons = buildWebButtonsFromResult(result, externalMessageId);
       const splitBillPayload = result.splitBillPayload ?? null;
       const txMeta = result.txMeta ?? null;
@@ -607,8 +615,11 @@ webChatDomainRoutes.post('/action', async (c) => {
 
         case 'batch_undo': {
           if (!payload) return { status: 400, body: { error: 'payload prefix wajib diisi' } };
+          if (!/^[A-Za-z0-9:_-]{4,110}$/.test(payload.trim())) {
+            return { status: 400, body: { error: 'Format prefix batch tidak valid.' } };
+          }
           try {
-            const res = await txService.undoTransactionsBatch(user.id, `${payload}_`);
+            const res = await txService.undoTransactionsBatch(user.id, `${payload.trim()}_`);
             replyText = res.undone
               ? `↩️ ${res.undone_count} transaksi batch dibatalkan. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
               : `ℹ️ ${res.message ?? 'Batch sudah dibatalkan.'}`;
@@ -629,7 +640,9 @@ webChatDomainRoutes.post('/action', async (c) => {
           const res = await txService.settleReceivable({
             userId: user.id,
             receivableId: payload,
-            externalMessageId: `web_settle_${crypto.randomUUID()}`,
+            externalMessageId: idempCheck.key
+              ? `web_settle_${idempCheck.key}`.slice(0, 128)
+              : `web_settle_${crypto.randomUUID()}`,
           });
           replyText = res.settled
             ? `✅ Pelunasan dari ${res.debtor_name} (+${formatRupiah(res.paid_amount ?? 0)}) masuk ke ${res.wallet_name}. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
@@ -643,7 +656,9 @@ webChatDomainRoutes.post('/action', async (c) => {
             txService,
             userId: user.id,
             adjustmentId: payload,
-            externalMessageIdPrefix: `web_bal_${crypto.randomUUID()}`,
+            externalMessageIdPrefix: idempCheck.key
+              ? `web_bal_${idempCheck.key}`.slice(0, 110)
+              : `web_bal_${crypto.randomUUID()}`,
           });
           replyText = res.plainText;
           break;

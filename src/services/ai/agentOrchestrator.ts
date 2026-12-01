@@ -64,8 +64,21 @@ import {
   sanitizeHistoryForAgent,
   sanitizeMathFormatting,
 } from './promptBuilder';
+import {
+  HALLUCINATED_MUTATION_FALLBACK_TEXT,
+  UNGROUNDED_DATA_FALLBACK_TEXT,
+  detectHallucinatedMutationClaim,
+  formatMarkdownToTelegramHtml,
+  verifyNumericGrounding,
+} from './outputGroundingGuard';
 import { AI_AGENT_TOOLS } from './toolDeclarations';
 import { executeAgentTool } from './toolExecutors';
+
+export {
+  HALLUCINATED_MUTATION_FALLBACK_TEXT,
+  UNGROUNDED_DATA_FALLBACK_TEXT,
+  detectHallucinatedMutationClaim,
+};
 
 export const AGENT_PRIMARY_TIMEOUT_MS = 18_000;
 export const AGENT_FALLBACK_TIMEOUT_MS = 25_000;
@@ -74,29 +87,11 @@ export const AGENT_EXTERNAL_FALLBACK_BUDGET_MS = 18_000;
 const AGENT_MIN_ATTEMPT_TIMEOUT_MS = 1_500;
 const MAX_AGENT_ITERATIONS = 3;
 
-export const HALLUCINATED_MUTATION_FALLBACK_TEXT =
-  'Belum ada perubahan yang tersimpan ke database. Sebutkan nama & nominal pinjaman yang ingin dihapus/diubah, atau ubah langsung di tab Riwayat -> Pinjaman.';
-
-const HALLUCINATED_MUTATION_CLAIM_REGEX =
-  /\b(?:sudah\s+(?:monetra\s+|saya\s+|aku\s+|kami\s+)?(?:dibersihkan|bersihkan|dihapus|hapus|diperbarui|perbarui|diubah|ubah|digabungkan|gabungkan|dibatalkan|batalkan|dicatat|catat|disimpan|simpan)|berhasil\s+(?:dibersihkan|dihapus|diperbarui|diubah|digabungkan|dibatalkan|dicatat|disimpan)|telah\s+(?:dibersihkan|dihapus|diperbarui|diubah|digabungkan|dibatalkan|dicatat|disimpan))\b/i;
-
-const NEGATED_MUTATION_PREFIX_REGEX =
-  /\b(?:belum|tidak|gagal|tak)\s+(?:ada\s+perubahan|berhasil|bisa|dapat|jadi)?\s*(?:monetra\s+)?(?:dibersihkan|bersihkan|dihapus|hapus|diperbarui|perbarui|diubah|ubah|digabungkan|gabungkan|dibatalkan|batalkan|dicatat|disimpan)/i;
-
-/**
- * Detects when an LLM reply claims a database mutation succeeded (e.g. "sudah Monetra bersihkan",
- * "sudah dihapus", "berhasil diperbarui") while zero mutating tools succeeded in this turn.
- */
-export function detectHallucinatedMutationClaim(replyText: string): boolean {
-  if (!replyText || !replyText.trim()) return false;
-  if (NEGATED_MUTATION_PREFIX_REGEX.test(replyText)) return false;
-  return HALLUCINATED_MUTATION_CLAIM_REGEX.test(replyText);
-}
-
 const MUTATING_TOOL_NAMES = new Set([
   'record_transactions',
   'update_transaction',
   'delete_transaction',
+  'apply_split_bill',
   'record_quick_talangan',
   'settle_receivable',
   'record_debt',
@@ -104,12 +99,11 @@ const MUTATING_TOOL_NAMES = new Set([
   'delete_debt',
   'pay_debt',
   'set_category_budget',
-  'reconcile_wallet',
   'cancel_pending_receipt',
 ]);
 
 const WALLET_CLARIFICATION_PROMPT_REGEX =
-  /dompet\s+mana|pakai\s+dompet\s+mana|dari\s+dompet\s+mana|ke\s+dompet\s+mana|dompet\s+aktif:/i;
+  /dompet\s+mana|pakai\s+dompet\s+mana|dari\s+dompet\s+mana|ke\s+dompet\s+mana|dompet\s+aktif:|rekening\s+(?:mana|apa)|pakai\s+saldo\s+mana/i;
 
 function extractClarificationContextFromHistory(
   safeHistory: ChatMessageEntry[],
@@ -141,7 +135,7 @@ function extractClarificationContextFromHistory(
   };
 }
 
-function didToolMutateDatabase(
+export function didToolMutateDatabase(
   fnName: string,
   outcome: { mutated?: boolean; shortCircuit?: unknown; responsePayload?: unknown }
 ): boolean {
@@ -164,8 +158,6 @@ export type AgentExecutionResult =
     status: 'fallback';
     reason: string;
     transientUnavailable?: boolean;
-    executionError?: boolean;
-    errorMessage?: string;
   }
   | {
     status: 'ok';
@@ -425,18 +417,25 @@ export async function runAiAgent(params: {
         : getRecentHistory(supabase, user.id, AI_CONTEXT_MAX_MESSAGES),
       typeof supabase?.from === 'function'
         ? listDebts(supabase, user.id, { direction: 'all', status: 'active' }).catch(
-          () => ({ debts: [] as DebtItem[] })
-        )
+            (err) => {
+              console.warn('[ai-agent] failed to load active debts context:', sanitizeErrorMessageForLog(err));
+              return { debts: [] as DebtItem[] };
+            }
+          )
         : Promise.resolve({ debts: [] as DebtItem[] }),
       getRecentReceiptMemories(supabase, user.id, MAX_GEMINI_RECEIPT_MEMORIES),
       typeof txService.getRecentTransactionsForContext === 'function'
         ? txService.getRecentTransactionsForContext(user.id, 8, 24).catch(
-            () => [] as RecentContextTransactionItem[]
+            (err) => {
+              console.warn('[ai-agent] failed to load recent tx context:', sanitizeErrorMessageForLog(err));
+              return [] as RecentContextTransactionItem[];
+            }
           )
         : Promise.resolve([] as RecentContextTransactionItem[]),
     ]);
 
     let wallets = initialWallets;
+    const executedToolPayloads: unknown[] = [];
     const buildLiveSystemInstruction = () =>
       buildAgentSystemInstruction({
         now: new Date(),
@@ -462,12 +461,66 @@ export async function runAiAgent(params: {
     const { contextualWalletText, contextualAmountText } =
       extractClarificationContextFromHistory(safeHistory, replyTarget);
 
+    // Keep Turn-2 clarification amount validation ACTIVE: do NOT fold contextualAmountText
+    // into hasReplyOrReceiptContext so validateAmountAgainstRawText still checks effectiveAmountText!
     const hasReplyOrReceiptContext = Boolean(
       replyTarget ||
       activeDraft ||
-      contextualAmountText ||
       (recentReceiptMemories.length > 0 && /\b(?:struk|nota|bon|receipt)\b/i.test(text))
     );
+
+    const applyOutputSafetyGuards = (paramsGuard: {
+      rawReply: string;
+      allExecutedTools: string[];
+      allMutatingTools: string[];
+      allToolPayloads: unknown[];
+      providerLabel: string;
+      modelLabel: string;
+    }): string => {
+      let replyText = sanitizeMathFormatting(paramsGuard.rawReply);
+      if (
+        paramsGuard.allMutatingTools.length === 0 &&
+        detectHallucinatedMutationClaim(replyText)
+      ) {
+        console.warn('[ai-agent] blocked hallucinated mutation claim', {
+          provider: paramsGuard.providerLabel,
+          model: paramsGuard.modelLabel,
+          executedTools: paramsGuard.allExecutedTools,
+          replyPreview: replyText.slice(0, 160),
+        });
+        return HALLUCINATED_MUTATION_FALLBACK_TEXT;
+      }
+
+      const groundingCheck = verifyNumericGrounding({
+        userText: text,
+        replyText,
+        executedTools: paramsGuard.allExecutedTools,
+        toolPayloads: paramsGuard.allToolPayloads,
+        wallets,
+        activeDebts: activeDebtsRes.debts,
+        receivables,
+        activeDraft,
+        recentReceiptMemories,
+        recentTransactions,
+        replyTargetContent: replyTarget?.content ?? null,
+        replyTargetPairedContent: replyTarget?.pairedUserMessage?.content ?? null,
+        replyTargetReceiptMemory: replyTarget?.receipt_memory ?? null,
+      });
+
+      if (!groundingCheck.ok) {
+        console.warn('[ai-agent] blocked ungrounded numeric fabrication', {
+          provider: paramsGuard.providerLabel,
+          model: paramsGuard.modelLabel,
+          reason: groundingCheck.reason,
+          ungroundedAmounts: groundingCheck.ungroundedAmounts,
+          executedTools: paramsGuard.allExecutedTools,
+          replyPreview: replyText.slice(0, 160),
+        });
+        return UNGROUNDED_DATA_FALLBACK_TEXT;
+      }
+
+      return replyText;
+    };
 
     const contents = await buildContentsWithVisualMemory({
       safeHistory,
@@ -575,6 +628,7 @@ export async function runAiAgent(params: {
           });
           return {
             ...toolOutcome,
+            mutated: false,
             shortCircuit: {
               htmlText: escapeHtml(clarificationText)
                 .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
@@ -592,37 +646,85 @@ export async function runAiAgent(params: {
           if (singleCandidate) {
             const explicitWallets = extractExplicitWalletMentions(text, wallets).matchedWallets;
             const firstProposed = Array.isArray(fnArgs.transactions)
-              ? (fnArgs.transactions[0] as { wallet_name?: string; amount?: number } | undefined)
+              ? (fnArgs.transactions[0] as {
+                  wallet_name?: string;
+                  amount?: number;
+                  description?: string;
+                  category?: string;
+                } | undefined)
               : undefined;
             const nextWalletName =
               explicitWallets.length === 1
                 ? explicitWallets[0].name
                 : firstProposed?.wallet_name;
 
-            const safeUpdateOutcome = await executeAgentTool({
-              fnName: 'update_transaction',
-              fnArgs: {
-                transaction_id: singleCandidate.id,
-                ...(nextWalletName ? { wallet_name: nextWalletName } : {}),
-                ...(typeof firstProposed?.amount === 'number' &&
-                firstProposed.amount > 0 &&
-                Math.round(firstProposed.amount) !== singleCandidate.amount
-                  ? { amount: firstProposed.amount }
-                  : {}),
-              },
-              rawUserText: text,
-              user,
-              userNickname: env.USER_NICKNAME || 'Bos',
-              wallets,
-              activeDraft,
-              externalMessageId,
-              timeZone,
-              txService,
-              hasReplyOrReceiptContext,
-              recentTransactions,
-            });
-            if (safeUpdateOutcome.shortCircuit) {
-              return safeUpdateOutcome;
+            try {
+              const safeUpdateOutcome = await executeAgentTool({
+                fnName: 'update_transaction',
+                fnArgs: {
+                  transaction_id: singleCandidate.id,
+                  ...(nextWalletName ? { wallet_name: nextWalletName } : {}),
+                  ...(typeof firstProposed?.amount === 'number' &&
+                  firstProposed.amount > 0 &&
+                  Math.round(firstProposed.amount) !== singleCandidate.amount
+                    ? { amount: firstProposed.amount }
+                    : {}),
+                  ...(typeof firstProposed?.description === 'string' &&
+                  firstProposed.description.trim() &&
+                  firstProposed.description.trim().toLowerCase() !==
+                    singleCandidate.description.trim().toLowerCase()
+                    ? { description: firstProposed.description.trim() }
+                    : {}),
+                  ...(typeof firstProposed?.category === 'string' &&
+                  firstProposed.category.trim()
+                    ? { category: firstProposed.category.trim() }
+                    : {}),
+                },
+                rawUserText: text,
+                user,
+                userNickname: env.USER_NICKNAME || 'Bos',
+                wallets,
+                activeDraft,
+                externalMessageId,
+                timeZone,
+                txService,
+                hasReplyOrReceiptContext,
+                recentTransactions,
+              });
+              if (safeUpdateOutcome.shortCircuit) {
+                return safeUpdateOutcome;
+              }
+            } catch (updateErr) {
+              if (updateErr instanceof InsufficientBalanceError) {
+                return {
+                  mutated: false,
+                  responsePayload: {
+                    ok: false,
+                    code: 'INSUFFICIENT_BALANCE',
+                    error: updateErr.message,
+                    details: updateErr.details,
+                  },
+                  shortCircuit: {
+                    htmlText: formatInsufficientBalanceText(updateErr.details, 'html'),
+                    plainText: formatInsufficientBalanceText(updateErr.details, 'markdown'),
+                  },
+                };
+              }
+              if (updateErr instanceof WalletArchivedError) {
+                return {
+                  mutated: false,
+                  responsePayload: {
+                    ok: false,
+                    code: updateErr.code,
+                    error: updateErr.message,
+                  },
+                  shortCircuit: {
+                    htmlText: `⚠️ ${escapeHtml(updateErr.message)}`,
+                    plainText: `⚠️ ${updateErr.message}`,
+                  },
+                };
+              }
+              console.warn('[ai-agent] repeat correction auto-update failed:', sanitizeErrorMessageForLog(updateErr));
             }
           }
 
@@ -639,6 +741,7 @@ export async function runAiAgent(params: {
               : `Transaksi mana yang ingin dikoreksi, ${env.USER_NICKNAME || 'Bos'}? Sebutkan detailnya agar Monetra perbarui tanpa mencatat ganda.`;
           return {
             ...toolOutcome,
+            mutated: false,
             shortCircuit: {
               htmlText: escapeHtml(clarificationText),
               plainText: clarificationText,
@@ -810,8 +913,14 @@ export async function runAiAgent(params: {
               systemInstructionText,
               contents,
               timeoutMs: Math.min(OPENAI_FALLBACK_CHAT_TIMEOUT_MS, remainingExternalMs),
-              executeTool: (fnName, fnArgs) =>
-                executeToolWithRepeatGuard(fnName, fnArgs, false),
+              executeTool: (fnName, fnArgs, isLastIter) =>
+                executeToolWithRepeatGuard(fnName, fnArgs, Boolean(isLastIter)),
+              didMutateTool: didToolMutateDatabase,
+              onMutation: async () => {
+                wallets = await txService.getUserWallets(user.id).catch(() => wallets);
+                systemInstructionText = buildLiveSystemInstruction();
+                return systemInstructionText;
+              },
             });
 
             if (externalRes.ok) {
@@ -850,25 +959,22 @@ export async function runAiAgent(params: {
                 };
               }
 
-              let replyText = sanitizeMathFormatting(
-                externalRes.replyText || 'Siap, ada lagi yang bisa saya bantu?'
-              );
               const combinedMutatingTools = [
                 ...executedMutatingTools,
                 ...(externalRes.mutatingToolCalls ?? []),
               ];
-              if (
-                combinedMutatingTools.length === 0 &&
-                detectHallucinatedMutationClaim(replyText)
-              ) {
-                console.warn('[ai-agent] blocked hallucinated mutation claim', {
-                  provider: externalRes.providerName,
-                  model: externalRes.model,
-                  executedTools: combinedTools,
-                  replyPreview: replyText.slice(0, 160),
-                });
-                replyText = HALLUCINATED_MUTATION_FALLBACK_TEXT;
-              }
+              const combinedPayloads = [
+                ...executedToolPayloads,
+                ...(externalRes.toolPayloads ?? []),
+              ];
+              const replyText = applyOutputSafetyGuards({
+                rawReply: externalRes.replyText || 'Siap, ada lagi yang bisa saya bantu?',
+                allExecutedTools: combinedTools,
+                allMutatingTools: combinedMutatingTools,
+                allToolPayloads: combinedPayloads,
+                providerLabel: externalRes.providerName,
+                modelLabel: externalRes.model,
+              });
               await persistTurn(supabase, user.id, text, replyText, {
                 replyToMessageId: replyTarget?.id ?? null,
                 userMessageId,
@@ -883,7 +989,7 @@ export async function runAiAgent(params: {
               });
               return {
                 status: 'ok',
-                htmlText: escapeHtml(replyText),
+                htmlText: formatMarkdownToTelegramHtml(replyText),
                 plainText: replyText,
                 toolCalls: combinedTools,
               };
@@ -924,25 +1030,28 @@ export async function runAiAgent(params: {
       );
 
       if (fcParts.length === 0) {
-        const textPart = parts.find(
-          (p): p is AiTextPart =>
-            typeof p === 'object' && p !== null && 'text' in p
-        );
+        const textPart =
+          parts.find(
+            (p): p is AiTextPart =>
+              typeof p === 'object' &&
+              p !== null &&
+              'text' in p &&
+              !(p as { thought?: boolean }).thought
+          ) ??
+          parts.find(
+            (p): p is AiTextPart =>
+              typeof p === 'object' && p !== null && 'text' in p
+          );
         const rawReplyText =
           textPart?.text?.trim() || 'Siap, ada lagi yang bisa saya bantu?';
-        let replyText = sanitizeMathFormatting(rawReplyText);
-
-        if (
-          executedMutatingTools.length === 0 &&
-          detectHallucinatedMutationClaim(replyText)
-        ) {
-          console.warn('[ai-agent] blocked hallucinated mutation claim', {
-            model: activeModel,
-            executedTools,
-            replyPreview: replyText.slice(0, 160),
-          });
-          replyText = HALLUCINATED_MUTATION_FALLBACK_TEXT;
-        }
+        const replyText = applyOutputSafetyGuards({
+          rawReply: rawReplyText,
+          allExecutedTools: executedTools,
+          allMutatingTools: executedMutatingTools,
+          allToolPayloads: executedToolPayloads,
+          providerLabel: 'gemini',
+          modelLabel: activeModel,
+        });
 
         currentPhase = 'persist';
         await persistTurn(supabase, user.id, text, replyText, {
@@ -959,7 +1068,7 @@ export async function runAiAgent(params: {
 
         return {
           status: 'ok',
-          htmlText: escapeHtml(replyText),
+          htmlText: formatMarkdownToTelegramHtml(replyText),
           plainText: replyText,
           toolCalls: executedTools,
         };
@@ -987,6 +1096,10 @@ export async function runAiAgent(params: {
           fnArgs,
           iter === MAX_AGENT_ITERATIONS - 1
         );
+
+        if (toolOutcome.responsePayload !== undefined) {
+          executedToolPayloads.push(toolOutcome.responsePayload);
+        }
 
         if (didToolMutateDatabase(fnName, toolOutcome)) {
           executedMutatingTools.push(fnName);
@@ -1050,8 +1163,6 @@ export async function runAiAgent(params: {
     return {
       status: 'fallback',
       reason: 'max_iterations',
-      executionError: true,
-      errorMessage: 'Melebihi batas iterasi pemanggilan tool AI.',
     };
   } catch (err) {
     const errorName = err instanceof Error ? err.name : 'Error';
@@ -1069,8 +1180,6 @@ export async function runAiAgent(params: {
     return {
       status: 'fallback',
       reason: 'exception',
-      executionError: true,
-      errorMessage,
     };
   }
 }

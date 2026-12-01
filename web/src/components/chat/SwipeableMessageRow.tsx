@@ -613,7 +613,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
       {isFailed && (
         <div className="animate-slide-up-fade mt-1.5 flex max-w-[84%] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">
+          <span className="whitespace-pre-line break-words">
             {msg.errorMessage || "Gagal terkirim."}
           </span>
           {msg.retryPayload && (

@@ -62,10 +62,10 @@ function getPreviousWibMonth(month: string): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function getElapsedDaysForMonth(month: string): number {
-  const currentWibMonth = getCurrentWibMonth();
+function getElapsedDaysForMonth(month: string, now: Date = new Date()): number {
+  const currentWibMonth = getCurrentWibMonth(now);
   if (month === currentWibMonth) {
-    const day = Number.parseInt(getCurrentWibDate().slice(8, 10), 10);
+    const day = Number.parseInt(getCurrentWibDate(now).slice(8, 10), 10);
     return Math.max(day, 1);
   }
   const [yStr, mStr] = month.split('-');
@@ -79,7 +79,14 @@ async function fetchAllPaginatedRows<T>(
   maxRows: number = 10000
 ): Promise<{ data: T[]; error: { code?: string; message?: string; details?: string; hint?: string } | null }> {
   const BATCH_SIZE = 1000;
-  const firstQuery = buildQuery() as {
+  const applyDeterministicOrder = (q: unknown) => {
+    const candidate = q as { order?: (col: string, opts?: { ascending?: boolean }) => unknown };
+    return typeof candidate?.order === 'function'
+      ? candidate.order('id', { ascending: true })
+      : q;
+  };
+
+  const firstQuery = applyDeterministicOrder(buildQuery()) as {
     range?: (from: number, to: number) => Promise<{ data: T[] | null; error: { code?: string; message?: string; details?: string; hint?: string } | null }>;
   } & PromiseLike<{ data: T[] | null; error: { code?: string; message?: string; details?: string; hint?: string } | null }>;
 
@@ -93,7 +100,7 @@ async function fetchAllPaginatedRows<T>(
 
   while (all.length < maxRows) {
     const batchLimit = Math.min(BATCH_SIZE, maxRows - all.length);
-    const q = (offset === 0 ? firstQuery : buildQuery()) as {
+    const q = (offset === 0 ? firstQuery : applyDeterministicOrder(buildQuery())) as {
       range: (from: number, to: number) => Promise<{ data: T[] | null; error: { code?: string; message?: string; details?: string; hint?: string } | null }>;
     };
     const { data, error } = await q.range(offset, offset + batchLimit - 1);
@@ -116,7 +123,10 @@ export async function getWebDashboard(
   userId: string,
   monthParam?: string
 ): Promise<WebDashboardResponse> {
-  const month = monthParam?.trim() || getCurrentWibMonth();
+  const now = new Date();
+  const month = monthParam?.trim() || getCurrentWibMonth(now);
+  const currentWibMonth = getCurrentWibMonth(now);
+  const todayWibYmd = getCurrentWibDate(now);
   const { startIso, endExclusiveIso } = getWibMonthRange(month);
   const previousMonth = getPreviousWibMonth(month);
   const prevRange = getWibMonthRange(previousMonth);
@@ -131,11 +141,12 @@ export async function getWebDashboard(
     fetchAllPaginatedRows<{
       type: string;
       amount: number;
+      transaction_date?: string | null;
       categories?: { name?: string } | Array<{ name?: string }> | null;
     }>(() =>
       supabase
         .from('transactions')
-        .select('type, amount, categories(name)')
+        .select('type, amount, transaction_date, categories(name)')
         .eq('user_id', userId)
         .is('deleted_at', null)
         .gte('transaction_date', startIso)
@@ -199,6 +210,15 @@ export async function getWebDashboard(
     });
     throw new Error(`Supabase dashboard budgets failed: ${budgetsRes.error.code ?? 'ERR'}`);
   }
+  if (debtsRes.error) {
+    console.error('[supabase] dashboard debts failed:', {
+      code: debtsRes.error.code,
+      message: debtsRes.error.message,
+      details: debtsRes.error.details,
+      hint: debtsRes.error.hint,
+    });
+    throw new Error(`Supabase dashboard debts failed: ${debtsRes.error.code ?? 'ERR'}`);
+  }
 
   const wallets = (walletsRes.data ?? []).map((w) => {
     const rec = w as {
@@ -220,11 +240,13 @@ export async function getWebDashboard(
 
   let totalIncome = 0;
   let totalExpense = 0;
+  let burnRateExpense = 0;
   const spentByCategory = new Map<ExpenseCategory, number>();
 
   for (const row of (currTxRes.data ?? []) as Array<{
     type: string;
     amount: number;
+    transaction_date?: string | null;
     categories?: { name?: string } | Array<{ name?: string }> | null;
   }>) {
     const amount = Number(row.amount ?? 0);
@@ -232,6 +254,12 @@ export async function getWebDashboard(
       totalIncome += amount;
     } else if (row.type === 'expense') {
       totalExpense += amount;
+      const txYmd = row.transaction_date
+        ? getCurrentWibDate(new Date(row.transaction_date))
+        : '';
+      if (month !== currentWibMonth || !txYmd || txYmd <= todayWibYmd) {
+        burnRateExpense += amount;
+      }
       const catObj = Array.isArray(row.categories)
         ? row.categories[0]
         : row.categories;
@@ -258,8 +286,8 @@ export async function getWebDashboard(
       ) / 10;
   }
 
-  const elapsedDays = getElapsedDaysForMonth(month);
-  const dailyBurnRate = Math.round(totalExpense / elapsedDays);
+  const elapsedDays = getElapsedDaysForMonth(month, now);
+  const dailyBurnRate = Math.round(burnRateExpense / elapsedDays);
 
   const categoryBreakdown = Array.from(spentByCategory.entries())
     .map(([category, amount]) => ({
@@ -290,7 +318,7 @@ export async function getWebDashboard(
 
   let totalReceivable = 0;
   let totalPayable = 0;
-  if (!debtsRes.error && Array.isArray(debtsRes.data)) {
+  if (Array.isArray(debtsRes.data)) {
     for (const d of debtsRes.data as Array<{
       direction?: string;
       total_amount?: number;

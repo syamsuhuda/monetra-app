@@ -505,7 +505,9 @@ export async function buildFinancialReportWorkbook(
       const statusText = w.isArchived ? 'Diarsipkan' : 'Aktif';
       const displayName = w.isDefault ? `${w.name} (Utama)` : w.name;
       const driftLabel =
-        w.ledgerDrift === 0 ? 'Sehat (Rp 0)' : `Drift Rp ${w.ledgerDrift}`;
+        w.ledgerDrift === 0
+          ? 'Sehat (Rp 0)'
+          : `Drift ${w.ledgerDrift < 0 ? '-' : ''}Rp ${Math.abs(Math.round(w.ledgerDrift)).toLocaleString('id-ID')}`;
 
       r.values = [
         idx + 1,
@@ -590,7 +592,7 @@ export async function buildFinancialReportWorkbook(
           result: summary.totalLiquidBalance,
         }
       : 0,
-    metadata.ledgerHealthy ? 'Semua Sehat' : `Total Drift Rp ${metadata.totalDrift}`,
+    metadata.ledgerHealthy ? 'Semua Sehat' : `Total Drift Rp ${Math.round(metadata.totalDrift).toLocaleString('id-ID')}`,
     '',
   ];
   styleTotalRow(totalWalletRow, 8);
@@ -1197,7 +1199,7 @@ export async function buildFinancialReportWorkbook(
     `Periode: ${metadata.periodLabel} | Status Integritas Ledger: ${
       metadata.ledgerHealthy
         ? 'SEHAT (Drift Rp 0)'
-        : `PERLU PERHATIAN (Drift Rp ${metadata.totalDrift})`
+        : `PERLU PERHATIAN (Drift Rp ${Math.round(metadata.totalDrift).toLocaleString('id-ID')})`
     }`
   );
 
@@ -1662,7 +1664,9 @@ export async function buildFinancialReportWorkbook(
         w.currentBalance,
         share,
         w.periodNetMutation,
-        w.ledgerDrift === 0 ? 'Sehat' : `Drift Rp ${w.ledgerDrift}`,
+        w.ledgerDrift === 0
+          ? 'Sehat'
+          : `Drift ${w.ledgerDrift < 0 ? '-' : ''}Rp ${Math.abs(Math.round(w.ledgerDrift)).toLocaleString('id-ID')}`,
       ];
       styleDataRow(r, 7, idx % 2 === 1);
       r.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };

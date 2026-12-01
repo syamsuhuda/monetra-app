@@ -189,6 +189,49 @@ export function BackupRestoreSheet({
   const [restoreResult, setRestoreResult] = useState<BackupRestoreResponse | null>(null);
   const [isRestoringBusy, setIsRestoringBusy] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [pinHardLocked, setPinHardLocked] = useState(false);
+  const [pinLockoutUntilMs, setPinLockoutUntilMs] = useState<number | null>(null);
+  const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+
+  useEffect(() => {
+    if (!pinLockoutUntilMs) {
+      setLockoutRemainingSec(0);
+      return;
+    }
+    const update = () => {
+      const rem = Math.max(0, Math.ceil((pinLockoutUntilMs - Date.now()) / 1000));
+      setLockoutRemainingSec(rem);
+      if (rem <= 0) {
+        setPinLockoutUntilMs(null);
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [pinLockoutUntilMs]);
+
+  const applyPinErrorState = (err: unknown) => {
+    setBackupPin("");
+    setRestorePin("");
+    if (err instanceof ApiError) {
+      if (err.code === "PIN_HARD_LOCKED" || err.isHardLocked) {
+        setPinHardLocked(true);
+        return;
+      }
+      if (err.status === 423 || err.code === "PIN_LOCKED") {
+        const untilMs = err.lockedUntil ? Date.parse(err.lockedUntil) : NaN;
+        const sec =
+          typeof err.retryAfterSeconds === "number" && err.retryAfterSeconds > 0
+            ? err.retryAfterSeconds
+            : 30;
+        setPinLockoutUntilMs(
+          Number.isFinite(untilMs) && untilMs > Date.now()
+            ? untilMs
+            : Date.now() + sec * 1000,
+        );
+      }
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -220,13 +263,15 @@ export function BackupRestoreSheet({
   if (!isOpen) return null;
 
   const isBusy = isCreatingBackup || isRestoringBusy;
+  const isPinLocked = pinHardLocked || lockoutRemainingSec > 0;
   const strength = evaluatePassphraseStrength(passphrase);
   const isPassphraseReady =
     keyMode === "passphrase"
       ? passphrase.length >= MIN_PASSPHRASE_LENGTH && passphrase === confirmPassphrase
       : recoveryKey.length === 64 && savedRecoveryKeyAck;
   const isBackupPinValid = /^\d{6}$/.test(backupPin.trim());
-  const canSubmitBackup = isPassphraseReady && isBackupPinValid && !isBusy;
+  const canSubmitBackup =
+    isPassphraseReady && isBackupPinValid && !isBusy && !isPinLocked;
 
   const handleCopyRecoveryKey = async () => {
     try {
@@ -273,6 +318,7 @@ export function BackupRestoreSheet({
         setConfirmPassphrase("");
       }
     } catch (err) {
+      applyPinErrorState(err);
       setBackupError(formatStepUpErrorMessage(err));
     } finally {
       setIsCreatingBackup(false);
@@ -371,6 +417,7 @@ export function BackupRestoreSheet({
       setRestoreSecret("");
       notifyDataChanged();
     } catch (err) {
+      applyPinErrorState(err);
       setRestoreError(formatStepUpErrorMessage(err));
     } finally {
       setIsRestoringBusy(false);
@@ -677,10 +724,11 @@ export function BackupRestoreSheet({
                 type="password"
                 inputMode="numeric"
                 maxLength={6}
+                disabled={isPinLocked || isBusy}
                 value={backupPin}
                 onChange={(e) => setBackupPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="••••••"
-                className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-emerald-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
 
@@ -693,12 +741,15 @@ export function BackupRestoreSheet({
               </span>
             </div>
 
-            {backupError && (
+            {(backupError || lockoutRemainingSec > 0) && (
               <div
                 role="alert"
-                className="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
+                className="whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
               >
-                {backupError}
+                {backupError || "Verifikasi PIN dibatasi sementara."}
+                {lockoutRemainingSec > 0 && !pinHardLocked
+                  ? ` (Coba lagi dalam ${lockoutRemainingSec} detik)`
+                  : ""}
               </div>
             )}
 
@@ -1014,21 +1065,25 @@ export function BackupRestoreSheet({
                     type="password"
                     inputMode="numeric"
                     maxLength={6}
+                    disabled={isPinLocked || isBusy}
                     value={restorePin}
                     onChange={(e) =>
                       setRestorePin(e.target.value.replace(/\D/g, "").slice(0, 6))
                     }
                     placeholder="••••••"
-                    className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-rose-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </div>
 
-                {restoreError && (
+                {(restoreError || lockoutRemainingSec > 0) && (
                   <div
                     role="alert"
-                    className="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
+                    className="whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
                   >
-                    {restoreError}
+                    {restoreError || "Verifikasi PIN dibatasi sementara."}
+                    {lockoutRemainingSec > 0 && !pinHardLocked
+                      ? ` (Coba lagi dalam ${lockoutRemainingSec} detik)`
+                      : ""}
                   </div>
                 )}
 
@@ -1049,6 +1104,7 @@ export function BackupRestoreSheet({
                     type="submit"
                     disabled={
                       isBusy ||
+                      isPinLocked ||
                       confirmationText.trim().toUpperCase() !== "PULIHKAN" ||
                       !/^\d{6}$/.test(restorePin.trim())
                     }

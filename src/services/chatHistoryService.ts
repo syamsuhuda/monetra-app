@@ -307,7 +307,14 @@ export async function getRecentHistory(
     .order('created_at', { ascending: false })
     .limit(limit);
 
-  if (error || !data) return [];
+  if (error) {
+    console.warn('[chat-history] Failed to fetch recent history:', {
+      code: error.code,
+      message: error.message,
+    });
+    return [];
+  }
+  if (!data) return [];
   const chronological = (data as ChatMessageEntry[]).reverse();
   return prepareAiContextHistory(chronological, limit);
 }
@@ -333,7 +340,14 @@ export async function getRecentReceiptMemories(
       .order('id', { ascending: false })
       .limit(limit);
 
-    if (error || !Array.isArray(data)) return [];
+    if (error) {
+      console.warn('[chat-history] Failed to fetch receipt memories:', {
+        code: error.code,
+        message: error.message,
+      });
+      return [];
+    }
+    if (!Array.isArray(data)) return [];
 
     const normalized: ReceiptMemoryContextEntry[] = [];
     for (const row of data as Array<{
@@ -596,6 +610,13 @@ export async function getWebChatHistory(
     .order('id', { ascending: false })
     .limit(limit);
 
-  if (error || !data) return [];
+  if (error) {
+    console.error('[chat-history] Failed to fetch web chat history:', {
+      code: error.code,
+      message: error.message,
+    });
+    throw new Error(`Supabase web chat history failed: ${error.code ?? 'ERR'}`);
+  }
+  if (!data) return [];
   return (data as StoredChatMessage[]).reverse();
 }

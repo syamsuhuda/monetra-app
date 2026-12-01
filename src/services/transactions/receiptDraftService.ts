@@ -52,10 +52,11 @@ export class ReceiptDraftService {
     status?: PendingReceiptRecord['status'];
     splitJson?: SplitBillResult | null;
   }): Promise<PendingReceiptRecord> {
-    // Idempotency check if Telegram retried the same photo update
+    // Idempotency check scoped to user_id if Telegram/WA retried the same photo update
     const { data: existing } = await this.supabase
       .from('pending_receipts')
       .select('*')
+      .eq('user_id', input.userId)
       .eq('external_message_id', input.externalMessageId)
       .maybeSingle();
 
@@ -205,6 +206,7 @@ export class ReceiptDraftService {
       .update(updatePayload)
       .eq('id', draftId)
       .eq('user_id', userId)
+      .in('status', ['pending', 'awaiting_split', 'split_ready'])
       .select('*')
       .maybeSingle();
 
@@ -235,6 +237,13 @@ export class ReceiptDraftService {
           required_amount: insufficient.details.requiredAmount,
           shortfall: insufficient.details.shortfall,
           message: formatInsufficientBalanceText(insufficient.details, 'plain'),
+        };
+      }
+      if (isWalletArchivedError(error)) {
+        return {
+          confirmed: false,
+          code: 'WALLET_ARCHIVED',
+          message: new WalletArchivedError().message,
         };
       }
       throw new Error(
@@ -268,6 +277,13 @@ export class ReceiptDraftService {
           required_amount: insufficient.details.requiredAmount,
           shortfall: insufficient.details.shortfall,
           message: formatInsufficientBalanceText(insufficient.details, 'plain'),
+        };
+      }
+      if (isWalletArchivedError(error)) {
+        return {
+          confirmed: false,
+          code: 'WALLET_ARCHIVED',
+          message: new WalletArchivedError().message,
         };
       }
       throw new Error(
@@ -332,6 +348,9 @@ export class ReceiptDraftService {
     });
 
     if (error) {
+      const insufficient = parseInsufficientBalanceError(error, 'debt_payment');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(error)) throw new WalletArchivedError();
       throw new Error(
         `Supabase settle_receivable failed: ${error.code ?? 'ERR'}`
       );
@@ -379,6 +398,13 @@ export class ReceiptDraftService {
           required_amount: insufficient.details.requiredAmount,
           shortfall: insufficient.details.shortfall,
           message: formatInsufficientBalanceText(insufficient.details, 'plain'),
+        };
+      }
+      if (isWalletArchivedError(error)) {
+        return {
+          confirmed: false,
+          code: 'WALLET_ARCHIVED',
+          message: new WalletArchivedError().message,
         };
       }
       throw new Error(
