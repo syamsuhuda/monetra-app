@@ -488,12 +488,14 @@ webChatDomainRoutes.post('/action', async (c) => {
                   )
                 : [];
             const baseLines = [
-              '💸 Uang Keluar Tercatat',
-              `• Item: ${res.description ?? '-'}`,
-              `• Nominal: -${formatRupiah(res.amount ?? 0)}`,
+              '💸 **Pengeluaran Tercatat**',
+              '',
+              `• Keterangan: **${res.description ?? '-'}**`,
+              `• Nominal: **-${formatRupiah(res.amount ?? 0)}**`,
               `• Kategori: ${res.category_icon ?? '📌'} ${res.category_name ?? 'Lainnya'}`,
-              `• Dompet: ${res.wallet_name ?? '-'} (Sisa: ${formatRupiah(res.wallet_balance ?? 0)})`,
-              `• Total Uang di Dompet: ${formatRupiah(res.total_balance ?? 0)}`,
+              `• Dompet: ${res.wallet_name ?? '-'}`,
+              `• Sisa saldo: **${formatRupiah(res.wallet_balance ?? 0)}**`,
+              `• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`,
             ];
             replyText =
               warnings.length > 0
@@ -508,17 +510,20 @@ webChatDomainRoutes.post('/action', async (c) => {
           if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
           const draft = await txService.getPendingReceipt(user.id, payload);
           if (!draft || (draft.status !== 'pending' && draft.status !== 'split_ready' && draft.status !== 'awaiting_split')) {
-            replyText = '⚠️ Draft struk tidak ditemukan atau sudah diproses, Bos.';
+            replyText = '⚠️ Ringkasan struk tidak ditemukan atau sudah diproses sebelumnya.';
           } else {
             await txService.updatePendingReceiptStatus(user.id, draft.id, 'awaiting_split');
             const itemList = (draft.items_json ?? []).map(
               (it, idx) => `${idx + 1}. ${it.qty}x ${it.name} — ${formatRupiah(it.subtotal)}`
             );
             replyText = [
-              `✂️ Split Bill — ${draft.merchant} (Total: ${formatRupiah(Number(draft.amount))})`,
+              `✂️ **Split Bill — ${draft.merchant}**`,
+              `Total: **${formatRupiah(Number(draft.amount))}**`,
+              '',
+              '**Daftar Item:**',
               ...itemList,
               '',
-              'Ketik pembagiannya Bos (misal: "saya 1 pie dibagi 2 dengan hakim, sisanya bagi rata" atau "bagi rata 3").',
+              'Ketik pembagiannya di sini (contoh: "saya 1 pie dibagi 2 dengan hakim, sisanya bagi rata" atau "bagi rata 3").',
             ].join('\n');
             buttons = [{ label: '❌ Batal', action: 'receipt_cancel', payload: draft.id }];
           }
@@ -529,8 +534,8 @@ webChatDomainRoutes.post('/action', async (c) => {
           if (!payload) return { status: 400, body: { error: 'payload draftId wajib diisi' } };
           const cancelled = await txService.cancelPendingReceipt(user.id, payload);
           replyText = cancelled
-            ? '❌ Pencatatan struk dibatalkan, Bos. Saldo tidak berubah.'
-            : 'ℹ️ Draft struk sudah diproses atau tidak ditemukan.';
+            ? '❌ Pencatatan struk dibatalkan. Saldo dompet tidak berubah.'
+            : 'ℹ️ Struk ini sudah diproses atau tidak ditemukan.';
           break;
         }
 
@@ -548,16 +553,18 @@ webChatDomainRoutes.post('/action', async (c) => {
                       shortfall: res.shortfall ?? 0,
                       operation: 'split_bill',
                     },
-                    'plain'
+                    'markdown'
                   )
-                : `⚠️ ${res.message ?? 'Gagal menyimpan porsi Bos.'}`;
+                : `⚠️ ${res.message ?? 'Gagal menyimpan bagian Anda.'}`;
           } else {
             replyText = [
-              '💸 Porsi Bos Tercatat',
-              `• Item: ${res.description ?? '-'}`,
-              `• Nominal: -${formatRupiah(res.amount ?? 0)}`,
-              `• Dompet: ${res.wallet_name ?? '-'} (Sisa: ${formatRupiah(res.wallet_balance ?? 0)})`,
-              `• Total Uang di Dompet: ${formatRupiah(res.total_balance ?? 0)}`,
+              '💸 **Bagian Anda Tercatat**',
+              '',
+              `• Keterangan: **${res.description ?? '-'}**`,
+              `• Nominal: **-${formatRupiah(res.amount ?? 0)}**`,
+              `• Dompet: ${res.wallet_name ?? '-'}`,
+              `• Sisa saldo: **${formatRupiah(res.wallet_balance ?? 0)}**`,
+              `• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`,
             ].join('\n');
             buttons = [{ label: '❌ Batalkan', action: 'tx_undo', payload: res.transaction_id }];
           }
@@ -578,17 +585,18 @@ webChatDomainRoutes.post('/action', async (c) => {
                       shortfall: res.shortfall ?? 0,
                       operation: 'split_bill',
                     },
-                    'plain'
+                    'markdown'
                   )
                 : `⚠️ ${res.message ?? 'Gagal menyimpan talangan.'}`;
           } else {
             replyText = [
-              `💳 Split Bill & Talangan Tercatat — ${res.merchant ?? '-'}`,
-              `• Total Terpotong dari ${res.wallet_name ?? '-'}: -${formatRupiah(res.grand_total ?? 0)}`,
-              `• Porsi Saya: ${formatRupiah(res.my_amount ?? 0)}`,
-              `• Talangan (${res.receivables_count ?? 0} piutang: ${res.friend_names ?? '-'}): ${formatRupiah(res.others_total ?? 0)}`,
-              `• Sisa Saldo ${res.wallet_name ?? '-'}: ${formatRupiah(res.wallet_balance ?? 0)}`,
-              `• Total Uang di Dompet: ${formatRupiah(res.total_balance ?? 0)}`,
+              `💳 **Split Bill & Talangan Tercatat — ${res.merchant ?? '-'}**`,
+              '',
+              `• Total terpotong dari ${res.wallet_name ?? '-'}: **-${formatRupiah(res.grand_total ?? 0)}**`,
+              `• Bagian saya: **${formatRupiah(res.my_amount ?? 0)}**`,
+              `• Talangan teman (${res.receivables_count ?? 0} tagihan — ${res.friend_names ?? '-'}): **${formatRupiah(res.others_total ?? 0)}**`,
+              `• Sisa saldo ${res.wallet_name ?? '-'}: **${formatRupiah(res.wallet_balance ?? 0)}**`,
+              `• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`,
             ].join('\n');
           }
           break;
@@ -599,11 +607,11 @@ webChatDomainRoutes.post('/action', async (c) => {
           try {
             const res = await txService.undoTransactionById(user.id, payload);
             replyText = res.undone
-              ? `↩️ Transaksi dibatalkan (${res.description ?? '-'} ${formatRupiah(res.amount ?? 0)}). Saldo ${res.wallet_name ?? '-'}: ${formatRupiah(res.wallet_balance ?? 0)}.`
+              ? `↩️ **Transaksi Dibatalkan**\n\n• ${res.description ?? '-'} (${formatRupiah(res.amount ?? 0)})\n• Saldo ${res.wallet_name ?? '-'}: **${formatRupiah(res.wallet_balance ?? 0)}**`
               : `ℹ️ ${res.message ?? 'Transaksi sudah dibatalkan.'}`;
           } catch (err) {
             if (err instanceof InsufficientBalanceError) {
-              replyText = formatInsufficientBalanceText(err.details, 'plain');
+              replyText = formatInsufficientBalanceText(err.details, 'markdown');
             } else if (err instanceof WalletArchivedError) {
               replyText = `⚠️ ${err.message}`;
             } else {
@@ -621,11 +629,11 @@ webChatDomainRoutes.post('/action', async (c) => {
           try {
             const res = await txService.undoTransactionsBatch(user.id, `${payload.trim()}_`);
             replyText = res.undone
-              ? `↩️ ${res.undone_count} transaksi batch dibatalkan. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
-              : `ℹ️ ${res.message ?? 'Batch sudah dibatalkan.'}`;
+              ? `↩️ **${res.undone_count} Catatan Transaksi Dibatalkan**\n\n• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`
+              : `ℹ️ ${res.message ?? 'Catatan transaksi ini sudah dibatalkan.'}`;
           } catch (err) {
             if (err instanceof InsufficientBalanceError) {
-              replyText = formatInsufficientBalanceText(err.details, 'plain');
+              replyText = formatInsufficientBalanceText(err.details, 'markdown');
             } else if (err instanceof WalletArchivedError) {
               replyText = `⚠️ ${err.message}`;
             } else {
@@ -645,8 +653,8 @@ webChatDomainRoutes.post('/action', async (c) => {
               : `web_settle_${crypto.randomUUID()}`,
           });
           replyText = res.settled
-            ? `✅ Pelunasan dari ${res.debtor_name} (+${formatRupiah(res.paid_amount ?? 0)}) masuk ke ${res.wallet_name}. Total dompet: ${formatRupiah(res.total_balance ?? 0)}.`
-            : `ℹ️ ${res.message ?? 'Piutang sudah lunas.'}`;
+            ? `✅ **Pelunasan Tagihan Tercatat**\n\n• Dari: **${res.debtor_name}** (**+${formatRupiah(res.paid_amount ?? 0)}**)\n• Masuk ke dompet: ${res.wallet_name}\n• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`
+            : `ℹ️ ${res.message ?? 'Tagihan ini sudah lunas.'}`;
           break;
         }
 

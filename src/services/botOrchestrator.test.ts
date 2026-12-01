@@ -1,4 +1,4 @@
-﻿import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as aiAgentModule from './aiAgentService';
 import { BotOrchestrator } from './botOrchestrator';
 import { formatTelegramEventReply } from './telegramService';
@@ -242,10 +242,10 @@ describe('BotOrchestrator - Batch Input & Reconciliation', () => {
       expect(res.event.type).toBe('help');
 
       const tgHtml = formatTelegramEventReply(res.event, 'Asia/Jakarta');
-      expect(tgHtml).toContain('Bos');
-      expect(tgHtml).toContain('Catat Uang Masuk');
+      expect(tgHtml).toContain('Panduan Singkat Monetra');
+      expect(tgHtml).toContain('Catat Pemasukan');
       expect(tgHtml).toContain('Foto Struk');
-      expect(tgHtml).toContain('Pinjaman');
+      expect(tgHtml).toContain('Utang, Piutang');
       expect(tgHtml).toContain('Saldo, Ringkasan');
       expect(tgHtml).toContain('/reset');
       expect(tgHtml.toLowerCase()).not.toContain('gemini');

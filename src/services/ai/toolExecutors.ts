@@ -2,7 +2,11 @@ import {
   EXPENSE_CATEGORIES,
   normalizeExpenseCategory,
 } from '../../constants/categories';
-import { formatRupiah } from '../../lib/formatter';
+import {
+  formatDateTimeWIB,
+  formatDateWIB,
+  formatRupiah,
+} from '../../lib/formatter';
 import {
   InsufficientBalanceError,
   type InsufficientBalanceDetails,
@@ -424,16 +428,25 @@ export async function executeAgentTool(params: {
           }
           const html = [
             '🔄 <b>Transfer Antar-Dompet Berhasil</b>',
-            `• Dari: ${escapeHtml(tfRes.from_wallet_name ?? '-')} (Sisa: <b>${escapeHtml(formatRupiah(tfRes.from_wallet_balance ?? 0))}</b>)`,
-            `• Ke: ${escapeHtml(tfRes.to_wallet_name ?? '-')} (Saldo: <b>${escapeHtml(formatRupiah(tfRes.to_wallet_balance ?? 0))}</b>)`,
+            '',
+            `• Dari: ${escapeHtml(tfRes.from_wallet_name ?? '-')} (sisa <b>${escapeHtml(formatRupiah(tfRes.from_wallet_balance ?? 0))}</b>)`,
+            `• Ke: ${escapeHtml(tfRes.to_wallet_name ?? '-')} (saldo <b>${escapeHtml(formatRupiah(tfRes.to_wallet_balance ?? 0))}</b>)`,
             `• Nominal: <b>${escapeHtml(formatRupiah(tfRes.amount ?? 0))}</b>`,
-            `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(tfRes.total_balance ?? 0))}</b>`,
+            `• Total saldo dompet: <b>${escapeHtml(formatRupiah(tfRes.total_balance ?? 0))}</b>`,
+          ].join('\n');
+          const plainText = [
+            '🔄 **Transfer Antar-Dompet Berhasil**',
+            '',
+            `• Dari: ${tfRes.from_wallet_name ?? '-'} (sisa **${formatRupiah(tfRes.from_wallet_balance ?? 0)}**)`,
+            `• Ke: ${tfRes.to_wallet_name ?? '-'} (saldo **${formatRupiah(tfRes.to_wallet_balance ?? 0)}**)`,
+            `• Nominal: **${formatRupiah(tfRes.amount ?? 0)}**`,
+            `• Total saldo dompet: **${formatRupiah(tfRes.total_balance ?? 0)}**`,
           ].join('\n');
           return {
             mutated: true,
             shortCircuit: {
               htmlText: html,
-              plainText: `Transfer ${tfRes.from_wallet_name} -> ${tfRes.to_wallet_name} ${formatRupiah(amount)} berhasil.`,
+              plainText,
             },
           };
         }
@@ -550,7 +563,7 @@ export async function executeAgentTool(params: {
 
         const resolvedWalletName = rec.wallet_name ?? wallet.name;
         const defaultWalletNote = walletCheck.usedDefaultWallet
-          ? `Pakai dompet default: ${resolvedWalletName}`
+          ? `Pakai dompet utama: ${resolvedWalletName}`
           : null;
 
         const baseHtml = formatTelegramTransactionCard({
@@ -566,7 +579,24 @@ export async function executeAgentTool(params: {
           timeZone,
           isBackdated: Boolean(dateCheck.dateIso),
         });
-        const basePlain = `Tercatat ${item.description} ${formatRupiah(amount)} (${cat.name}, ${resolvedWalletName}${walletCheck.usedDefaultWallet ? ' — dompet default' : ''}).`;
+        const isExpense = item.type === 'expense';
+        const txTitlePlain = isExpense ? '💸 **Pengeluaran Tercatat**' : '💰 **Pemasukan Tercatat**';
+        const txSignPlain = isExpense ? '-' : '+';
+        const balLabelPlain = isExpense ? 'Sisa saldo' : 'Saldo terbaru';
+        const timeTextPlain = dateCheck.dateIso
+          ? `${formatDateWIB(occurredAt, timeZone)} (Tanggal sebelumnya)`
+          : formatDateTimeWIB(occurredAt, timeZone);
+        const basePlain = [
+          txTitlePlain,
+          '',
+          `• Keterangan: **${item.description}**`,
+          `• Nominal: **${txSignPlain}${formatRupiah(amount)}**`,
+          `• Kategori: ${cat.icon} ${cat.name}`,
+          `• Dompet: ${resolvedWalletName}${walletCheck.usedDefaultWallet ? ' (dompet utama)' : ''}`,
+          `• ${balLabelPlain}: **${formatRupiah(rec.wallet_balance ?? wallet.current_balance)}**`,
+          `• Total saldo dompet: **${formatRupiah(rec.total_balance ?? wallet.current_balance)}**`,
+          `• Waktu: ${timeTextPlain}`,
+        ].join('\n');
 
         const html =
           budgetWarnings.length > 0
@@ -863,9 +893,11 @@ export async function executeAgentTool(params: {
       }
 
       const batchPlainBase = [
-        `${plainItemLines.length} catatan tersimpan, ${userNickname}:`,
+        `📦 **${plainItemLines.length} Catatan Tersimpan**`,
+        '',
         ...plainItemLines,
-        `Total: ${formatRupiah(totalBatchAmount)}`,
+        '',
+        `Total: **${formatRupiah(totalBatchAmount)}**`,
       ].join('\n');
 
       const batchPlainText =
@@ -874,9 +906,11 @@ export async function executeAgentTool(params: {
           : batchPlainBase;
 
       const htmlBase = [
-        `<b>${linesHtml.length} catatan tersimpan, ${escapeHtml(userNickname)}:</b>`,
+        `📦 <b>${linesHtml.length} Catatan Tersimpan</b>`,
+        '',
         ...linesHtml,
-        `<b>Total: ${escapeHtml(formatRupiah(totalBatchAmount))}</b>`,
+        '',
+        `Total: <b>${escapeHtml(formatRupiah(totalBatchAmount))}</b>`,
       ].join('\n');
 
       const html =
@@ -972,20 +1006,28 @@ export async function executeAgentTool(params: {
       if (rawWalletArg && !requestedWallet) {
         const availableNames =
           liveWallets.map((w) => w.name).join(', ') || 'Belum ada';
-        const missingPlain = `Dompet "${rawWalletArg}" tidak ditemukan, ${userNickname}. Dompet aktif saat ini: ${availableNames}.`;
+        const missingPlain = `⚠️ Dompet "${rawWalletArg}" tidak ditemukan.\n\n**Dompet aktif:**\n${availableNames}`;
         return {
           mutated: false,
           responsePayload,
           shortCircuit: {
-            htmlText: escapeHtml(missingPlain),
+            htmlText: `⚠️ Dompet "${escapeHtml(rawWalletArg)}" tidak ditemukan.\n\n<b>Dompet aktif:</b>\n${escapeHtml(availableNames)}`,
             plainText: missingPlain,
           },
         };
       }
 
       if (requestedWallet) {
-        const plainText = `💳 Saldo **${requestedWallet.name}** saat ini: **${requestedWallet.formattedBalance}** (Total seluruh dompet: ${formatRupiah(totalBalance)}).`;
-        const htmlText = `💳 Saldo <b>${escapeHtml(requestedWallet.name)}</b> saat ini: <b>${escapeHtml(requestedWallet.formattedBalance)}</b>\n💰 Total seluruh dompet: <b>${escapeHtml(formatRupiah(totalBalance))}</b>`;
+        const plainText = [
+          `👛 **Saldo ${requestedWallet.name} Saat Ini:** **${requestedWallet.formattedBalance}**`,
+          '',
+          `Total saldo dompet: **${formatRupiah(totalBalance)}**`,
+        ].join('\n');
+        const htmlText = [
+          `👛 <b>Saldo ${escapeHtml(requestedWallet.name)} Saat Ini:</b> <b>${escapeHtml(requestedWallet.formattedBalance)}</b>`,
+          '',
+          `Total saldo dompet: <b>${escapeHtml(formatRupiah(totalBalance))}</b>`,
+        ].join('\n');
         return {
           mutated: false,
           responsePayload,
@@ -995,7 +1037,7 @@ export async function executeAgentTool(params: {
 
       const walletLinesPlain =
         liveWallets.length > 0
-          ? liveWallets.map((w) => `• ${w.name}: ${formatRupiah(w.current_balance)}`)
+          ? liveWallets.map((w) => `• ${w.name}: **${formatRupiah(w.current_balance)}**`)
           : ['• Belum ada dompet aktif.'];
       const walletLinesHtml =
         liveWallets.length > 0
@@ -1010,14 +1052,18 @@ export async function executeAgentTool(params: {
         responsePayload,
         shortCircuit: {
           plainText: [
-            `💳 **Saldo Dompet Live (${userNickname})**`,
+            `👛 **Saldo Dompet Saat Ini**`,
+            '',
             ...walletLinesPlain,
-            `Total: **${formatRupiah(totalBalance)}**`,
+            '',
+            `Total saldo dompet: **${formatRupiah(totalBalance)}**`,
           ].join('\n'),
           htmlText: [
-            `💳 <b>Saldo Dompet Live (${escapeHtml(userNickname)})</b>`,
+            `👛 <b>Saldo Dompet Saat Ini</b>`,
+            '',
             ...walletLinesHtml,
-            `Total: <b>${escapeHtml(formatRupiah(totalBalance))}</b>`,
+            '',
+            `Total saldo dompet: <b>${escapeHtml(formatRupiah(totalBalance))}</b>`,
           ].join('\n'),
         },
       };
@@ -1440,26 +1486,30 @@ export async function executeAgentTool(params: {
 
           if (debtRes.ok) {
             const statusText = debtRes.isFullyPaid
-              ? 'Lunas Sepenuhnya 🎉'
+              ? 'Lunas sepenuhnya 🎉'
               : `Masih ada sisa ${formatRupiah(debtRes.remainingTotalAfter)}`;
             const html = [
               debtRes.isFullyPaid
-                ? '✅ <b>Pelunasan Dipinjam Teman (Lunas)</b>'
-                : '✅ <b>Cicilan Dipinjam Teman Tercatat</b>',
+                ? '✅ <b>Pelunasan Tagihan Teman (Lunas)</b>'
+                : '✅ <b>Cicilan Tagihan Teman Tercatat</b>',
+              '',
               `• Nama: <b>${escapeHtml(debtRes.counterpartyName)}</b>`,
-              `• Nominal Dibayar: <b>+${escapeHtml(formatRupiah(debtRes.paidAmount))}</b>`,
-              `• Dompet: ${escapeHtml(debtRes.walletName)} (Saldo terbaru: <b>${escapeHtml(formatRupiah(debtRes.updatedWalletBalance))}</b>)`,
-              `• Sisa Pinjaman: <b>${escapeHtml(formatRupiah(debtRes.remainingTotalAfter))}</b>`,
+              `• Nominal diterima: <b>+${escapeHtml(formatRupiah(debtRes.paidAmount))}</b>`,
+              `• Dompet: ${escapeHtml(debtRes.walletName)}`,
+              `• Saldo terbaru: <b>${escapeHtml(formatRupiah(debtRes.updatedWalletBalance))}</b>`,
+              `• Sisa tagihan: <b>${escapeHtml(formatRupiah(debtRes.remainingTotalAfter))}</b>`,
               `• Status: ${escapeHtml(statusText)}`,
             ].join('\n');
             const plain = [
               debtRes.isFullyPaid
-                ? '✅ Pelunasan Dipinjam Teman (Lunas)'
-                : '✅ Cicilan Dipinjam Teman Tercatat',
-              `• Nama: ${debtRes.counterpartyName}`,
-              `• Nominal Dibayar: +${formatRupiah(debtRes.paidAmount)}`,
-              `• Dompet: ${debtRes.walletName} (Saldo terbaru: ${formatRupiah(debtRes.updatedWalletBalance)})`,
-              `• Sisa Pinjaman: ${formatRupiah(debtRes.remainingTotalAfter)}`,
+                ? '✅ **Pelunasan Tagihan Teman (Lunas)**'
+                : '✅ **Cicilan Tagihan Teman Tercatat**',
+              '',
+              `• Nama: **${debtRes.counterpartyName}**`,
+              `• Nominal diterima: **+${formatRupiah(debtRes.paidAmount)}**`,
+              `• Dompet: ${debtRes.walletName}`,
+              `• Saldo terbaru: **${formatRupiah(debtRes.updatedWalletBalance)}**`,
+              `• Sisa tagihan: **${formatRupiah(debtRes.remainingTotalAfter)}**`,
               `• Status: ${statusText}`,
             ].join('\n');
             return { mutated: true, shortCircuit: { htmlText: html, plainText: plain } };
@@ -1570,20 +1620,33 @@ export async function executeAgentTool(params: {
       }
 
       const html = [
-        '🤝 <b>Talangan / Piutang Tercatat</b>',
+        '🤝 <b>Talangan Teman Tercatat</b>',
+        '',
         `• Teman: <b>${escapeHtml(res.debtor_name ?? debtorName)}</b>`,
         `• Keterangan: ${escapeHtml(res.description ?? desc)}`,
         `• Nominal: <b>${escapeHtml(formatRupiah(res.amount ?? amount))}</b>`,
-        `• Dari Dompet: ${escapeHtml(res.wallet_name ?? wallet.name)} (Sisa: <b>${escapeHtml(formatRupiah(res.wallet_balance ?? 0))}</b>)`,
-        `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(res.total_balance ?? 0))}</b>`,
-        '<i>ℹ️ Gunakan /piutang atau "lunas nama" saat teman sudah membayar.</i>',
+        `• Dari dompet: ${escapeHtml(res.wallet_name ?? wallet.name)} (sisa <b>${escapeHtml(formatRupiah(res.wallet_balance ?? 0))}</b>)`,
+        `• Total saldo dompet: <b>${escapeHtml(formatRupiah(res.total_balance ?? 0))}</b>`,
+        '',
+        '<i>ℹ️ Ketik <b>/piutang</b> atau "lunas nama" saat teman sudah membayar.</i>',
+      ].join('\n');
+      const plain = [
+        '🤝 **Talangan Teman Tercatat**',
+        '',
+        `• Teman: **${res.debtor_name ?? debtorName}**`,
+        `• Keterangan: ${res.description ?? desc}`,
+        `• Nominal: **${formatRupiah(res.amount ?? amount)}**`,
+        `• Dari dompet: ${res.wallet_name ?? wallet.name} (sisa **${formatRupiah(res.wallet_balance ?? 0)}**)`,
+        `• Total saldo dompet: **${formatRupiah(res.total_balance ?? 0)}**`,
+        '',
+        '_ℹ️ Ketik **/piutang** atau "lunas nama" saat teman sudah membayar._',
       ].join('\n');
 
       return {
         mutated: true,
         shortCircuit: {
           htmlText: html,
-          plainText: `Talangan ${debtorName} ${formatRupiah(amount)} (${desc}) dari ${wallet.name}.`,
+          plainText: plain,
         },
       };
     }
@@ -1621,7 +1684,7 @@ export async function executeAgentTool(params: {
         }
         console.error('[tool] query_financial_data failed:', rawErr.slice(0, 160));
         const safeMsg =
-          'Gagal membaca ringkasan transaksi dari database saat ini. Coba ulangi beberapa saat lagi ya, Bos.';
+          'Gagal membaca ringkasan transaksi saat ini. Silakan coba beberapa saat lagi.';
         return {
           mutated: false,
           responsePayload: {
@@ -1651,7 +1714,7 @@ export async function executeAgentTool(params: {
       }
       const cancelled = await txService.cancelPendingReceipt(user.id, draftId);
       if (!cancelled) {
-        const msg = 'Draft struk tidak ditemukan atau sudah diproses sebelumnya.';
+        const msg = 'Ringkasan struk tidak ditemukan atau sudah diproses sebelumnya.';
         return {
           mutated: false,
           responsePayload: { ok: false, error: 'DRAFT_NOT_FOUND', message: msg },
@@ -1664,8 +1727,8 @@ export async function executeAgentTool(params: {
       return {
         mutated: true,
         shortCircuit: {
-          htmlText: '❌ Draft struk dibatalkan. Saldo tidak berubah.',
-          plainText: 'Draft struk dibatalkan.',
+          htmlText: '❌ Pencatatan struk dibatalkan. Saldo dompet tidak berubah.',
+          plainText: '❌ Pencatatan struk dibatalkan. Saldo dompet tidak berubah.',
         },
       };
     }
@@ -1706,8 +1769,8 @@ export async function executeAgentTool(params: {
       return {
         mutated: true,
         shortCircuit: {
-          htmlText: `✅ Batas pengeluaran bulanan <b>${escapeHtml(saved.category)}</b> diatur ke <b>${escapeHtml(formatRupiah(saved.monthlyLimit))}</b>, ${escapeHtml(userNickname)}.`,
-          plainText: `Batas pengeluaran bulanan ${saved.category} diatur ke ${formatRupiah(saved.monthlyLimit)}, ${userNickname}.`,
+          htmlText: `✅ Batas pengeluaran bulanan <b>${escapeHtml(saved.category)}</b> diatur ke <b>${escapeHtml(formatRupiah(saved.monthlyLimit))}</b>.`,
+          plainText: `✅ Batas pengeluaran bulanan **${saved.category}** diatur ke **${formatRupiah(saved.monthlyLimit)}**.`,
         },
       };
     }
@@ -1727,7 +1790,7 @@ export async function executeAgentTool(params: {
         budgets: dashboard.budgets,
       };
       if (dashboard.budgets.length === 0) {
-        const emptyPlain = `Belum ada batas anggaran (budget) kategori yang diatur untuk bulan ${dashboard.month}, ${userNickname}.`;
+        const emptyPlain = `Belum ada batas anggaran kategori yang diatur untuk bulan ${dashboard.month}.`;
         return {
           mutated: false,
           responsePayload: payload,
@@ -1738,10 +1801,10 @@ export async function executeAgentTool(params: {
         };
       }
       const statusBadge = (s: string) =>
-        s === 'exceeded' ? '🚨 Lewat' : s === 'warning' ? '⚠️ Waspada' : '✅ Aman';
+        s === 'exceeded' ? '🚨 Lewat' : s === 'warning' ? '⚠️ Hampir habis' : '✅ Aman';
       const plainLines = dashboard.budgets.map(
         (b) =>
-          `• ${b.category}: ${formatRupiah(b.spent)} / ${formatRupiah(b.monthlyLimit)} (${b.percentage}% — ${statusBadge(b.status)}, sisa ${formatRupiah(b.remaining)})`
+          `• **${b.category}**: ${formatRupiah(b.spent)} / ${formatRupiah(b.monthlyLimit)} (**${b.percentage}%** — ${statusBadge(b.status)}, sisa ${formatRupiah(b.remaining)})`
       );
       const htmlLines = dashboard.budgets.map(
         (b) =>
@@ -1751,8 +1814,8 @@ export async function executeAgentTool(params: {
         mutated: false,
         responsePayload: payload,
         shortCircuit: {
-          plainText: [`📊 **Status Budget ${dashboard.month} (${userNickname})**`, ...plainLines].join('\n'),
-          htmlText: [`📊 <b>Status Budget ${escapeHtml(dashboard.month)} (${escapeHtml(userNickname)})</b>`, ...htmlLines].join('\n'),
+          plainText: [`📊 **Status Anggaran ${dashboard.month}**`, '', ...plainLines].join('\n'),
+          htmlText: [`📊 <b>Status Anggaran ${escapeHtml(dashboard.month)}</b>`, '', ...htmlLines].join('\n'),
         },
       };
     }
@@ -1965,19 +2028,25 @@ export async function executeAgentTool(params: {
       let balanceNote = '';
       if (affectsWallet && updatedWallet) {
         if (direction === 'receivable') {
-          balanceNote = ` Saldo ${updatedWallet.name} berkurang ${formatRupiah(created.totalAmount)} → sisa ${formatRupiah(updatedWallet.balance)} (tidak dihitung sebagai pengeluaran).`;
+          balanceNote = `\n\n• Saldo ${updatedWallet.name} berkurang ${formatRupiah(created.totalAmount)} → sisa **${formatRupiah(updatedWallet.balance)}**\n• Tidak dihitung sebagai pengeluaran.`;
         } else {
-          balanceNote = ` Saldo ${updatedWallet.name} bertambah ${formatRupiah(created.totalAmount)} → menjadi ${formatRupiah(updatedWallet.balance)} (tidak dihitung sebagai pemasukan).`;
+          balanceNote = `\n\n• Saldo ${updatedWallet.name} bertambah ${formatRupiah(created.totalAmount)} → menjadi **${formatRupiah(updatedWallet.balance)}**\n• Tidak dihitung sebagai pemasukan.`;
         }
       } else {
-        balanceNote = ' Saldo dompet tidak berubah.';
+        balanceNote = '\n\n• Saldo dompet tidak berubah.';
       }
+      const balanceNoteHtml =
+        affectsWallet && updatedWallet
+          ? direction === 'receivable'
+            ? `\n\n• Saldo ${escapeHtml(updatedWallet.name)} berkurang ${escapeHtml(formatRupiah(created.totalAmount))} → sisa <b>${escapeHtml(formatRupiah(updatedWallet.balance))}</b>\n• Tidak dihitung sebagai pengeluaran.`
+            : `\n\n• Saldo ${escapeHtml(updatedWallet.name)} bertambah ${escapeHtml(formatRupiah(created.totalAmount))} → menjadi <b>${escapeHtml(formatRupiah(updatedWallet.balance))}</b>\n• Tidak dihitung sebagai pemasukan.`
+          : '\n\n• Saldo dompet tidak berubah.';
 
       return {
         mutated: true,
         shortCircuit: {
-          htmlText: `📒 <b>${label} ${escapeHtml(created.counterpartyName)}</b> sebesar <b>${escapeHtml(formatRupiah(created.totalAmount))}</b>${escapeHtml(dueLabel)} tercatat.${escapeHtml(balanceNote)}`,
-          plainText: `${label} ${created.counterpartyName} ${formatRupiah(created.totalAmount)}${dueLabel} tercatat.${balanceNote}`,
+          htmlText: `📒 <b>${label} ${escapeHtml(created.counterpartyName)}</b> sebesar <b>${escapeHtml(formatRupiah(created.totalAmount))}</b>${escapeHtml(dueLabel)} tercatat.${balanceNoteHtml}`,
+          plainText: `📒 **${label} ${created.counterpartyName}** sebesar **${formatRupiah(created.totalAmount)}**${dueLabel} tercatat.${balanceNote}`,
           replyMarkup: buildDebtCancelKeyboard(created.id),
         },
       };
@@ -2412,30 +2481,34 @@ export async function executeAgentTool(params: {
         const sign = isReceivable ? '+' : '-';
         const titlePlain = isReceivable
           ? payRes.isFullyPaid
-            ? '✅ Pelunasan Dipinjam Teman (Lunas)'
-            : '✅ Cicilan Dipinjam Teman Tercatat'
+            ? '✅ Pelunasan Tagihan Teman (Lunas)'
+            : '✅ Cicilan Tagihan Teman Tercatat'
           : payRes.isFullyPaid
-            ? '✅ Pelunasan Utangku (Lunas)'
-            : '✅ Cicilan Utangku Tercatat';
+            ? '✅ Pelunasan Utang (Lunas)'
+            : '✅ Cicilan Utang Tercatat';
         const statusText = payRes.isFullyPaid
-          ? 'Lunas Sepenuhnya 🎉'
+          ? 'Lunas sepenuhnya 🎉'
           : `Masih ada sisa ${formatRupiah(payRes.remainingTotalAfter)}`;
 
         const htmlText = [
           `<b>${escapeHtml(titlePlain)}</b>`,
+          '',
           `• Nama: <b>${escapeHtml(payRes.counterpartyName)}</b>`,
-          `• Nominal Dibayar: <b>${sign}${escapeHtml(formatRupiah(payRes.paidAmount))}</b>`,
-          `• Dompet: ${escapeHtml(payRes.walletName)} (Saldo terbaru: <b>${escapeHtml(formatRupiah(payRes.updatedWalletBalance))}</b>)`,
-          `• Sisa Pinjaman: <b>${escapeHtml(formatRupiah(payRes.remainingTotalAfter))}</b>`,
+          `• Nominal dibayar: <b>${sign}${escapeHtml(formatRupiah(payRes.paidAmount))}</b>`,
+          `• Dompet: ${escapeHtml(payRes.walletName)}`,
+          `• Saldo terbaru: <b>${escapeHtml(formatRupiah(payRes.updatedWalletBalance))}</b>`,
+          `• Sisa pinjaman: <b>${escapeHtml(formatRupiah(payRes.remainingTotalAfter))}</b>`,
           `• Status: ${escapeHtml(statusText)}`,
         ].join('\n');
 
         const plainText = [
-          titlePlain,
-          `• Nama: ${payRes.counterpartyName}`,
-          `• Nominal Dibayar: ${sign}${formatRupiah(payRes.paidAmount)}`,
-          `• Dompet: ${payRes.walletName} (Saldo terbaru: ${formatRupiah(payRes.updatedWalletBalance)})`,
-          `• Sisa Pinjaman: ${formatRupiah(payRes.remainingTotalAfter)}`,
+          `**${titlePlain}**`,
+          '',
+          `• Nama: **${payRes.counterpartyName}**`,
+          `• Nominal dibayar: **${sign}${formatRupiah(payRes.paidAmount)}**`,
+          `• Dompet: ${payRes.walletName}`,
+          `• Saldo terbaru: **${formatRupiah(payRes.updatedWalletBalance)}**`,
+          `• Sisa pinjaman: **${formatRupiah(payRes.remainingTotalAfter)}**`,
           `• Status: ${statusText}`,
         ].join('\n');
 
@@ -2620,13 +2693,13 @@ export async function executeAgentTool(params: {
 
       const plainText =
         delta === 0
-          ? `✅ Saldo ${wallet.name} sudah cocok (${formatRupiah(actualBalance)}), ${userNickname}! Tekan tombol di bawah untuk menyimpan checkpoint rekonsiliasi.`
-          : `🔍 Pratinjau Cocokkan Saldo ${wallet.name}, ${userNickname}:\n• Saldo Monetra: ${formatRupiah(recordedBalance)}\n• Saldo Nyata: ${formatRupiah(actualBalance)}\n• Selisih: ${signedDeltaStr}\n\nPilih cara penyelesaian pada kartu di bawah ini (saldo belum diubah sebelum ${userNickname} konfirmasi).`;
+          ? `✅ Saldo **${wallet.name}** sudah cocok (**${formatRupiah(actualBalance)}**).\n\nTekan tombol di bawah untuk menyimpan tanda pencocokan saldo.`
+          : `🔍 **Pratinjau Cocokkan Saldo ${wallet.name}**\n\n• Saldo tercatat: ${formatRupiah(recordedBalance)}\n• Saldo nyata: **${formatRupiah(actualBalance)}**\n• Selisih: **${signedDeltaStr}**\n\nPilih cara penyelesaian pada kartu di bawah (saldo belum berubah sebelum Anda konfirmasi).`;
 
       const htmlText =
         delta === 0
-          ? `✅ Saldo <b>${escapeHtml(wallet.name)}</b> sudah cocok (<b>${escapeHtml(formatRupiah(actualBalance))}</b>), ${escapeHtml(userNickname)}! Tekan tombol di bawah untuk menyimpan checkpoint rekonsiliasi.`
-          : `🔍 <b>Pratinjau Cocokkan Saldo ${escapeHtml(wallet.name)}</b>, ${escapeHtml(userNickname)}:\n• Saldo Monetra: ${escapeHtml(formatRupiah(recordedBalance))}\n• Saldo Nyata: <b>${escapeHtml(formatRupiah(actualBalance))}</b>\n• Selisih: <code>${escapeHtml(signedDeltaStr)}</code>\n\nPilih cara penyelesaian pada kartu di bawah ini (saldo belum diubah sebelum ${escapeHtml(userNickname)} konfirmasi).`;
+          ? `✅ Saldo <b>${escapeHtml(wallet.name)}</b> sudah cocok (<b>${escapeHtml(formatRupiah(actualBalance))}</b>).\n\nTekan tombol di bawah untuk menyimpan tanda pencocokan saldo.`
+          : `🔍 <b>Pratinjau Cocokkan Saldo ${escapeHtml(wallet.name)}</b>\n\n• Saldo tercatat: ${escapeHtml(formatRupiah(recordedBalance))}\n• Saldo nyata: <b>${escapeHtml(formatRupiah(actualBalance))}</b>\n• Selisih: <code>${escapeHtml(signedDeltaStr)}</code>\n\nPilih cara penyelesaian pada kartu di bawah (saldo belum berubah sebelum Anda konfirmasi).`;
 
       const reconciliationPreview: ReconciliationPreviewPayload = {
         accountId: wallet.id,
@@ -3029,12 +3102,14 @@ export async function executeAgentTool(params: {
       });
 
       const plainText = [
-        `✅ Transaksi **${nextDescription} ${formatRupiah(nextAmount)}** berhasil diperbarui: ${changeSummaryPlain}.`,
+        `✅ Transaksi **${nextDescription} ${formatRupiah(nextAmount)}** berhasil diperbarui (${changeSummaryPlain}).`,
+        '',
         ...balanceLinesPlain,
       ].join('\n');
 
       const htmlText = [
-        `✅ Transaksi <b>${escapeHtml(nextDescription)} ${escapeHtml(formatRupiah(nextAmount))}</b> berhasil diperbarui: ${changeSummaryHtml}.`,
+        `✅ Transaksi <b>${escapeHtml(nextDescription)} ${escapeHtml(formatRupiah(nextAmount))}</b> berhasil diperbarui (${changeSummaryHtml}).`,
+        '',
         ...balanceLinesHtml,
       ].join('\n');
 
@@ -3119,16 +3194,26 @@ export async function executeAgentTool(params: {
             const bal = Number(
               w.balance ?? (w as unknown as { current_balance?: number }).current_balance ?? 0
             );
-            return `Saldo ${w.name}: ${formatRupiah(bal)}`;
+            return `• Saldo ${w.name}: **${formatRupiah(bal)}**`;
           })
-          .join(', ');
-        const suffix = walletSummary ? ` (${walletSummary})` : '';
+          .join('\n');
+        const walletSummaryHtml = (delRes.updatedWallets ?? [])
+          .filter((w) => w.id === existing.wallet_id)
+          .map((w) => {
+            const bal = Number(
+              w.balance ?? (w as unknown as { current_balance?: number }).current_balance ?? 0
+            );
+            return `• Saldo ${escapeHtml(w.name)}: <b>${escapeHtml(formatRupiah(bal))}</b>`;
+          })
+          .join('\n');
+        const suffixPlain = walletSummary ? `\n\n${walletSummary}` : '';
+        const suffixHtml = walletSummaryHtml ? `\n\n${walletSummaryHtml}` : '';
 
         return {
           mutated: true,
           shortCircuit: {
-            htmlText: `↩️ Transaksi <b>${escapeHtml(existing.description)} (${escapeHtml(formatRupiah(existing.amount))})</b> berhasil dibatalkan.${escapeHtml(suffix)}`,
-            plainText: `↩️ Transaksi **${existing.description} (${formatRupiah(existing.amount)})** berhasil dibatalkan.${suffix}`,
+            htmlText: `↩️ Transaksi <b>${escapeHtml(existing.description)} (${escapeHtml(formatRupiah(existing.amount))})</b> berhasil dibatalkan.${suffixHtml}`,
+            plainText: `↩️ Transaksi **${existing.description} (${formatRupiah(existing.amount)})** berhasil dibatalkan.${suffixPlain}`,
           },
         };
       } catch (err) {

@@ -10,10 +10,10 @@ import type {
 import { extractNumericCandidatesFromText } from './semanticGuardrails';
 
 export const HALLUCINATED_MUTATION_FALLBACK_TEXT =
-  'Belum ada perubahan yang tersimpan ke database, Bos. Sebutkan ulang detail transaksi, dompet, budget, atau pinjaman yang ingin dicatat/diubah agar Monetra proses dengan akurat.';
+  'Belum ada perubahan yang tersimpan.\n\nSebutkan ulang detail transaksi, dompet, anggaran, atau pinjaman yang ingin dicatat atau diubah.';
 
 export const UNGROUNDED_DATA_FALLBACK_TEXT =
-  'Maaf Bos, angka atau ringkasan tersebut belum berhasil diverifikasi dari database. Coba tanyakan ulang dengan periode atau nama dompet/kategori yang jelas agar Monetra cek langsung ke data aktual ya.';
+  'Maaf, angka atau ringkasan tersebut belum berhasil dipastikan dari catatan Anda.\n\nCoba tanyakan ulang dengan periode, nama dompet, atau kategori yang lebih jelas.';
 
 const MUTATION_VERBS_PATTERN =
   '(?:dibersihkan|bersihkan|membersihkan|dihapus|hapus|menghapus|diperbarui|perbarui|memperbarui|diubah|ubah|mengubah|digabungkan|gabungkan|menggabungkan|dibatalkan|batalkan|membatalkan|dicatat|catat|mencatat|disimpan|simpan|menyimpan|ditransfer|transfer|mentransfer|dilunasi|lunasi|melunasi|dibayar|bayar|membayar|disesuaikan|sesuaikan|menyesuaikan|diatur|atur|mengatur|dikoreksi|koreksi|mengoreksi|direvisi|revisi|merevisi|diupdate|update|mengupdate|dipindahkan|pindahkan|memindahkan|dipotong|potong|memotong|dikembalikan|kembalikan|mengembalikan|ditambahkan|tambahkan|menambahkan|dikurangi|kurangi|mengurangi|ditalangi|talangi|menalangi|displit)';

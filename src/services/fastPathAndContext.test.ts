@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UserRecord, WalletRecord } from '../types/domain';
 import type { Env } from '../types/env';
 import * as aiAgentModule from './aiAgentService';
@@ -109,8 +109,9 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
     expect(aiSpy).not.toHaveBeenCalled();
     expect(new Set(outputs).size).toBe(1);
 
-    // Verify balance wording uses friendly "Isi Dompet Bos"
-    expect(outputs[0]).toContain('Isi Dompet Bos');
+    // Verify balance wording uses clear everyday phrasing without jargon
+    expect(outputs[0]).toContain('Saldo Dompet Saat Ini');
+    expect(outputs[0]).toContain('\n\n');
 
     // Also verify ringkasan, rekap, pinjaman, /piutang, bantuan, and /help bypass AI consistently
     const rekapVariants = ['rekap', 'ringkasan', '📊 Rekap', 'bulan ini'];
@@ -126,9 +127,9 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
       expect(res.kind).toBe('reply');
       if (res.kind === 'reply') {
         expect(res.event.type).toBe('summary');
-        expect(res.text).toContain('Uang Masuk');
-        expect(res.text).toContain('Uang Keluar');
-        expect(res.text).toContain('Selisih Bulan Ini');
+        expect(res.text).toContain('Pemasukan');
+        expect(res.text).toContain('Pengeluaran');
+        expect(res.text).toContain('Selisih:');
         rekapOutputs.push(res.text);
       }
     }
@@ -407,10 +408,12 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
     if (result.status !== 'ok') return;
     expect(result.plainText).toBe(
       [
-        '2 catatan tersimpan, Bos:',
+        '📦 **2 Catatan Tersimpan**',
+        '',
         '• Sepatu — Rp3.000.000 (Belanja, SeaBank)',
         '• Kopi — Rp20.000 (Makanan & Minuman, SeaBank)',
-        'Total: Rp3.020.000',
+        '',
+        'Total: **Rp3.020.000**',
       ].join('\n')
     );
     expect(result.replyMarkup?.inline_keyboard[0][0]).toEqual({
@@ -663,8 +666,8 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
     expect(res.kind).toBe('reply');
     if (res.kind === 'reply') {
       expect(res.persistedByAgent).toBe(true);
-      expect(res.htmlText).toContain('Uang Masuk Tercatat');
-      expect(res.htmlText).not.toContain('Uang Keluar Tercatat');
+      expect(res.htmlText).toContain('Pemasukan Tercatat');
+      expect(res.htmlText).not.toContain('Pengeluaran Tercatat');
     }
   });
 
@@ -768,7 +771,7 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
     expect(res.kind).toBe('reply');
     if (res.kind === 'reply') {
       expect(res.persistedByAgent).toBe(true);
-      expect(res.htmlText).toContain('Uang Keluar Tercatat');
+      expect(res.htmlText).toContain('Pengeluaran Tercatat');
     }
   });
 
@@ -831,8 +834,8 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
     ]);
     expect(res.kind).toBe('reply');
     if (res.kind === 'reply') {
-      expect(res.text).toContain('Uang Keluar Tercatat');
-      expect(res.text).toContain('Total Uang di Dompet');
+      expect(res.text).toContain('Pengeluaran Tercatat');
+      expect(res.text).toContain('Total saldo dompet');
       expect(res.text).not.toContain('Total Semua Dompet');
     }
   });

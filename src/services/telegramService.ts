@@ -558,44 +558,47 @@ export function formatReceiptPreviewHtml(params: {
   lowConfidence?: boolean;
 }): string {
   const lines: string[] = [
-    '🧾 <b>Preview Struk (Belum Disimpan)</b>',
-    `• Merchant: <b>${escapeHtml(params.merchant)}</b>`,
+    '🧾 <b>Ringkasan Struk (Belum Disimpan)</b>',
+    '',
+    `• Tempat: <b>${escapeHtml(params.merchant)}</b>`,
+    `• Tanggal: ${escapeHtml(formatDateWIB(params.occurredAt, params.timeZone))}`,
+    `• Kategori: ${escapeHtml(params.categoryIcon)} ${escapeHtml(params.categoryName)}`,
+    `• Dompet: ${escapeHtml(params.walletName)}`,
   ];
 
   if (params.items.length > 0) {
-    lines.push('• Daftar Item:');
+    lines.push('', '<b>Daftar Item:</b>');
     const shown = params.items.slice(0, 8);
     shown.forEach((item, idx) => {
       lines.push(
-        `  ${idx + 1}. ${item.qty}x ${escapeHtml(item.name)} — ${escapeHtml(formatRupiah(item.subtotal))}`
+        `${idx + 1}. ${item.qty}x ${escapeHtml(item.name)} — ${escapeHtml(formatRupiah(item.subtotal))}`
       );
     });
     if (params.items.length > 8) {
-      lines.push(`  <i>...dan ${params.items.length - 8} item lainnya</i>`);
+      lines.push(`<i>...dan ${params.items.length - 8} item lainnya</i>`);
     }
   }
 
+  const totalLines: string[] = [];
   if (params.subtotal && params.subtotal > 0 && params.subtotal !== params.amount) {
     const extra = params.extraAmount ?? params.amount - params.subtotal;
-    lines.push(`• Subtotal: ${escapeHtml(formatRupiah(params.subtotal))}`);
+    totalLines.push(`• Subtotal: ${escapeHtml(formatRupiah(params.subtotal))}`);
     if (extra !== 0) {
       const sign = extra >= 0 ? '+' : '-';
-      lines.push(
-        `• Pajak/Service/Diskon: ${sign}${escapeHtml(formatRupiah(Math.abs(extra)))}`
+      totalLines.push(
+        `• Pajak/Layanan/Diskon: ${sign}${escapeHtml(formatRupiah(Math.abs(extra)))}`
       );
     }
   }
-
-  lines.push(
-    `• Grand Total: <b>${escapeHtml(formatRupiah(params.amount))}</b>`,
-    `• Tanggal Struk: ${escapeHtml(formatDateWIB(params.occurredAt, params.timeZone))}`,
-    `• Kategori: ${escapeHtml(params.categoryIcon)} ${escapeHtml(params.categoryName)}`,
-    `• Dompet: 💳 ${escapeHtml(params.walletName)}`
+  totalLines.push(
+    `<b>Total Bayar: ${escapeHtml(formatRupiah(params.amount))}</b>`
   );
+  lines.push('', ...totalLines);
 
   if (params.lowConfidence) {
     lines.push(
-      '⚠️ <i>Tingkat keyakinan OCR rendah — harap periksa kembali nominal, kategori, atau dompet sebelum menyimpan.</i>'
+      '',
+      '⚠️ <i>Foto struk agak buram — mohon cek lagi daftar item, total, dan dompetnya sebelum disimpan.</i>'
     );
   }
 
@@ -608,7 +611,8 @@ export function formatSplitPromptHtml(
   grandTotal: number
 ): string {
   const lines = [
-    `✂️ <b>Split Bill — ${escapeHtml(merchant)}</b> (Total: <b>${escapeHtml(formatRupiah(grandTotal))}</b>)`,
+    `✂️ <b>Split Bill — ${escapeHtml(merchant)}</b>`,
+    `Total: <b>${escapeHtml(formatRupiah(grandTotal))}</b>`,
     '',
     '<b>Daftar Item:</b>',
     ...items.map(
@@ -620,7 +624,8 @@ export function formatSplitPromptHtml(
     '• <code>saya 4 egg tart 1 container, andi sisanya</code>',
     '• <code>saya item 1, budi item 2, patungan item 3</code>',
     '• <code>bagi rata 3</code>',
-    '<i>(Ketik "batal" untuk membatalkan mode split)</i>',
+    '',
+    '<i>Ketik <b>batal</b> jika ingin membatalkan.</i>',
   ];
   return lines.join('\n');
 }
@@ -637,9 +642,11 @@ export function formatSplitResultHtml(params: {
   const { split } = params;
   const lines: string[] = [
     `✂️ <b>Hasil Split Bill — ${escapeHtml(params.merchant)}</b>`,
+    '',
     `• Tanggal: ${escapeHtml(formatDateWIB(params.occurredAt, params.timeZone))}`,
-    `• Dompet: 💳 ${escapeHtml(params.walletName)} | Kategori: ${escapeHtml(params.categoryIcon)} ${escapeHtml(params.categoryName)}`,
-    `• Grand Total: <b>${escapeHtml(formatRupiah(split.grand_total))}</b>`,
+    `• Dompet: ${escapeHtml(params.walletName)}`,
+    `• Kategori: ${escapeHtml(params.categoryIcon)} ${escapeHtml(params.categoryName)}`,
+    `• Total: <b>${escapeHtml(formatRupiah(split.grand_total))}</b>`,
     '',
     '<b>Rincian Per Orang:</b>',
   ];
@@ -662,7 +669,7 @@ export function formatSplitResultHtml(params: {
     );
   }
 
-  lines.push('', '<b>Teks Siap Salin (Tagih Teman):</b>', `<pre>${escapeHtml(split.share_text)}</pre>`);
+  lines.push('', '<b>Teks Siap Kirim:</b>', `<pre>${escapeHtml(split.share_text)}</pre>`);
   return lines.join('\n');
 }
 
@@ -671,12 +678,14 @@ export function formatTalanganConfirmedHtml(
 ): string {
   const lines = [
     `💳 <b>Split Bill &amp; Talangan Tercatat — ${escapeHtml(res.merchant ?? '-')}</b>`,
-    `• Total Terpotong dari ${escapeHtml(res.wallet_name ?? '-')}: <b>-${escapeHtml(formatRupiah(res.grand_total ?? 0))}</b>`,
-    `• Porsi Saya (Expense): <b>${escapeHtml(formatRupiah(res.my_amount ?? 0))}</b>`,
-    `• Talangan Teman (${res.receivables_count ?? 0} piutang: ${escapeHtml(res.friend_names ?? '-')}): <b>${escapeHtml(formatRupiah(res.others_total ?? 0))}</b>`,
-    `• Sisa Saldo ${escapeHtml(res.wallet_name ?? '-')}: <b>${escapeHtml(formatRupiah(res.wallet_balance ?? 0))}</b>`,
-    `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(res.total_balance ?? 0))}</b>`,
-    '<i>ℹ️ Talangan tidak dihitung sebagai pengeluaran bulanan. Gunakan /piutang untuk melunasi.</i>',
+    '',
+    `• Total terpotong dari ${escapeHtml(res.wallet_name ?? '-')}: <b>-${escapeHtml(formatRupiah(res.grand_total ?? 0))}</b>`,
+    `• Bagian saya (pengeluaran): <b>${escapeHtml(formatRupiah(res.my_amount ?? 0))}</b>`,
+    `• Talangan teman (${res.receivables_count ?? 0} tagihan — ${escapeHtml(res.friend_names ?? '-')}): <b>${escapeHtml(formatRupiah(res.others_total ?? 0))}</b>`,
+    `• Sisa saldo ${escapeHtml(res.wallet_name ?? '-')}: <b>${escapeHtml(formatRupiah(res.wallet_balance ?? 0))}</b>`,
+    `• Total saldo dompet: <b>${escapeHtml(formatRupiah(res.total_balance ?? 0))}</b>`,
+    '',
+    '<i>ℹ️ Dana talangan tidak dihitung sebagai pengeluaran pribadi. Ketik <b>/piutang</b> untuk mencatat saat teman sudah mengganti.</i>',
   ];
   return lines.join('\n');
 }
@@ -686,11 +695,11 @@ export function formatReceivablesListHtml(
   timeZone: string
 ): string {
   if (receivables.length === 0) {
-    return '✅ <b>Tidak ada piutang/talangan yang belum lunas.</b>';
+    return '✅ <b>Semua tagihan talangan sudah lunas.</b>';
   }
 
   let grandTotal = 0;
-  const lines = ['📒 <b>Daftar Piutang / Talangan Aktif</b>', ''];
+  const lines = ['📒 <b>Daftar Talangan &amp; Tagihan Aktif</b>', ''];
 
   for (const r of receivables) {
     const owed = Math.max(0, Number(r.total_amount) - Number(r.paid_amount));
@@ -699,13 +708,14 @@ export function formatReceivablesListHtml(
       `• <b>${escapeHtml(r.debtor_name)}</b> — <b>${escapeHtml(formatRupiah(owed))}</b>`
     );
     lines.push(
-      `  ${escapeHtml(r.merchant)} (${escapeHtml(formatDateWIB(r.occurred_at, timeZone))})${r.items_summary ? ` • <i>${escapeHtml(r.items_summary)}</i>` : ''}`
+      `  ${escapeHtml(r.merchant)} (${escapeHtml(formatDateWIB(r.occurred_at, timeZone))})${r.items_summary ? ` — <i>${escapeHtml(r.items_summary)}</i>` : ''}`
     );
   }
 
   lines.push(
     '',
-    `Total Piutang Belum Kembali: <b>${escapeHtml(formatRupiah(grandTotal))}</b>`,
+    `Total belum kembali: <b>${escapeHtml(formatRupiah(grandTotal))}</b>`,
+    '',
     '<i>Ketik <code>lunas nama</code> atau klik tombol di bawah saat teman sudah transfer.</i>'
   );
   return lines.join('\n');
@@ -715,26 +725,27 @@ export function formatSettleReceivableHtml(
   res: SettleReceivableResult
 ): string {
   if (!res.settled) {
-    return `ℹ️ ${escapeHtml(res.message ?? 'Tidak ada piutang aktif yang cocok.')}`;
+    return `ℹ️ ${escapeHtml(res.message ?? 'Tidak ada tagihan aktif yang cocok.')}`;
   }
 
   const lines = [
-    '✅ <b>Pelunasan Piutang Tercatat</b>',
+    '✅ <b>Pelunasan Tagihan Tercatat</b>',
+    '',
     `• Dari: <b>${escapeHtml(res.debtor_name ?? '-')}</b>`,
-    `• Nominal Diterima: <b>+${escapeHtml(formatRupiah(res.paid_amount ?? 0))}</b>`,
-    `• Masuk ke Dompet: ${escapeHtml(res.wallet_name ?? '-')} (Saldo: <b>${escapeHtml(formatRupiah(res.wallet_balance ?? 0))}</b>)`,
-    `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(res.total_balance ?? 0))}</b>`,
+    `• Nominal diterima: <b>+${escapeHtml(formatRupiah(res.paid_amount ?? 0))}</b>`,
+    `• Masuk ke dompet: ${escapeHtml(res.wallet_name ?? '-')} (saldo <b>${escapeHtml(formatRupiah(res.wallet_balance ?? 0))}</b>)`,
+    `• Total saldo dompet: <b>${escapeHtml(formatRupiah(res.total_balance ?? 0))}</b>`,
   ];
 
   if ((res.remaining_debt ?? 0) > 0) {
     lines.push(
-      `• Sisa Piutang ${escapeHtml(res.debtor_name ?? '-')}: <b>${escapeHtml(formatRupiah(res.remaining_debt ?? 0))}</b>`
+      `• Sisa tagihan ${escapeHtml(res.debtor_name ?? '-')}: <b>${escapeHtml(formatRupiah(res.remaining_debt ?? 0))}</b>`
     );
   } else {
-    lines.push(`• Status: <b>Lunas Sepenuhnya</b> 🎉`);
+    lines.push(`• Status: <b>Lunas sepenuhnya</b> 🎉`);
   }
 
-  lines.push('<i>ℹ️ Pelunasan tidak dihitung sebagai pemasukan bulanan.</i>');
+  lines.push('', '<i>ℹ️ Pelunasan talangan tidak dihitung sebagai pemasukan bulanan.</i>');
   return lines.join('\n');
 }
 
@@ -754,20 +765,23 @@ export function formatTelegramTransactionCard(params: {
   const isExpense = params.txType === 'expense';
   const sign = isExpense ? '-' : '+';
   const title = isExpense
-    ? '💸 <b>Uang Keluar Tercatat</b>'
-    : '💰 <b>Uang Masuk Tercatat</b>';
+    ? '💸 <b>Pengeluaran Tercatat</b>'
+    : '💰 <b>Pemasukan Tercatat</b>';
+  const balanceLabel = isExpense ? 'Sisa saldo' : 'Saldo terbaru';
 
   const timeText = params.isBackdated
-    ? `${formatDateWIB(params.occurredAt, params.timeZone)} (Tanggal Lampau)`
+    ? `${formatDateWIB(params.occurredAt, params.timeZone)} (Tanggal sebelumnya)`
     : formatDateTimeWIB(params.occurredAt, params.timeZone);
 
   return [
     title,
-    `• Item: <b>${escapeHtml(params.description)}</b>`,
+    '',
+    `• Keterangan: <b>${escapeHtml(params.description)}</b>`,
     `• Nominal: <b>${sign}${escapeHtml(formatRupiah(params.amount))}</b>`,
     `• Kategori: ${escapeHtml(params.categoryIcon)} ${escapeHtml(params.categoryName)}`,
-    `• Dompet: ${escapeHtml(params.walletName)} (Sisa: <b>${escapeHtml(formatRupiah(params.walletBalance))}</b>)`,
-    `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(params.totalBalance))}</b>`,
+    `• Dompet: ${escapeHtml(params.walletName)}`,
+    `• ${balanceLabel}: <b>${escapeHtml(formatRupiah(params.walletBalance))}</b>`,
+    `• Total saldo dompet: <b>${escapeHtml(formatRupiah(params.totalBalance))}</b>`,
     `• Waktu: ${escapeHtml(timeText)}`,
   ].join('\n');
 }
@@ -785,9 +799,10 @@ export function formatTelegramUndoReply(result: UndoTransactionRpcResult): strin
         : 'Pengeluaran';
   return [
     '↩️ <b>Transaksi Dibatalkan</b>',
+    '',
     `• ${label}: ${escapeHtml(result.description ?? '-')} (${escapeHtml(formatRupiah(result.amount ?? 0))})`,
     `• Saldo ${escapeHtml(result.wallet_name ?? '-')}: <b>${escapeHtml(formatRupiah(result.wallet_balance ?? 0))}</b>`,
-    `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
+    `• Total saldo dompet: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
   ].join('\n');
 }
 
@@ -795,12 +810,13 @@ export function formatTelegramBatchUndoReply(
   result: UndoBatchRpcResult
 ): string {
   if (!result.undone) {
-    return `ℹ️ ${escapeHtml(result.message ?? 'Batch transaksi sudah dibatalkan atau tidak ditemukan.')}`;
+    return `ℹ️ ${escapeHtml(result.message ?? 'Catatan transaksi ini sudah dibatalkan atau tidak ditemukan.')}`;
   }
 
   return [
-    `↩️ <b>${result.undone_count} Transaksi Batch Dibatalkan</b>`,
-    `• Total Uang di Dompet Terbaru: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
+    `↩️ <b>${result.undone_count} Catatan Transaksi Dibatalkan</b>`,
+    '',
+    `• Total saldo dompet terbaru: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
   ].join('\n');
 }
 
@@ -810,8 +826,9 @@ export function formatTelegramReconcileReply(
   if (!result.changed) {
     return [
       `✅ <b>Saldo ${escapeHtml(result.wallet_name ?? '-')} Sudah Sesuai</b>`,
+      '',
       `• Saldo saat ini: <b>${escapeHtml(formatRupiah(result.new_balance ?? 0))}</b>`,
-      `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
+      `• Total saldo dompet: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
     ].join('\n');
   }
 
@@ -819,11 +836,13 @@ export function formatTelegramReconcileReply(
   const diffLabel = `${diff >= 0 ? '+' : '-'}${formatRupiah(Math.abs(diff))}`;
   return [
     `⚖️ <b>Penyesuaian Saldo ${escapeHtml(result.wallet_name ?? '-')}</b>`,
-    `• Saldo Sebelumnya: ${escapeHtml(formatRupiah(result.previous_balance ?? 0))}`,
-    `• Saldo Baru: <b>${escapeHtml(formatRupiah(result.new_balance ?? 0))}</b>`,
-    `• Selisih Penyesuaian: <b>${escapeHtml(diffLabel)}</b>`,
-    `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
-    '<i>ℹ️ Penyesuaian saldo ini tidak dihitung sebagai uang masuk/keluar bulanan.</i>',
+    '',
+    `• Saldo sebelumnya: ${escapeHtml(formatRupiah(result.previous_balance ?? 0))}`,
+    `• Saldo baru: <b>${escapeHtml(formatRupiah(result.new_balance ?? 0))}</b>`,
+    `• Selisih: <b>${escapeHtml(diffLabel)}</b>`,
+    `• Total saldo dompet: <b>${escapeHtml(formatRupiah(result.total_balance ?? 0))}</b>`,
+    '',
+    '<i>ℹ️ Penyesuaian ini tidak dihitung sebagai pemasukan atau pengeluaran bulanan.</i>',
   ].join('\n');
 }
 
@@ -850,22 +869,23 @@ export function formatTelegramEventReply(
     case 'transfer_recorded': {
       const r = event.result;
       const timeText = event.isBackdated
-        ? `${formatDateWIB(event.occurredAt, timeZone)} (Tanggal Lampau)`
+        ? `${formatDateWIB(event.occurredAt, timeZone)} (Tanggal sebelumnya)`
         : formatDateTimeWIB(event.occurredAt, timeZone);
 
       const lines = [
         '🔄 <b>Transfer Antar-Dompet Berhasil</b>',
-        `• Dari: ${escapeHtml(r.from_wallet_name ?? '-')} (Sisa: <b>${escapeHtml(formatRupiah(r.from_wallet_balance ?? 0))}</b>)`,
-        `• Ke: ${escapeHtml(r.to_wallet_name ?? '-')} (Saldo: <b>${escapeHtml(formatRupiah(r.to_wallet_balance ?? 0))}</b>)`,
+        '',
+        `• Dari: ${escapeHtml(r.from_wallet_name ?? '-')} (sisa <b>${escapeHtml(formatRupiah(r.from_wallet_balance ?? 0))}</b>)`,
+        `• Ke: ${escapeHtml(r.to_wallet_name ?? '-')} (saldo <b>${escapeHtml(formatRupiah(r.to_wallet_balance ?? 0))}</b>)`,
         `• Nominal: <b>${escapeHtml(formatRupiah(r.amount ?? 0))}</b>`,
       ];
       if ((r.admin_fee ?? 0) > 0) {
         lines.push(
-          `• Biaya Admin: <b>${escapeHtml(formatRupiah(r.admin_fee ?? 0))}</b>`
+          `• Biaya admin: <b>${escapeHtml(formatRupiah(r.admin_fee ?? 0))}</b>`
         );
       }
       lines.push(
-        `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(r.total_balance ?? 0))}</b>`,
+        `• Total saldo dompet: <b>${escapeHtml(formatRupiah(r.total_balance ?? 0))}</b>`,
         `• Waktu: ${escapeHtml(timeText)}`
       );
       return lines.join('\n');
@@ -876,7 +896,8 @@ export function formatTelegramEventReply(
 
     case 'batch_recorded': {
       const lines: string[] = [
-        `📦 <b>${event.items.length} catatan tersimpan, Bos:${event.errors.length > 0 ? ` (${event.errors.length} gagal)` : ''}</b>`,
+        `📦 <b>${event.items.length} Catatan Tersimpan${event.errors.length > 0 ? ` (${event.errors.length} gagal)` : ''}</b>`,
+        '',
       ];
 
       for (const item of event.items) {
@@ -890,7 +911,7 @@ export function formatTelegramEventReply(
       }
 
       if (event.errors.length > 0) {
-        lines.push('', '⚠️ <b>Baris Gagal:</b>');
+        lines.push('', '⚠️ <b>Catatan Gagal:</b>');
         for (const err of event.errors) {
           lines.push(
             `• Baris ${err.lineNumber} (<code>${escapeHtml(err.rawLine)}</code>): ${escapeHtml(err.reason)}`
@@ -899,14 +920,14 @@ export function formatTelegramEventReply(
       }
 
       if (event.affectedWallets.length > 0) {
-        lines.push('', '💳 <b>Saldo Dompet Terdampak:</b>');
+        lines.push('', '💳 <b>Saldo Dompet Terkait:</b>');
         for (const w of event.affectedWallets) {
           lines.push(
             `• ${escapeHtml(w.name)}: <b>${escapeHtml(formatRupiah(w.current_balance))}</b>`
           );
         }
         lines.push(
-          `• Total Uang di Dompet: <b>${escapeHtml(formatRupiah(event.totalBalance))}</b>`
+          `• Total saldo dompet: <b>${escapeHtml(formatRupiah(event.totalBalance))}</b>`
         );
       }
 
@@ -920,13 +941,10 @@ export function formatTelegramEventReply(
       const list =
         event.availableWallets.length > 0
           ? event.availableWallets
-              .map(
-                (w) =>
-                  `<code>@${escapeHtml(w.slug)}</code> (${escapeHtml(w.name)})`
-              )
+              .map((w) => escapeHtml(w.name))
               .join(', ')
           : 'Belum ada dompet aktif';
-      return `⚠️ Dompet <b>@${escapeHtml(event.walletQuery)}</b> tidak ditemukan.\nDompet tersedia: ${list}`;
+      return `⚠️ Dompet <b>${escapeHtml(event.walletQuery)}</b> belum ditemukan.\n\n<b>Dompet aktif:</b>\n${list}`;
     }
 
     case 'no_active_wallet':
@@ -942,25 +960,26 @@ export function formatTelegramEventReply(
       const total = event.wallets.reduce((sum, w) => sum + w.current_balance, 0);
       const lines = event.wallets.map(
         (w) =>
-          `• ${escapeHtml(w.name)} (<code>@${escapeHtml(w.slug)}</code>): <b>${escapeHtml(formatRupiah(w.current_balance))}</b>`
+          `• ${escapeHtml(w.name)}: <b>${escapeHtml(formatRupiah(w.current_balance))}</b>`
       );
       return [
-        '👛 <b>Isi Dompet Bos</b>',
+        '👛 <b>Saldo Dompet Saat Ini</b>',
+        '',
         ...lines,
-        '──────────────',
-        `Total Uang di Dompet: <b>${escapeHtml(formatRupiah(total))}</b>`,
+        '',
+        `Total saldo dompet: <b>${escapeHtml(formatRupiah(total))}</b>`,
       ].join('\n');
     }
 
     case 'summary': {
       const title = event.period === 'month' ? 'Bulan Ini' : 'Hari Ini';
-      const netLabel = event.period === 'month' ? 'Selisih Bulan Ini' : 'Selisih Hari Ini';
       const lines = [
-        `📊 <b>Ringkasan Keuangan ${title} (WIB)</b>`,
-        `• Uang Masuk: <b>${escapeHtml(formatRupiah(event.summary.total_income))}</b>`,
-        `• Uang Keluar: <b>${escapeHtml(formatRupiah(event.summary.total_expense))}</b>`,
-        `• ${netLabel}: <b>${escapeHtml(formatRupiah(event.summary.net_cashflow))}</b>`,
-        `• Jumlah Catatan: ${event.summary.tx_count}`,
+        `📊 <b>Ringkasan Keuangan ${title}</b>`,
+        '',
+        `• Pemasukan: <b>${escapeHtml(formatRupiah(event.summary.total_income))}</b>`,
+        `• Pengeluaran: <b>${escapeHtml(formatRupiah(event.summary.total_expense))}</b>`,
+        `• Selisih: <b>${escapeHtml(formatRupiah(event.summary.net_cashflow))}</b>`,
+        `• Jumlah catatan: ${event.summary.tx_count}`,
       ];
 
       if (event.summary.recent_transactions.length > 0) {
@@ -994,59 +1013,62 @@ export function formatTelegramEventReply(
       });
 
     case 'split_cancelled':
-      return '↩️ Mode Split Bill dibatalkan. Draft struk kembali ke status pending.';
+      return '↩️ Pembagian struk dibatalkan. Struk kembali ke pratinjau awal (belum disimpan).';
 
     case 'split_error':
       return escapeHtml(event.message);
 
     case 'reset_history':
-      return '🧹 Memori obrolan sudah dibersihkan, Bos. Ada yang bisa dibantu?';
+      return '🧹 Riwayat obrolan sudah dibersihkan. Ada yang bisa dibantu?';
 
     case 'agent_reply':
       return event.htmlText;
 
     case 'help':
       return [
-        '🤖 <b>Panduan Cepat Monetra, Bos!</b>',
+        '🤖 <b>Panduan Singkat Monetra</b>',
         '',
-        '<b>💸 Catat Uang Masuk &amp; Keluar</b>',
-        '• <code>kopi 18k bca</code> • <code>+gaji 5jt bca</code>',
+        '<b>💸 Catat Pemasukan &amp; Pengeluaran</b>',
+        '• <code>kopi 18k bca</code> atau <code>+gaji 5jt bca</code>',
         '• <code>tadi ngopi 25k spay sama isi bensin 50k bca</code>',
-        '• <code>tf bca gopay 200k</code> • <code>kemarin bensin 50k bca</code>',
+        '• <code>tf bca gopay 200k</code> atau <code>kemarin bensin 50k bca</code>',
         '',
         '<b>🧾 Foto Struk &amp; Split Bill</b>',
-        '• Kirim foto struk + klik <code>✂️ Split Bill</code>',
+        '• Kirim foto struk, lalu pilih <code>✂️ Split Bill</code>',
         '• Contoh: <code>saya 1 pie dibagi 2 dengan hakim, sisanya bagi rata</code>',
         '',
-        '<b>🤝 Pinjaman &amp; Talangan</b>',
-        '• <code>pinjaman</code> / <code>/piutang</code> • <code>lunas andi bca</code>',
-        '• <code>barusan nalangin parkir hakim 10k pakai tunai</code>',
+        '<b>🤝 Utang, Piutang &amp; Talangan</b>',
+        '• <code>pinjaman</code> atau <code>/piutang</code> untuk cek daftar tagihan',
+        '• <code>lunas andi bca</code> atau <code>nalangin parkir hakim 10k pakai tunai</code>',
         '',
-        '<b>📊 Saldo, Ringkasan &amp; Tanya AI</b>',
-        '• <code>saldo</code> • <code>ringkasan</code> • <code>hari ini</code> • <code>/setsaldo bca 1.5jt</code>',
-        '• <i>"bulan ini paling boros di kategori apa?"</i>',
+        '<b>📊 Saldo, Ringkasan &amp; Tanya Catatan</b>',
+        '• <code>saldo</code>, <code>ringkasan</code>, <code>hari ini</code>, atau <code>/setsaldo bca 1.5jt</code>',
+        '• <i>"bulan ini pengeluaran paling besar di kategori apa?"</i>',
         '',
-        '<b>⚙️ Lainnya</b>',
+        '<b>⚙️ Perintah Lain</b>',
         '• <code>undo</code> • <code>/reset</code> • <code>bantuan</code>',
       ].join('\n');
 
     case 'parse_error':
       return [
-        '🤔 Maaf Bos, format pesan belum dikenali.',
-        'Contoh: <code>Kopi 18k</code> atau <code>+Gaji 5jt bca</code>.',
-        'Ketik <b>/help</b> untuk panduan cepat.',
+        '🤔 Pesan belum bisa dipahami untuk dicatat.',
+        '',
+        'Contoh yang bisa langsung dicoba: <code>Kopi 18k</code> atau <code>+Gaji 5jt bca</code>.',
+        'Ketik <b>/help</b> untuk melihat panduan singkat.',
       ].join('\n');
   }
 }
 
 export function formatTelegramUnlinkedUserReply(chatId: number): string {
   return [
-    '🔗 <b>Akun Telegram Belum Tertaut, Bos</b>',
-    `Chat ID: <code>${escapeHtml(String(chatId))}</code>`,
-    'Silakan tautkan angka Chat ID di atas ke kolom <code>telegram_chat_id</code> pada tabel <code>public.users</code>.',
+    '🔗 <b>Akun Telegram Belum Terhubung</b>',
+    '',
+    `Chat ID Anda: <code>${escapeHtml(String(chatId))}</code>`,
+    '',
+    'Silakan masukkan Chat ID di atas pada pengaturan akun Monetra atau hubungi admin.',
   ].join('\n');
 }
 
 export function formatTelegramUnsupportedReply(): string {
-  return 'ℹ️ Saat ini hanya mendukung pencatatan via teks atau foto struk, Bos. Ketik <b>/help</b> untuk panduan.';
+  return 'ℹ️ Saat ini Monetra mendukung pencatatan via pesan teks atau foto struk. Ketik <b>/help</b> untuk melihat panduan singkat.';
 }

@@ -334,7 +334,7 @@ describe('POST /api/v1/webhook/telegram', () => {
     expect(res.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    expect(payload.text).toContain('hanya mendukung pencatatan via teks atau foto struk, Bos');
+    expect(payload.text).toContain('mendukung pencatatan via pesan teks atau foto struk');
   });
 });
 

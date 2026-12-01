@@ -109,27 +109,27 @@ function buildPendingMessage(
   changes: BalanceAdjustmentChange[],
   reason: string | null
 ): { plainText: string; htmlText: string } {
-  const plainLines: string[] = ['⚠️ Konfirmasi Perubahan Saldo, Bos'];
-  const htmlLines: string[] = ['⚠️ <b>Konfirmasi Perubahan Saldo, Bos</b>'];
+  const plainLines: string[] = ['⚠️ **Konfirmasi Perubahan Saldo**', ''];
+  const htmlLines: string[] = ['⚠️ <b>Konfirmasi Perubahan Saldo</b>', ''];
 
   if (changes.length === 1) {
     const ch = changes[0];
     plainLines.push(
       `• Dompet: ${ch.walletName}`,
-      `• Saldo Saat Ini: ${formatRupiah(ch.previousBalance)}`,
-      `• Saldo Baru: ${formatRupiah(ch.targetBalance)}`,
-      `• Selisih: ${formatSignedDelta(ch.delta)}`
+      `• Saldo saat ini: ${formatRupiah(ch.previousBalance)}`,
+      `• Saldo baru: **${formatRupiah(ch.targetBalance)}**`,
+      `• Selisih: **${formatSignedDelta(ch.delta)}**`
     );
     htmlLines.push(
       `• Dompet: <b>${escapeHtmlBasic(ch.walletName)}</b>`,
-      `• Saldo Saat Ini: ${escapeHtmlBasic(formatRupiah(ch.previousBalance))}`,
-      `• Saldo Baru: <b>${escapeHtmlBasic(formatRupiah(ch.targetBalance))}</b>`,
+      `• Saldo saat ini: ${escapeHtmlBasic(formatRupiah(ch.previousBalance))}`,
+      `• Saldo baru: <b>${escapeHtmlBasic(formatRupiah(ch.targetBalance))}</b>`,
       `• Selisih: <code>${escapeHtmlBasic(formatSignedDelta(ch.delta))}</code>`
     );
   } else {
     for (const ch of changes) {
       plainLines.push(
-        `• ${ch.walletName}: ${formatRupiah(ch.previousBalance)} → ${formatRupiah(ch.targetBalance)} (${formatSignedDelta(ch.delta)})`
+        `• ${ch.walletName}: ${formatRupiah(ch.previousBalance)} → **${formatRupiah(ch.targetBalance)}** (${formatSignedDelta(ch.delta)})`
       );
       htmlLines.push(
         `• <b>${escapeHtmlBasic(ch.walletName)}</b>: ${escapeHtmlBasic(formatRupiah(ch.previousBalance))} → <b>${escapeHtmlBasic(formatRupiah(ch.targetBalance))}</b> (<code>${escapeHtmlBasic(formatSignedDelta(ch.delta))}</code>)`
@@ -142,8 +142,8 @@ function buildPendingMessage(
     htmlLines.push(`• Alasan: <i>${escapeHtmlBasic(reason)}</i>`);
   }
 
-  plainLines.push('', 'Yakin mau ubah saldo dompet ini, Bos?');
-  htmlLines.push('', 'Yakin mau ubah saldo dompet ini, Bos?');
+  plainLines.push('', 'Apakah perubahan saldo ini sudah sesuai?');
+  htmlLines.push('', 'Apakah perubahan saldo ini sudah sesuai?');
 
   return {
     plainText: plainLines.join('\n'),
@@ -183,14 +183,14 @@ export async function createPendingBalanceAdjustment(params: {
   if (nonZeroChanges.length === 0) {
     if (allChanges.length === 1) {
       const single = allChanges[0];
-      const msg = `ℹ️ Saldo ${single.walletName} sudah sebesar ${formatRupiah(single.previousBalance)}, Bos.`;
+      const msg = `ℹ️ Saldo ${single.walletName} sudah sesuai sebesar ${formatRupiah(single.previousBalance)}.`;
       return {
         kind: 'unchanged',
         plainText: msg,
         htmlText: escapeHtmlBasic(msg),
       };
     }
-    const msg = 'ℹ️ Semua saldo dompet yang dimaksud sudah sesuai nominal target, Bos.';
+    const msg = 'ℹ️ Semua saldo dompet tersebut sudah sesuai nominal target.';
     return {
       kind: 'unchanged',
       plainText: msg,
@@ -409,15 +409,19 @@ export async function confirmBalanceAdjustment(params: {
   );
 
   const plainText = [
-    '✅ Saldo Berhasil Diperbarui, Bos',
+    '✅ **Saldo Berhasil Diperbarui**',
+    '',
     ...appliedLines,
-    `• Total Uang di Dompet: ${formatRupiah(totalBalance)}`,
+    '',
+    `• Total saldo dompet: **${formatRupiah(totalBalance)}**`,
   ].join('\n');
 
   const htmlText = [
-    '✅ <b>Saldo Berhasil Diperbarui, Bos</b>',
+    '✅ <b>Saldo Berhasil Diperbarui</b>',
+    '',
     ...appliedHtmlLines,
-    `• Total Uang di Dompet: <b>${escapeHtmlBasic(formatRupiah(totalBalance))}</b>`,
+    '',
+    `• Total saldo dompet: <b>${escapeHtmlBasic(formatRupiah(totalBalance))}</b>`,
   ].join('\n');
 
   return {
@@ -450,14 +454,14 @@ export async function cancelBalanceAdjustment(params: {
 
   const row = data as { id: string; status: string } | null;
   if (!row) {
-    const msg = '⚠️ Permintaan perubahan saldo tidak ditemukan, Bos.';
+    const msg = '⚠️ Permintaan perubahan saldo tidak ditemukan.';
     return { ok: false, status: 'not_found', plainText: msg, htmlText: msg };
   }
 
   if (row.status !== 'pending') {
     const msg =
       row.status === 'confirmed'
-        ? 'ℹ️ Perubahan saldo sudah diproses sebelumnya, Bos.'
+        ? 'ℹ️ Perubahan saldo sudah diproses sebelumnya.'
         : 'ℹ️ Permintaan perubahan saldo ini sudah dibatalkan.';
     return {
       ok: false,
@@ -480,7 +484,7 @@ export async function cancelBalanceAdjustment(params: {
     );
   }
 
-  const msg = 'Siap, Bos. Perubahan saldo dibatalkan, saldo tetap seperti semula.';
+  const msg = 'Perubahan saldo dibatalkan. Saldo dompet tetap sama.';
   return {
     ok: true,
     status: 'cancelled',

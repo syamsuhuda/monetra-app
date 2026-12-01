@@ -293,14 +293,14 @@ export function buildWalletClarificationPrompt(params: {
       .map((w) => w.name);
     const list = (candidateNames.length > 0 ? candidateNames : wallets.map((w) => w.name)).join(', ');
     if (transferContext.missingSide === 'source') {
-      return `Mau transfer **${formatRupiah(transferContext.amount)}** ke **${transferContext.knownWalletName}** dari dompet mana?\nDompet aktif: ${list}`;
+      return `Mau transfer **${formatRupiah(transferContext.amount)}** ke **${transferContext.knownWalletName}** dari dompet mana?\n\n**Dompet aktif:**\n${list}`;
     }
-    return `Mau transfer **${formatRupiah(transferContext.amount)}** dari **${transferContext.knownWalletName}** ke dompet mana?\nDompet aktif: ${list}`;
+    return `Mau transfer **${formatRupiah(transferContext.amount)}** dari **${transferContext.knownWalletName}** ke dompet mana?\n\n**Dompet aktif:**\n${list}`;
   }
 
   const walletList = wallets.map((w) => w.name).join(', ');
   const subject = itemSummary?.trim() ? ` untuk **${itemSummary.trim()}**` : '';
-  return `Mau dicatat ke dompet mana${subject}?\nDompet aktif: ${walletList}`;
+  return `Mau dicatat ke dompet mana${subject}?\n\n**Dompet aktif:**\n${walletList}`;
 }
 
 /**

@@ -267,7 +267,7 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
       expect(outcome.mutated).toBe(true);
       expect(outcome.shortCircuit).toBeDefined();
       expect(recordedCalls).toHaveLength(5);
-      expect(outcome.shortCircuit?.plainText).toContain('5 catatan tersimpan');
+      expect(outcome.shortCircuit?.plainText).toContain('5 Catatan Tersimpan');
       expect(outcome.shortCircuit?.plainText).toContain('Rp8.350.000');
     }
 
@@ -493,7 +493,7 @@ describe('Live Balance Injection, Natural Balance Routing, Anti-Sycophancy, Batc
       ]);
       if (res.kind === 'reply') {
         expect(res.event.type).toBe('batch_recorded');
-        expect(res.text).toContain('5 catatan tersimpan');
+        expect(res.text).toContain('5 Catatan Tersimpan');
       }
     }
 

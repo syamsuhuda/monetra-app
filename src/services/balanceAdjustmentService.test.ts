@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
 import * as supabaseModule from '../lib/supabase';
 import { parseMessage } from '../parser/messageParser';
@@ -511,7 +511,7 @@ describe('Mandatory Balance Adjustment Confirmation', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { messages: Array<{ text: string }> };
     expect(body.messages[0].text).toBe(
-      'Siap, Bos. Perubahan saldo dibatalkan, saldo tetap seperti semula.'
+      'Perubahan saldo dibatalkan. Saldo dompet tetap sama.'
     );
     expect(rows[0].status).toBe('cancelled');
     expect(reconcileSpy).not.toHaveBeenCalled();
@@ -629,7 +629,7 @@ describe('Mandatory Balance Adjustment Confirmation', () => {
     expect(cancelTextRes.kind).toBe('reply');
     if (cancelTextRes.kind === 'reply') {
       expect(cancelTextRes.text).toBe(
-        'Siap, Bos. Perubahan saldo dibatalkan, saldo tetap seperti semula.'
+        'Perubahan saldo dibatalkan. Saldo dompet tetap sama.'
       );
     }
 

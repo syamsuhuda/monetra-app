@@ -100,17 +100,19 @@ export function formatInsufficientBalanceText(
 
   if (details.operation === 'reversal') {
     return (
-      `Perubahan/pembatalan dibatalkan karena akan membuat saldo dompet ${walletLabel} menjadi minus ` +
-      `(saldo saat ini ${currentStr}, pengurangan ${requiredStr}). ` +
-      `Hapus atau pindahkan pengeluaran terkait terlebih dahulu.`
+      `Pembatalan tidak bisa dilakukan karena saldo dompet ${walletLabel} akan menjadi minus.\n\n` +
+      `• Saldo saat ini: ${currentStr}\n` +
+      `• Nominal dibatalkan: ${requiredStr}\n\n` +
+      `Hapus atau pindahkan pengeluaran terkait lebih dulu.`
     );
   }
 
   return (
-    `Transaksi dibatalkan — saldo dompet ${walletLabel} tidak mencukupi.\n` +
+    `Transaksi dibatalkan karena saldo dompet ${walletLabel} belum cukup.\n\n` +
     `• Saldo saat ini: ${currentStr}\n` +
-    `• Dibutuhkan: ${requiredStr} (kurang ${shortfallStr})\n` +
-    `Silakan gunakan dompet lain yang saldonya cukup, catat pemasukan/top-up terlebih dahulu, atau catat sebagai utang jika dibayar secara kredit.`
+    `• Dibutuhkan: ${requiredStr}\n` +
+    `• Kurang: ${shortfallStr}\n\n` +
+    `Silakan pakai dompet lain, catat pemasukan dulu, atau catat sebagai utang.`
   );
 }
 

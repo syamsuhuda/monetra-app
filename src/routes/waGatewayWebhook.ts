@@ -49,9 +49,9 @@ const POSITIVE_CONFIRM_REGEX = /^(?:ya|iya|y|simpan|ok|oke|lanjut|setuju)$/i;
 const CANCEL_CONFIRM_REGEX = /^(?:batal|tidak|no|cancel|gak|enggak)$/i;
 
 const WA_TEXT_CONFIRM_PROMPT =
-  'Balas *ya* untuk simpan ke ledger, atau *batal* untuk membatalkan.';
+  'Balas *ya* untuk menyimpan ke catatan keuangan, atau *batal* untuk membatalkan.';
 const WA_BALANCE_CONFIRM_PROMPT =
-  'Balas *ya* untuk simpan perubahan saldo, atau *batal* untuk membatalkan.';
+  'Balas *ya* untuk menyimpan perubahan saldo, atau *batal* untuk membatalkan.';
 
 const WaGatewayPayloadSchema = z
   .object({
@@ -293,7 +293,7 @@ async function handlePendingTextConfirmation(params: {
       await txService.cancelPendingReceipt(user.id, activeDraft.id);
       return {
         handled: true,
-        reply: '❌ Pencatatan struk dibatalkan. Saldo tidak berubah.',
+        reply: '❌ Pencatatan struk dibatalkan. Saldo dompet tidak berubah.',
       };
     }
 
@@ -301,7 +301,7 @@ async function handlePendingTextConfirmation(params: {
       return {
         handled: true,
         reply:
-          'ℹ️ Draft struk sedang menunggu rincian pembagian split bill. Kirim pembagiannya atau balas *batal* untuk membatalkan.',
+          'ℹ️ Struk ini sedang menunggu rincian pembagian split bill.\n\nKirim rincian pembagiannya, atau balas *batal* untuk membatalkan.',
       };
     }
 
@@ -564,10 +564,10 @@ async function handleWaReceiptImage(params: {
   const warningLines = mathWarning.hasDiscrepancy
     ? [
         '',
-        '⚠️ *Peringatan Selisih Hitung Struk:*',
-        `• Hitungan Item: ${formatRupiah(mathWarning.computedTotal)} vs Struk: ${formatRupiah(mathWarning.ocrGrandTotal)} (selisih ${formatRupiah(mathWarning.discrepancy)})`,
+        '⚠️ *Catatan Selisih Hitung Struk:*',
+        `• Hitungan item: ${formatRupiah(mathWarning.computedTotal)} vs struk: ${formatRupiah(mathWarning.ocrGrandTotal)} (selisih ${formatRupiah(mathWarning.discrepancy)})`,
         ...(mathWarning.discountWarning
-          ? [`• Catatan Diskon: ${mathWarning.discountWarning}`]
+          ? [`• Catatan diskon: ${mathWarning.discountWarning}`]
           : []),
       ]
     : [];
