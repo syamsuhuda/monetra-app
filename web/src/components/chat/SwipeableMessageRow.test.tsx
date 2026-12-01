@@ -305,4 +305,14 @@ describe("SwipeableMessageRow", () => {
     expect(screen.getByText("Dibatalkan")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
+
+  it("renders double-newline breaks as comfortable paragraph spacers and **bold** spans cleanly", () => {
+    const msg = createBaseMessage({
+      text: "💸 **Pengeluaran Tercatat**\n\n• Keterangan: **Kopi**\n• Nominal: **-Rp18.000**\n\nTotal saldo dompet: **Rp500.000**",
+    });
+    const { container } = renderRow(msg);
+    const spacers = container.querySelectorAll("div.h-2\\.5");
+    expect(spacers.length).toBe(2);
+    expect(container.querySelector("strong")?.textContent).toBe("Pengeluaran Tercatat");
+  });
 });

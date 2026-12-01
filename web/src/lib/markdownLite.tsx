@@ -59,14 +59,14 @@ export function MarkdownLite({ text }: { text: string }) {
   const flushList = (keySuffix: number) => {
     if (listItems.length === 0) return;
     blocks.push(
-      <ul key={`list-${keySuffix}`} className="my-1.5 space-y-1 pl-1">
+      <ul key={`list-${keySuffix}`} className="my-1 space-y-1 pl-1">
         {listItems.map((item, idx) => (
           <li key={`li-${keySuffix}-${idx}`} className="flex items-start gap-2">
             <span
               aria-hidden="true"
               className="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
             />
-            <span className="min-w-0 flex-1 leading-[1.45]">
+            <span className="min-w-0 flex-1 leading-[1.5]">
               {renderInline(item, `li-${keySuffix}-${idx}`)}
             </span>
           </li>
@@ -76,11 +76,14 @@ export function MarkdownLite({ text }: { text: string }) {
     listItems = [];
   };
 
+  let prevWasBlank = false;
+
   lines.forEach((line, index) => {
     const trimmed = line.trim();
     const bulletMatch = trimmed.match(/^(?:[-*•])\s+(.+)$/);
 
     if (bulletMatch) {
+      prevWasBlank = false;
       listItems.push(bulletMatch[1]);
       return;
     }
@@ -88,12 +91,16 @@ export function MarkdownLite({ text }: { text: string }) {
     flushList(index);
 
     if (trimmed === "") {
-      blocks.push(<div key={`sp-${index}`} className="h-2" />);
+      if (blocks.length > 0 && !prevWasBlank) {
+        blocks.push(<div key={`sp-${index}`} className="h-2.5" />);
+        prevWasBlank = true;
+      }
       return;
     }
 
+    prevWasBlank = false;
     blocks.push(
-      <p key={`p-${index}`} className="leading-[1.45]">
+      <p key={`p-${index}`} className="leading-[1.5]">
         {renderInline(line, `p-${index}`)}
       </p>,
     );
@@ -102,7 +109,7 @@ export function MarkdownLite({ text }: { text: string }) {
   flushList(lines.length);
 
   return (
-    <div className="space-y-0.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14.5px] leading-[1.45] tabular-nums">
+    <div className="space-y-0.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14.5px] leading-[1.5] tabular-nums">
       {blocks}
     </div>
   );

@@ -389,10 +389,10 @@ describe('Non-Negative Wallet Balance & Economic Accounting Invariants', () => {
     expect(botRes.kind).toBe('reply');
     if (botRes.kind === 'reply') {
       expect(botRes.transactionRecorded).toBe(false);
-      expect(botRes.text).toContain('tidak mencukupi');
+      expect(botRes.text).toContain('belum cukup');
       expect(botRes.text).toContain('Rp50.000');
       expect(botRes.text).toContain('Rp80.000');
-      expect(botRes.text).toContain('kurang Rp30.000');
+      expect(botRes.text).toContain('Kurang: Rp30.000');
     }
     expect(walletStore.get(WALLET_BCA_ID)?.current_balance).toBe(50_000);
     expect(insertedTxs).toHaveLength(0);
@@ -430,7 +430,7 @@ describe('Non-Negative Wallet Balance & Economic Accounting Invariants', () => {
         shortfall: 30_000,
       },
     });
-    expect(aiRes.shortCircuit?.plainText).toContain('kurang Rp30.000');
+    expect(aiRes.shortCircuit?.plainText).toContain('Kurang: Rp30.000');
     expect(insertedTxs).toHaveLength(0);
 
     // 1c. Web POST /api/v1/web/transactions returns HTTP 422 + structured INSUFFICIENT_BALANCE JSON
@@ -558,7 +558,7 @@ describe('Non-Negative Wallet Balance & Economic Accounting Invariants', () => {
       expect(botRes.transactionRecorded).toBe(false);
       expect(botRes.text).toContain('Rp50.000');
       expect(botRes.text).toContain('Rp60.000');
-      expect(botRes.text).toContain('kurang Rp10.000');
+      expect(botRes.text).toContain('Kurang: Rp10.000');
     }
     expect(stateBot.walletStore.get(WALLET_BCA_ID)?.current_balance).toBe(50_000);
     expect(stateBot.insertedTxs).toHaveLength(0);
@@ -623,8 +623,8 @@ describe('Non-Negative Wallet Balance & Economic Accounting Invariants', () => {
     });
     expect(tfOver.kind).toBe('reply');
     if (tfOver.kind === 'reply') {
-      expect(tfOver.text).toContain('tidak mencukupi');
-      expect(tfOver.text).toContain('kurang Rp10.000');
+      expect(tfOver.text).toContain('belum cukup');
+      expect(tfOver.text).toContain('Kurang: Rp10.000');
     }
     expect(walletStore.get(WALLET_BCA_ID)?.current_balance).toBe(50_000);
     expect(walletStore.get(WALLET_GOPAY_ID)?.current_balance).toBe(10_000);
@@ -1145,8 +1145,8 @@ describe('Non-Negative Wallet Balance & Economic Accounting Invariants', () => {
     const chatBody = (await chatRes.json()) as {
       messages: Array<{ text: string }>;
     };
-    expect(chatBody.messages[0]?.text).toContain('tidak mencukupi');
-    expect(chatBody.messages[0]?.text).toContain('kurang Rp50.000');
+    expect(chatBody.messages[0]?.text).toContain('belum cukup');
+    expect(chatBody.messages[0]?.text).toContain('Kurang: Rp50.000');
     expect(cancelSpy).not.toHaveBeenCalled();
   });
 

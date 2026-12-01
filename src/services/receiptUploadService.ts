@@ -290,12 +290,12 @@ export async function processWebReceiptUpload(
       const fallbackMemory = normalizeReceiptMemory({
         merchant: 'Foto Unggahan',
         total: 0,
-        summary_text: `Foto dikirim Bos${caption ? ` dengan catatan "${caption}"` : ''}, namun belum terbaca otomatis oleh AI Vision.`,
+        summary_text: `Foto dikirim${caption ? ` dengan catatan "${caption}"` : ''}, namun belum terbaca otomatis oleh pemindai struk.`,
         raw_notes: caption ?? analysis.userMessage,
       });
       await persistUserImageTurn(
         analysis.userMessage,
-        `Foto struk/gambar dikirim Bos${caption ? ` (${caption})` : ''}, namun belum terbaca otomatis.`,
+        `Foto struk/gambar dikirim${caption ? ` (${caption})` : ''}, namun belum terbaca otomatis.`,
         fallbackMemory
       );
       return {
@@ -320,19 +320,19 @@ export async function processWebReceiptUpload(
     }
     if (ocr.confidence === 'low') {
       ocrWarnings.push(
-        'Kualitas foto struk kurang jelas (confidence rendah). Mohon periksa item dan nominal sebelum menyimpan.'
+        'Foto struk agak buram — mohon cek lagi daftar item dan totalnya sebelum menyimpan.'
       );
     }
     if (!ocr.is_valid_receipt || ocr.total_amount <= 0) {
       const invalidMsg =
-        '⚠️ Gambar ini sepertinya bukan struk atau total pembayaran tidak terbaca jelas, Bos. Coba foto lebih terang atau catat manual.';
+        '⚠️ Gambar ini sepertinya bukan struk belanja atau total pembayarannya tidak terbaca jelas.\n\nCoba foto di tempat yang lebih terang, atau catat langsung lewat pesan teks.';
       const nonReceiptMemory = buildReceiptMemoryFromOcr({
         ocr,
         caption,
       });
       await persistUserImageTurn(
         invalidMsg,
-        `Foto gambar dikirim Bos${caption ? ` (${caption})` : ''} (bukan struk atau total tidak terbaca).`,
+        `Foto gambar dikirim${caption ? ` (${caption})` : ''} (bukan struk atau total tidak terbaca).`,
         nonReceiptMemory
       );
       return {
@@ -438,28 +438,33 @@ export async function processWebReceiptUpload(
     const mathWarningLines = mathWarning.hasDiscrepancy
       ? [
           '',
-          `⚠️ Peringatan Selisih Hitung Struk:`,
-          `• Total Hitungan Item (+ pajak/servis - diskon): ${formatRupiah(mathWarning.computedTotal)}`,
-          `• Total Terbaca di Struk: ${formatRupiah(mathWarning.ocrGrandTotal)}`,
+          `⚠️ **Catatan Selisih Hitung Struk:**`,
+          `• Hitungan item (+ pajak/layanan - diskon): ${formatRupiah(mathWarning.computedTotal)}`,
+          `• Total terbaca di struk: ${formatRupiah(mathWarning.ocrGrandTotal)}`,
           `• Selisih: ${formatRupiah(mathWarning.discrepancy)}`,
-          ...(mathWarning.discountWarning ? [`• Catatan Diskon: ${mathWarning.discountWarning}`] : []),
-          `Mohon cek nominal yang benar sebelum menekan Simpan ya, Bos.`,
+          ...(mathWarning.discountWarning ? [`• Catatan diskon: ${mathWarning.discountWarning}`] : []),
+          '',
+          `Mohon cek nominal yang benar sebelum menekan Simpan.`,
         ]
       : [];
     const lowConfidenceLines =
       ocr.confidence === 'low'
         ? [
             '',
-            '⚠️ Kualitas foto struk kurang jelas (confidence rendah). Periksa ulang item dan total nominal sebelum menyimpan.',
+            '⚠️ Foto struk agak buram — mohon cek lagi daftar item, total, dan dompetnya sebelum menyimpan.',
           ]
         : [];
 
     if (initialStatus === 'split_ready' && splitResult) {
       const lines = [
-        `✂️ Hasil Split Bill — ${draft.merchant}`,
-        `Grand Total: ${formatRupiah(splitResult.grand_total)} | Dompet: ${resolved.wallet?.name ?? 'Tunai'}`,
+        `✂️ **Hasil Split Bill — ${draft.merchant}**`,
+        '',
+        `• Dompet: ${resolved.wallet?.name ?? 'Tunai'}`,
+        `• Total: **${formatRupiah(splitResult.grand_total)}**`,
+        '',
+        '**Rincian Per Orang:**',
         ...splitResult.people.map(
-          (p) => `• ${p.name}: ${formatRupiah(p.final_amount)} (${p.items_summary})`
+          (p) => `• **${p.name}**: **${formatRupiah(p.final_amount)}** (${p.items_summary})`
         ),
         ...mathWarningLines,
         ...lowConfidenceLines,
@@ -504,13 +509,15 @@ export async function processWebReceiptUpload(
       (it, idx) => `${idx + 1}. ${it.qty}x ${it.name} — ${formatRupiah(it.subtotal)}`
     );
     const previewLines = [
-      `🧾 Preview Struk (Belum Disimpan)`,
-      `• Merchant: ${draft.merchant}`,
-      ...(itemLines.length > 0 ? ['• Daftar Item:', ...itemLines] : []),
-      `• Grand Total: ${formatRupiah(Number(draft.amount))}`,
+      `🧾 **Ringkasan Struk (Belum Disimpan)**`,
+      '',
+      `• Tempat: **${draft.merchant}**`,
       `• Tanggal: ${formatDateWIB(draft.occurred_at, timeZone)}`,
       `• Kategori: ${resolved.category?.icon ?? '📌'} ${resolved.category?.name ?? 'Lainnya'}`,
       `• Dompet: ${resolved.wallet?.name ?? 'Tunai'}`,
+      ...(itemLines.length > 0 ? ['', '**Daftar Item:**', ...itemLines] : []),
+      '',
+      `**Total Bayar: ${formatRupiah(Number(draft.amount))}**`,
       ...(splitClarificationError ? ['', `⚠️ ${splitClarificationError}`] : []),
       ...mathWarningLines,
       ...lowConfidenceLines,

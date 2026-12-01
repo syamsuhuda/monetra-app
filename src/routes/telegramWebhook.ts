@@ -533,10 +533,10 @@ async function handleReceiptPhotoMessage(params: {
     const mathWarningHtml = mathWarning.hasDiscrepancy
       ? [
           '',
-          '⚠️ <b>Peringatan Selisih Hitung Struk:</b>',
-          `• Hitungan Item (+ pajak/servis - diskon): <b>${escapeHtml(formatRupiah(mathWarning.computedTotal))}</b> vs Struk: <b>${escapeHtml(formatRupiah(mathWarning.ocrGrandTotal))}</b> (selisih ${escapeHtml(formatRupiah(mathWarning.discrepancy))})`,
+          '⚠️ <b>Catatan Selisih Hitung Struk:</b>',
+          `• Hitungan item (+ pajak/layanan - diskon): <b>${escapeHtml(formatRupiah(mathWarning.computedTotal))}</b> vs struk: <b>${escapeHtml(formatRupiah(mathWarning.ocrGrandTotal))}</b> (selisih ${escapeHtml(formatRupiah(mathWarning.discrepancy))})`,
           ...(mathWarning.discountWarning
-            ? [`• Catatan Diskon: ${escapeHtml(mathWarning.discountWarning)}`]
+            ? [`• Catatan diskon: ${escapeHtml(mathWarning.discountWarning)}`]
             : []),
         ].join('\n')
       : '';
@@ -1231,7 +1231,7 @@ async function executeTelegramCallbackAction(params: {
         await answerCallbackQuery(
           env,
           callbackQuery.id,
-          'Draft struk sudah diproses atau tidak ditemukan.'
+          'Struk ini sudah diproses atau tidak ditemukan.'
         );
         return;
       }

@@ -150,10 +150,9 @@ export class BotOrchestrator {
     // 1. Fast-path /reset
     if (/^\/?reset$/i.test(trimmedText)) {
       await resetUserSession(this.txService.getClient(), input.user.id);
-      const nick = input.env?.USER_NICKNAME || 'Bos';
       return {
         kind: 'reply',
-        text: `🧹 Memori obrolan sudah dibersihkan, ${nick}. Ada yang bisa dibantu?`,
+        text: '🧹 Riwayat obrolan sudah dibersihkan. Ada yang bisa dibantu?',
         transactionRecorded: false,
         event: { type: 'reset_history' },
       };
@@ -165,15 +164,15 @@ export class BotOrchestrator {
 
     // 2. Fast-path /start and /help (0 AI quota)
     if (!shouldRouteReplyToAi && /^\/?start$/i.test(trimmedText)) {
-      const nick = input.env?.USER_NICKNAME || 'Bos';
       const botName = input.env?.BOT_NAME || 'Monetra';
-      const welcome = `👋 Halo ${nick}! ${botName} siap bantu catat keuangan. Ketik /help untuk panduan cepat.`;
+      const welcome = `👋 Halo! ${botName} siap bantu catat keuangan Anda.\n\nKetik **/help** untuk melihat panduan singkat.`;
+      const welcomeHtml = `👋 Halo! ${escapeHtml(botName)} siap bantu catat keuangan Anda.\n\nKetik <b>/help</b> untuk melihat panduan singkat.`;
       return {
         kind: 'reply',
         text: welcome,
-        htmlText: welcome,
+        htmlText: welcomeHtml,
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: welcome },
+        event: { type: 'agent_reply', htmlText: welcomeHtml },
       };
     }
 
@@ -423,7 +422,7 @@ export class BotOrchestrator {
           );
           return {
             kind: 'reply',
-            text: '↩️ Mode Split Bill dibatalkan. Draft struk kembali ke status pending.',
+            text: '↩️ Pembagian struk dibatalkan. Struk kembali ke pratinjau awal (belum disimpan).',
             transactionRecorded: false,
             event: { type: 'split_cancelled' },
           };
@@ -586,8 +585,10 @@ export class BotOrchestrator {
           );
           const msg = [
             '⚠️ Masih ada item yang belum dibagi:',
+            '',
             ...itemLines,
-            'Balas ulang dengan melengkapi item tersebut, atau tambahkan "sisanya <nama>" / "sisanya bagi rata".',
+            '',
+            'Balas lagi dengan melengkapi item tersebut, atau tambahkan "sisanya <nama>" / "sisanya bagi rata".',
           ].join('\n');
           return {
             kind: 'reply',
@@ -602,8 +603,10 @@ export class BotOrchestrator {
         );
         const msg = [
           '⚠️ Jumlah pembagian melebihi jumlah di struk:',
+          '',
           ...itemLines,
-          'Silakan balas ulang pembagian yang sesuai.',
+          '',
+          'Silakan balas lagi dengan pembagian yang sesuai.',
         ].join('\n');
         return {
           kind: 'reply',
@@ -916,7 +919,8 @@ export class BotOrchestrator {
     );
 
     const textLines: string[] = [
-      `📦 *${items.length} catatan tersimpan, Bos:${errors.length > 0 ? ` (${errors.length} gagal)` : ''}*`,
+      `📦 **${items.length} Catatan Tersimpan${errors.length > 0 ? ` (${errors.length} gagal)` : ''}**`,
+      '',
     ];
 
     for (const item of items) {
@@ -928,18 +932,18 @@ export class BotOrchestrator {
     }
 
     if (errors.length > 0) {
-      textLines.push('', '⚠️ *Baris Gagal:*');
+      textLines.push('', '⚠️ **Catatan Gagal:**');
       for (const err of errors) {
         textLines.push(`• Baris ${err.lineNumber} ("${err.rawLine}"): ${err.reason}`);
       }
     }
 
     if (affectedWallets.length > 0) {
-      textLines.push('', '💳 *Saldo Dompet Terdampak:*');
+      textLines.push('', '💳 **Saldo Dompet Terkait:**');
       for (const w of affectedWallets) {
-        textLines.push(`• ${w.name}: *${formatRupiah(w.current_balance)}*`);
+        textLines.push(`• ${w.name}: **${formatRupiah(w.current_balance)}**`);
       }
-      textLines.push(`• Total Uang di Dompet: *${formatRupiah(totalBalance)}*`);
+      textLines.push(`• Total saldo dompet: **${formatRupiah(totalBalance)}**`);
     }
 
     return {
@@ -1625,20 +1629,24 @@ export class BotOrchestrator {
         : `Masih ada sisa ${formatRupiah(debtResult.remainingTotalAfter)}`;
 
       const lines = [
-        dirTitle,
+        `**${dirTitle}**`,
+        '',
         `• Nama: **${debtResult.counterpartyName}**`,
-        `• Nominal Dibayar: **${sign}${formatRupiah(debtResult.paidAmount)}**`,
-        `• Dompet: ${debtResult.walletName} (Saldo terbaru: **${formatRupiah(debtResult.updatedWalletBalance)}**)`,
-        `• Sisa Pinjaman: **${formatRupiah(debtResult.remainingTotalAfter)}**`,
+        `• Nominal dibayar: **${sign}${formatRupiah(debtResult.paidAmount)}**`,
+        `• Dompet: ${debtResult.walletName}`,
+        `• Saldo terbaru: **${formatRupiah(debtResult.updatedWalletBalance)}**`,
+        `• Sisa pinjaman: **${formatRupiah(debtResult.remainingTotalAfter)}**`,
         `• Status: ${statusLabel}`,
       ];
       const text = lines.join('\n');
       const htmlText = [
         `<b>${escapeHtml(dirTitle)}</b>`,
+        '',
         `• Nama: <b>${escapeHtml(debtResult.counterpartyName)}</b>`,
-        `• Nominal Dibayar: <b>${escapeHtml(`${sign}${formatRupiah(debtResult.paidAmount)}`)}</b>`,
-        `• Dompet: ${escapeHtml(debtResult.walletName)} (Saldo terbaru: <b>${escapeHtml(formatRupiah(debtResult.updatedWalletBalance))}</b>)`,
-        `• Sisa Pinjaman: <b>${escapeHtml(formatRupiah(debtResult.remainingTotalAfter))}</b>`,
+        `• Nominal dibayar: <b>${escapeHtml(`${sign}${formatRupiah(debtResult.paidAmount)}`)}</b>`,
+        `• Dompet: ${escapeHtml(debtResult.walletName)}`,
+        `• Saldo terbaru: <b>${escapeHtml(formatRupiah(debtResult.updatedWalletBalance))}</b>`,
+        `• Sisa pinjaman: <b>${escapeHtml(formatRupiah(debtResult.remainingTotalAfter))}</b>`,
         `• Status: ${escapeHtml(statusLabel)}`,
       ].join('\n');
       return {
@@ -1884,20 +1892,20 @@ export class BotOrchestrator {
         const sections: string[] = [];
         if (payablesList.length > 0) {
           sections.push(
-            `💸 *Harus Kubayar (Utangku):* Total ${formatRupiah(totalPayable)}`,
+            `💸 **Harus Kubayar (Utang)** — Total **${formatRupiah(totalPayable)}**`,
             ...payablesList.map(
               (p, i) =>
-                `${i + 1}. ${p.counterpartyName}: ${formatRupiah(p.remainingAmount)}${p.dueDate ? ` (jt ${p.dueDate})` : ''}`
+                `${i + 1}. ${p.counterpartyName}: **${formatRupiah(p.remainingAmount)}**${p.dueDate ? ` (jatuh tempo ${p.dueDate})` : ''}`
             )
           );
         }
         if (combinedReceivables.length > 0) {
           if (sections.length > 0) sections.push('');
           sections.push(
-            `📒 *Uangku di Teman (Dipinjam Teman):* Total ${formatRupiah(totalReceivable)}`,
+            `📒 **Tagihan di Teman (Piutang)** — Total **${formatRupiah(totalReceivable)}**`,
             ...combinedReceivables.map(
               (r, i) =>
-                `${i + 1}. ${r.name}: ${formatRupiah(r.owed)}${r.extra ? ` (${r.extra})` : ''}`
+                `${i + 1}. ${r.name}: **${formatRupiah(r.owed)}**${r.extra ? ` (${r.extra})` : ''}`
             )
           );
         }
@@ -1935,7 +1943,7 @@ export class BotOrchestrator {
       if (wallets.length === 0) {
         return {
           kind: 'reply',
-          text: '⚠️ Belum ada dompet aktif, Bos.',
+          text: '⚠️ Anda belum memiliki dompet aktif. Tambahkan dompet terlebih dahulu.',
           transactionRecorded: false,
           event: { type: 'no_active_wallet' },
         };
@@ -2069,20 +2077,22 @@ export class BotOrchestrator {
       const targetWallet = findMatchingWallet(query.walletQuery);
       if (query.walletQuery && !targetWallet) {
         const list = wallets
-          .map((w) => `• ${w.name}: ${formatRupiah(w.current_balance)}`)
+          .map((w) => `• ${w.name}: **${formatRupiah(w.current_balance)}**`)
           .join('\n');
         const text = [
-          `⚠️ Dompet "${query.walletQuery}" tidak ditemukan di daftar dompet aktif, ${nick}.`,
-          'Saldo dompet live saat ini:',
+          `⚠️ Dompet "${query.walletQuery}" tidak ditemukan di daftar dompet aktif.`,
+          '',
+          '**Saldo dompet saat ini:**',
           list,
-          `Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)}`,
+          '',
+          `Total saldo dompet: **${formatRupiah(totalBalance)}**`,
         ].join('\n');
         return {
           kind: 'reply',
           text,
-          htmlText: escapeHtml(text),
+          htmlText: formatClarificationHtml(text),
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: escapeHtml(text) },
+          event: { type: 'agent_reply', htmlText: formatClarificationHtml(text) },
         };
       }
 
@@ -2091,31 +2101,32 @@ export class BotOrchestrator {
 
       if (Math.round(query.claimedAmount) === Math.round(liveAmount)) {
         const reconciledNote = targetWallet?.last_reconciled_at
-          ? `\n• Terakhir dicocokkan: ${formatDateTimeWIB(targetWallet.last_reconciled_at, timeZone)} WIB`
+          ? `\n\n• Terakhir dicocokkan: ${formatDateTimeWIB(targetWallet.last_reconciled_at, timeZone)} WIB`
           : '';
-        const text = `✅ Betul ${nick}, saldo ${subjectName} di database Monetra saat ini memang ${formatRupiah(liveAmount)}.${reconciledNote}`;
+        const text = `✅ Betul, saldo ${subjectName} saat ini memang **${formatRupiah(liveAmount)}**.${reconciledNote}`;
         return {
           kind: 'reply',
           text,
-          htmlText: escapeHtml(text),
+          htmlText: formatClarificationHtml(text),
           transactionRecorded: false,
-          event: { type: 'agent_reply', htmlText: escapeHtml(text) },
+          event: { type: 'agent_reply', htmlText: formatClarificationHtml(text) },
         };
       }
 
       const reconcileHint = targetWallet
-        ? `Jika saldo asli ${targetWallet.name} memang ${formatRupiah(query.claimedAmount)}, ${nick} bisa ketik "saldo ${targetWallet.name.toLowerCase()} aslinya ${query.claimedAmount}" atau gunakan menu Audit / Cocokkan Saldo.`
-        : `Jika ada selisih dengan saldo nyata, ${nick} bisa cek lewat menu Audit / Cocokkan Saldo.`;
+        ? `Jika saldo asli ${targetWallet.name} memang ${formatRupiah(query.claimedAmount)}, Anda bisa ketik "saldo ${targetWallet.name.toLowerCase()} aslinya ${query.claimedAmount}" atau gunakan menu Cocokkan Saldo.`
+        : `Jika ada selisih dengan saldo nyata, Anda bisa cek lewat menu Cocokkan Saldo.`;
       const text = [
-        `ℹ️ Saldo ${subjectName} di database Monetra saat ini tercatat ${formatRupiah(liveAmount)} (bukan ${formatRupiah(query.claimedAmount)}).`,
+        `ℹ️ Saldo ${subjectName} saat ini tercatat **${formatRupiah(liveAmount)}** (bukan ${formatRupiah(query.claimedAmount)}).`,
+        '',
         reconcileHint,
       ].join('\n');
       return {
         kind: 'reply',
         text,
-        htmlText: escapeHtml(text),
+        htmlText: formatClarificationHtml(text),
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: escapeHtml(text) },
+        event: { type: 'agent_reply', htmlText: formatClarificationHtml(text) },
       };
     }
 
@@ -2132,39 +2143,42 @@ export class BotOrchestrator {
     const matched = findMatchingWallet(query.walletQuery);
     if (!matched) {
       const list = wallets
-        .map((w) => `• ${w.name}: ${formatRupiah(w.current_balance)}`)
+        .map((w) => `• ${w.name}: **${formatRupiah(w.current_balance)}**`)
         .join('\n');
       const text = [
-        `⚠️ Dompet "${query.walletQuery}" tidak ditemukan, ${nick}. Ini saldo dompet aktif saat ini:`,
+        `⚠️ Dompet "${query.walletQuery}" tidak ditemukan.`,
+        '',
+        '**Saldo dompet aktif saat ini:**',
         list,
-        `Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)}`,
+        '',
+        `Total saldo dompet: **${formatRupiah(totalBalance)}**`,
       ].join('\n');
       return {
         kind: 'reply',
         text,
-        htmlText: escapeHtml(text),
+        htmlText: formatClarificationHtml(text),
         transactionRecorded: false,
-        event: { type: 'agent_reply', htmlText: escapeHtml(text) },
+        event: { type: 'agent_reply', htmlText: formatClarificationHtml(text) },
       };
     }
 
     const lines = [
-      `👛 Saldo ${matched.name} saat ini, ${nick}: ${formatRupiah(matched.current_balance)}`,
+      `👛 **Saldo ${matched.name} Saat Ini:** **${formatRupiah(matched.current_balance)}**`,
     ];
     if (matched.last_reconciled_at) {
       lines.push(
         `• Terakhir dicocokkan: ${formatDateTimeWIB(matched.last_reconciled_at, timeZone)} WIB`
       );
     }
-    lines.push(`• Total Seluruh Dompet Aktif: ${formatRupiah(totalBalance)}`);
+    lines.push('', `• Total saldo dompet: **${formatRupiah(totalBalance)}**`);
 
     const text = lines.join('\n');
     return {
       kind: 'reply',
       text,
-      htmlText: escapeHtml(text),
+      htmlText: formatClarificationHtml(text),
       transactionRecorded: false,
-      event: { type: 'agent_reply', htmlText: escapeHtml(text) },
+      event: { type: 'agent_reply', htmlText: formatClarificationHtml(text) },
     };
   }
 }

@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
 import worker from '../index';
 import * as supabaseModule from '../lib/supabase';
@@ -178,7 +178,7 @@ describe('Monetra Web Chat API (/api/v1/web/*) & CORS', () => {
     };
     expect(startBody.messages[0].role).toBe('assistant');
     expect(startBody.messages[0].text).toContain('Monetra');
-    expect(startBody.messages[0].text).toContain('Bos');
+    expect(startBody.messages[0].text).toContain('/help');
 
     // 2. Transaction recording
     vi.spyOn(TransactionService.prototype, 'getAwaitingSplitReceipt').mockResolvedValue(null);

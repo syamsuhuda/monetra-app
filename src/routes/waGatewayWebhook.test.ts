@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
+import { formatInsufficientBalanceText } from '../lib/insufficientBalance';
+import { formatRecordReply } from '../lib/replyFormatter';
 import * as supabaseModule from '../lib/supabase';
 import { formatReplyForWhatsApp } from '../lib/whatsappFormatter';
 import * as balanceAdjustmentModule from '../services/balanceAdjustmentService';
+import { buildWalletClarificationPrompt } from '../services/ai/semanticGuardrails';
 import { BotOrchestrator } from '../services/botOrchestrator';
 import * as budgetWarningModule from '../services/budgetWarningService';
 import * as receiptOcrModule from '../services/receiptOcrService';
+import { formatReceiptPreviewHtml, formatSplitResultHtml } from '../services/telegramService';
 import { TransactionService } from '../services/transactionService';
 import type {
   CategoryRecord,
@@ -562,8 +566,14 @@ describe('POST /api/v1/webhooks/wa-gateway', () => {
     expect(body.reply).toContain('Kopi Susu Mantan');
     expect(body.reply).toContain('BCA');
     expect(body.reply).toContain(
-      'Balas *ya* untuk simpan ke ledger, atau *batal* untuk membatalkan.'
+      'Balas *ya* untuk menyimpan ke catatan keuangan, atau *batal* untuk membatalkan.'
     );
+    expect(body.reply).toContain('• Tempat:');
+    expect(body.reply).toContain('*Total Bayar:');
+    expect(body.reply).toContain('\n\n');
+    expect(body.reply).not.toContain('ledger');
+    expect(body.reply).not.toContain('Merchant');
+    expect(body.reply).not.toContain('Grand Total');
     expect(body.reply).not.toMatch(/<\/?(b|i|code|pre)\b/i);
   });
 
@@ -632,7 +642,7 @@ describe('POST /api/v1/webhooks/wa-gateway', () => {
     expect(confirmSpy).toHaveBeenCalledWith(MOCK_USER.id, activeDraft.id);
     expect(orchestratorSpy).not.toHaveBeenCalled();
     const confirmBody = (await resConfirm.json()) as { reply: string };
-    expect(confirmBody.reply).toContain('*Uang Keluar Tercatat*');
+    expect(confirmBody.reply).toContain('*Pengeluaran Tercatat*');
     expect(confirmBody.reply).toContain('*Belanja Alfamart*');
 
     const cancelSpy = vi
@@ -802,5 +812,128 @@ describe('POST /api/v1/webhooks/wa-gateway', () => {
     expect(processSpy).toHaveBeenCalledTimes(1);
     const body = (await res.json()) as { reply: string };
     expect(body.reply).toContain('*Kopi*');
+  });
+});
+
+describe('UX Copywriting & Paragraph Spacing Formatting', () => {
+  const FORBIDDEN_JARGON = [
+    /\bledger\b/i,
+    /\bby_item\b/i,
+    /\(equal\)/i,
+    /\brecorded_mutation\b/i,
+    /\baffects_wallet\b/i,
+    /\bMerchant:/i,
+    /\bGrand Total:/i,
+    /\bconfidence rendah\b/i,
+    /\bAset likuid\b/i,
+  ];
+
+  it('preserves double-newline block spacing and converts bold markers cleanly for WhatsApp across core templates', () => {
+    const previewWa = formatReplyForWhatsApp(
+      formatReceiptPreviewHtml({
+        merchant: 'Fore Coffee',
+        items: [{ name: 'Aren Latte', qty: 1, unit_price: 29000, subtotal: 29000 }],
+        amount: 29000,
+        occurredAt: '2026-12-01T03:00:00.000Z',
+        categoryIcon: '🍔',
+        categoryName: 'Makanan & Minuman',
+        walletName: 'BCA',
+        timeZone: 'Asia/Jakarta',
+        lowConfidence: true,
+      })
+    );
+
+    const splitWa = formatReplyForWhatsApp(
+      formatSplitResultHtml({
+        merchant: 'Warung Mba Yanti',
+        occurredAt: '2026-12-01T03:00:00.000Z',
+        walletName: 'Tunai',
+        categoryIcon: '🍽️',
+        categoryName: 'Makanan & Minuman',
+        timeZone: 'Asia/Jakarta',
+        split: {
+          merchant: 'Warung Mba Yanti',
+          grand_total: 60000,
+          assigned_subtotal: 60000,
+          extra_delta: 0,
+          my_total: 30000,
+          others_total: 30000,
+          unassigned_items: [],
+          share_text: 'Split Bill Warung Mba Yanti (Total Rp60.000):\n- Saya: Rp30.000\n- Budi: Rp30.000',
+          people: [
+            {
+              name: 'Saya',
+              is_self: true,
+              items_subtotal: 30000,
+              extra_share: 0,
+              final_amount: 30000,
+              items_summary: '1x Ayam Bakar',
+            },
+            {
+              name: 'Budi',
+              is_self: false,
+              items_subtotal: 30000,
+              extra_share: 0,
+              final_amount: 30000,
+              items_summary: '1x Soto',
+            },
+          ],
+          friends: [],
+        },
+      })
+    );
+
+    const txWa = formatReplyForWhatsApp(
+      formatRecordReply({
+        type: 'expense',
+        description: 'Nasi Goreng',
+        amount: 25000,
+        category: MOCK_CATEGORY,
+        rpcResult: {
+          duplicate: false,
+          transaction_id: 'tx-ux-1',
+          wallet_name: 'Tunai',
+          wallet_balance: 225000,
+          total_balance: 1225000,
+        },
+        timeZone: 'Asia/Jakarta',
+      })
+    );
+
+    const insuffWa = formatInsufficientBalanceText(
+      {
+        walletName: 'Tunai',
+        currentBalance: 20000,
+        requiredAmount: 50000,
+        shortfall: 30000,
+        operation: 'outflow',
+      },
+      'whatsapp'
+    );
+
+    const clarifWa = formatReplyForWhatsApp(
+      buildWalletClarificationPrompt({
+        itemSummary: 'esteh Rp74.000',
+        wallets: [
+          MOCK_WALLET,
+          { ...MOCK_WALLET, id: 'w-tunai', name: 'Tunai', slug: 'tunai' },
+        ],
+      })
+    );
+
+    for (const msg of [previewWa, splitWa, txWa, insuffWa, clarifWa]) {
+      expect(msg).toContain('\n\n');
+      expect(msg).not.toMatch(/\n{3,}/);
+      expect(msg).not.toContain(' | ');
+      for (const rx of FORBIDDEN_JARGON) {
+        expect(msg).not.toMatch(rx);
+      }
+    }
+
+    expect(previewWa).toContain('• Tempat: *Fore Coffee*');
+    expect(previewWa).toContain('*Total Bayar: Rp29.000*');
+    expect(splitWa).not.toMatch(/• Dompet:.*\|/);
+    expect(insuffWa).toContain('• Kurang: Rp30.000');
+    expect(clarifWa).toContain('*Dompet aktif:*\nBCA, Tunai');
   });
 });

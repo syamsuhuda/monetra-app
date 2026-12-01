@@ -588,7 +588,7 @@ describe('User Identity ("Syamsu Huda" / "Bos") & Self References', () => {
     expect(instruction).toContain('Monetra');
     expect(instruction).toContain('Syamsu Huda');
     expect(instruction).toContain('Bos');
-    expect(instruction).toContain('JANGAN gunakan "Anda", "Kamu", "Kak", atau "Bro"');
+    expect(instruction).toContain('hindari kata sapaan "Anda", "Kamu", "Kak", atau "Bro"');
   });
 
   it('recognizes bos, syamsu, and huda as self references for split bill', () => {
