@@ -10,11 +10,20 @@ import {
   verifyStepUpPin,
 } from '../../services/backupService';
 import {
+  computeSha256Hex,
+  executeIdempotent,
+  validateIdempotencyKeyHeader,
+} from '../../services/idempotencyService';
+import {
   extractRequestSecurityMeta,
   scheduleBackgroundSecurityTask,
 } from '../../services/securityAlertService';
 import type { Env } from '../../types/env';
-import { resolveWebContext } from './helpers';
+import {
+  resolveWebContext,
+  scheduleBackgroundTask,
+  sendIdempotentResponse,
+} from './helpers';
 
 export const webBackupRoutes = new Hono<{ Bindings: Env }>();
 
@@ -225,6 +234,11 @@ webBackupRoutes.post('/backup/restore', async (c) => {
     );
   }
 
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ error: idempCheck.error, code: 'INVALID_IDEMPOTENCY_KEY' }, 400);
+  }
+
   const resolvedCtx = await resolveWebContext(c);
   if (!resolvedCtx.ok) return resolvedCtx.response;
   const { supabase, user } = resolvedCtx.ctx;
@@ -240,30 +254,52 @@ webBackupRoutes.post('/backup/restore', async (c) => {
     return c.json(stepUp.body, stepUp.status);
   }
 
-  try {
-    const result = await restoreUserBackupAtomic(
-      supabase,
-      user.id,
-      parsed.data.snapshot
-    );
-    return c.json(
-      {
-        restored: true,
-        restoredAt: result.restoredAt,
-        restoredCounts: result.restoredCounts,
-      },
-      200
-    );
-  } catch (err) {
-    if (err instanceof BackupServiceError) {
-      return c.json({ error: err.message, code: err.code }, err.status);
-    }
-    return c.json(
-      {
-        error: 'Terjadi gangguan saat memulihkan data. Data saat ini tetap aman.',
-        code: 'BACKUP_RESTORE_FAILED',
-      },
-      500
-    );
-  }
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(
+        JSON.stringify({
+          confirmationText: parsed.data.confirmationText.trim().toUpperCase(),
+          snapshot: parsed.data.snapshot,
+        })
+      )
+    : '';
+
+  const idemRes = await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: idempCheck.key,
+    endpoint: 'POST /api/v1/web/backup/restore',
+    requestHash,
+    staleSeconds: 120,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: async () => {
+      try {
+        const result = await restoreUserBackupAtomic(
+          supabase,
+          user.id,
+          parsed.data.snapshot
+        );
+        return {
+          status: 200,
+          body: {
+            restored: true,
+            restoredAt: result.restoredAt,
+            restoredCounts: result.restoredCounts,
+          },
+        };
+      } catch (err) {
+        if (err instanceof BackupServiceError) {
+          return { status: err.status, body: { error: err.message, code: err.code } };
+        }
+        return {
+          status: 500,
+          body: {
+            error: 'Terjadi gangguan saat memulihkan data. Data saat ini tetap aman.',
+            code: 'BACKUP_RESTORE_FAILED',
+          },
+        };
+      }
+    },
+  });
+
+  return sendIdempotentResponse(c, idemRes);
 });

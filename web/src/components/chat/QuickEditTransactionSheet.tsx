@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import {
+  ApiError,
   fetchTransactions,
   toFriendlyErrorMessage,
   updateTransaction,
@@ -28,6 +29,16 @@ function toWibYmd(iso: string): string {
     return now.toISOString().slice(0, 10);
   }
   return new Date(ms + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function preserveWibTimeIso(originalIso: string, dateYmd: string): string {
+  const ms = Date.parse(originalIso);
+  if (!Number.isNaN(ms)) {
+    const wib = new Date(ms + 7 * 60 * 60 * 1000);
+    const timeHms = wib.toISOString().slice(11, 19);
+    return `${dateYmd}T${timeHms}+07:00`;
+  }
+  return `${dateYmd}T12:00:00+07:00`;
 }
 
 export function QuickEditTransactionSheet({
@@ -110,7 +121,8 @@ export function QuickEditTransactionSheet({
       return;
     }
 
-    const transactionDate = `${dateYmd}T12:00:00+07:00`;
+    const isTransfer = txType === "transfer";
+    const transactionDate = preserveWibTimeIso(txMeta.transactionDate, dateYmd);
     setIsSubmitting(true);
     setFormError(null);
     try {
@@ -119,10 +131,10 @@ export function QuickEditTransactionSheet({
         txMeta.transactionId,
         {
           description: cleanDesc,
-          amount: parsedAmount,
-          type: txType,
+          amount: isTransfer ? txMeta.amount : parsedAmount,
+          type: isTransfer ? txMeta.type : txType,
           categoryId: categoryId || null,
-          walletId,
+          walletId: isTransfer ? txMeta.walletId : walletId,
           transactionDate,
         },
         onUnauthorized,
@@ -133,17 +145,22 @@ export function QuickEditTransactionSheet({
       onSaved({
         ...txMeta,
         description: cleanDesc,
-        amount: parsedAmount,
+        amount: isTransfer ? txMeta.amount : parsedAmount,
         type: txType,
-        walletId,
-        walletName: matchedWallet?.name ?? txMeta.walletName,
-        categoryId: categoryId || null,
-        categoryName: matchedCat?.name ?? txMeta.categoryName,
+        walletId: isTransfer ? txMeta.walletId : walletId,
+        walletName: isTransfer
+          ? txMeta.walletName
+          : (matchedWallet?.name ?? txMeta.walletName),
+        categoryId: isTransfer ? txMeta.categoryId : categoryId || null,
+        categoryName: isTransfer
+          ? txMeta.categoryName
+          : (matchedCat?.name ?? txMeta.categoryName),
         transactionDate,
         usedDefaultWallet: false,
         warnings: undefined,
       });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setFormError(
         toFriendlyErrorMessage(err, "Gagal memperbarui transaksi."),
       );
@@ -179,7 +196,7 @@ export function QuickEditTransactionSheet({
         </div>
 
         {formError && (
-          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {formError}
           </div>
         )}
@@ -217,10 +234,10 @@ export function QuickEditTransactionSheet({
                 inputMode="numeric"
                 min={1}
                 step={1}
-                disabled={isSubmitting}
+                disabled={isSubmitting || txType === "transfer"}
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
 
@@ -254,10 +271,10 @@ export function QuickEditTransactionSheet({
             ) : (
               <select
                 id="quick-edit-wallet"
-                disabled={isSubmitting}
+                disabled={isSubmitting || txType === "transfer"}
                 value={walletId}
                 onChange={(e) => setWalletId(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               >
                 {wallets.length === 0 && (
                   <option value={txMeta.walletId}>{txMeta.walletName}</option>
@@ -268,6 +285,11 @@ export function QuickEditTransactionSheet({
                   </option>
                 ))}
               </select>
+            )}
+            {txType === "transfer" && (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Nominal dan dompet mutasi transfer tidak dapat diubah lewat Edit Cepat.
+              </p>
             )}
           </div>
 

@@ -300,15 +300,26 @@ export async function verifyResetPinOtp(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ otp }),
   });
-  const data = await parseJsonSafe<PinOtpVerifyResponse & { error?: string }>(
-    response,
-  );
+  const data = await parseJsonSafe<
+    PinOtpVerifyResponse & {
+      error?: string;
+      code?: string;
+      retryAfterSeconds?: number;
+      retryAt?: string;
+      remainingAttempts?: number;
+    }
+  >(response);
   if (!response.ok || !data) {
     const msg =
       response.status >= 500
         ? "Ada gangguan sebentar, coba lagi ya."
         : data?.error || "Kode verifikasi belum cocok.";
-    throw new ApiError(msg, response.status);
+    throw new ApiError(msg, response.status, {
+      code: data?.code,
+      retryAfterSeconds: data?.retryAfterSeconds,
+      retryAt: data?.retryAt,
+      remainingAttempts: data?.remainingAttempts,
+    });
   }
   return data;
 }
@@ -322,15 +333,26 @@ export async function confirmResetPinOtp(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ verificationToken, newPin }),
   });
-  const data = await parseJsonSafe<{ ok: true } & { error?: string }>(
-    response,
-  );
+  const data = await parseJsonSafe<
+    { ok: true } & {
+      error?: string;
+      code?: string;
+      retryAfterSeconds?: number;
+      retryAt?: string;
+      remainingAttempts?: number;
+    }
+  >(response);
   if (!response.ok || !data) {
     const msg =
       response.status >= 500
         ? "Ada gangguan sebentar, coba lagi ya."
         : data?.error || "Gagal menyimpan PIN baru.";
-    throw new ApiError(msg, response.status);
+    throw new ApiError(msg, response.status, {
+      code: data?.code,
+      retryAfterSeconds: data?.retryAfterSeconds,
+      retryAt: data?.retryAt,
+      remainingAttempts: data?.remainingAttempts,
+    });
   }
   return data;
 }

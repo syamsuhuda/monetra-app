@@ -416,7 +416,7 @@ export function SettingsSheet({
                   </div>
                   <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                     {lastBackupAt
-                      ? `Backup terakhir: ${new Date(lastBackupAt).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" })}`
+                      ? `Backup terakhir: ${new Date(lastBackupAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric" })}`
                       : "Enkripsi lokal AES-256 & pemulihan atomik"}
                   </div>
                 </div>

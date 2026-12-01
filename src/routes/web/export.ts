@@ -34,16 +34,18 @@ const EXPORT_MONTH_NAMES_ID = [
 ];
 
 /**
- * GET /api/v1/web/export/csv?scope=monthly|yearly&period=YYYY-MM|YYYY&delimiter=comma|semicolon
+ * GET /api/v1/web/export/csv?scope=monthly|yearly|custom|all&period=YYYY-MM|YYYY&from=YYYY-MM-DD&to=YYYY-MM-DD&delimiter=comma|semicolon
  */
 webExportRoutes.get('/export/csv', async (c) => {
   const scope = c.req.query('scope')?.trim();
   const period = c.req.query('period')?.trim() || '';
+  const fromParam = c.req.query('from')?.trim() || '';
+  const toParam = c.req.query('to')?.trim() || '';
   const delimiterParam = c.req.query('delimiter')?.trim() || 'comma';
 
-  if (scope !== 'monthly' && scope !== 'yearly') {
+  if (scope !== 'monthly' && scope !== 'yearly' && scope !== 'custom' && scope !== 'all') {
     return c.json(
-      { error: 'Parameter scope harus bernilai "monthly" atau "yearly".' },
+      { error: 'Parameter scope harus bernilai "monthly", "yearly", "custom", atau "all".' },
       400
     );
   }
@@ -73,7 +75,7 @@ webExportRoutes.get('/export/csv', async (c) => {
         400
       );
     }
-  } else {
+  } else if (scope === 'yearly') {
     try {
       const y = getWibYearRange(period);
       range = { startIso: y.startIso, endExclusiveIso: y.endExclusiveIso };
@@ -85,6 +87,38 @@ webExportRoutes.get('/export/csv', async (c) => {
         400
       );
     }
+  } else if (scope === 'custom') {
+    if (!fromParam || !toParam) {
+      return c.json(
+        { error: 'Parameter from dan to (YYYY-MM-DD) wajib diisi untuk rentang kustom.' },
+        400
+      );
+    }
+    try {
+      const fromRange = getWibDayRange(fromParam);
+      const toRange = getWibDayRange(toParam);
+      if (fromRange.date > toRange.date) {
+        return c.json(
+          { error: 'Tanggal "from" tidak boleh lebih besar dari tanggal "to".' },
+          400
+        );
+      }
+      range = { startIso: fromRange.startIso, endExclusiveIso: toRange.endExclusiveIso };
+      normalizedPeriod = `${fromRange.date}_sd_${toRange.date}`;
+      periodLabel = `${fromRange.date} s.d. ${toRange.date}`;
+    } catch {
+      return c.json(
+        { error: 'Format tanggal from/to tidak valid. Gunakan YYYY-MM-DD.' },
+        400
+      );
+    }
+  } else {
+    range = {
+      startIso: '2000-01-01T00:00:00+07:00',
+      endExclusiveIso: '2101-01-01T00:00:00+07:00',
+    };
+    normalizedPeriod = 'Semua_Riwayat';
+    periodLabel = 'Semua Riwayat';
   }
 
   const resolvedCtx = await resolveWebContext(c);

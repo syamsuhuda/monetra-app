@@ -65,24 +65,32 @@ export class CategoryService {
     categorySlug: string | null,
     description: string
   ): Promise<CategoryRecord> {
-    // 1. Explicit #category_slug tag or canonical category name
+    // 1. Explicit #category_slug tag or canonical category name (in-memory match avoids PostgREST .or() overwrite/injection)
     if (categorySlug) {
       const normalizedTarget =
         type === 'expense'
           ? normalizeExpenseCategory(categorySlug)
           : categorySlug.trim();
+      const targetSlugLower = categorySlug.trim().toLowerCase();
+      const targetNameLower = normalizedTarget.toLowerCase();
 
       const { data, error } = await this.supabase
         .from('categories')
         .select('id, user_id, name, slug, type, icon, color')
         .eq('type', type)
-        .or(`slug.eq.${categorySlug.toLowerCase()},name.ilike.${normalizedTarget}`)
         .or(`user_id.eq.${userId},user_id.is.null`)
-        .order('user_id', { ascending: false, nullsFirst: false })
-        .limit(1);
+        .order('user_id', { ascending: false, nullsFirst: false });
 
-      if (!error && data && data.length > 0) {
-        return data[0] as CategoryRecord;
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const rows = data as CategoryRecord[];
+        const exactMatch = rows.find(
+          (c) =>
+            String(c.slug ?? '').toLowerCase() === targetSlugLower ||
+            String(c.name ?? '').toLowerCase() === targetNameLower
+        );
+        if (exactMatch) {
+          return exactMatch;
+        }
       }
     }
 

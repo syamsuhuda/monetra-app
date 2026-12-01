@@ -12,6 +12,7 @@ import type {
   WebTransactionsResponse,
   WebTransactionWallet,
 } from "../../types/chat";
+import { generateIdempotencyKey } from "../../utils/idempotency";
 import {
   ApiError,
   authedRequest,
@@ -19,6 +20,16 @@ import {
   parseJsonSafe,
   safeFetch,
 } from "./client";
+
+const OBJECT_IDEMPOTENCY_KEYS = new WeakMap<object, string>();
+
+function getOrCreateObjectIdempotencyKey(obj: object): string {
+  const existing = OBJECT_IDEMPOTENCY_KEYS.get(obj);
+  if (existing) return existing;
+  const fresh = generateIdempotencyKey();
+  OBJECT_IDEMPOTENCY_KEYS.set(obj, fresh);
+  return fresh;
+}
 
 export async function fetchTransactions(
   token: string,
@@ -34,6 +45,7 @@ export async function fetchTransactions(
     offset?: number;
   },
   onUnauthorized: () => void,
+  signal?: AbortSignal,
 ): Promise<WebTransactionsResponse> {
   const qs = new URLSearchParams();
   qs.set("month", params.month);
@@ -49,7 +61,7 @@ export async function fetchTransactions(
   return authedRequest<WebTransactionsResponse>(
     `/api/v1/web/transactions?${qs.toString()}`,
     token,
-    { method: "GET" },
+    { method: "GET", signal },
     onUnauthorized,
   );
 }
@@ -90,6 +102,7 @@ export async function fetchManagedWallets(
   token: string,
   onUnauthorized: () => void,
   includeArchived: boolean = true,
+  signal?: AbortSignal,
 ): Promise<{ wallets: ManagedWalletItem[]; defaultWalletId: string | null }> {
   const qs = new URLSearchParams({
     includeArchived: includeArchived ? "true" : "false",
@@ -100,7 +113,7 @@ export async function fetchManagedWallets(
   }>(
     `/api/v1/web/wallets?${qs.toString()}`,
     token,
-    { method: "GET" },
+    { method: "GET", signal },
     onUnauthorized,
   );
 }
@@ -113,7 +126,10 @@ export async function createWallet(
     type?: ManagedWalletType;
   },
   onUnauthorized: () => void,
+  idempotencyKey?: string,
 ): Promise<{ wallet: ManagedWalletItem }> {
+  const resolvedKey =
+    idempotencyKey ?? getOrCreateObjectIdempotencyKey(payload);
   return authedRequest<{ wallet: ManagedWalletItem }>(
     "/api/v1/web/wallets",
     token,
@@ -123,6 +139,7 @@ export async function createWallet(
       body: JSON.stringify(payload),
     },
     onUnauthorized,
+    { idempotencyKey: resolvedKey },
   );
 }
 
@@ -266,17 +283,21 @@ export async function deleteBudget(
 export async function downloadCsvReport(
   token: string,
   params: {
-    scope: "monthly" | "yearly";
-    period: string;
+    scope: "monthly" | "yearly" | "custom" | "all";
+    period?: string;
+    from?: string;
+    to?: string;
     delimiter: "comma" | "semicolon";
   },
   onUnauthorized: () => void,
 ): Promise<{ count: number; fileName: string }> {
   const qs = new URLSearchParams({
     scope: params.scope,
-    period: params.period,
     delimiter: params.delimiter,
   });
+  if (params.period) qs.set("period", params.period);
+  if (params.from) qs.set("from", params.from);
+  if (params.to) qs.set("to", params.to);
 
   const response = await safeFetch(`/api/v1/web/export/csv?${qs.toString()}`, {
     method: "GET",
@@ -303,7 +324,13 @@ export async function downloadCsvReport(
   const blob = await response.blob();
   const countHeader = response.headers.get("X-Export-Count");
   const count = countHeader ? Number.parseInt(countHeader, 10) || 0 : 0;
-  const fileName = `Monetra_Laporan_${params.period}.csv`;
+  const labelPeriod =
+    params.scope === "custom" && params.from && params.to
+      ? `${params.from}_sd_${params.to}`
+      : params.scope === "all"
+        ? "Semua_Riwayat"
+        : params.period || "Laporan";
+  const fileName = `Monetra_Laporan_${labelPeriod}.csv`;
 
   triggerBlobDownload(blob, fileName);
 
@@ -407,6 +434,7 @@ async function stepUpBackupRequest<T>(
   token: string,
   body: unknown,
   onUnauthorized: () => void,
+  idempotencyKey?: string,
 ): Promise<T> {
   const response = await safeFetch(
     url,
@@ -415,6 +443,7 @@ async function stepUpBackupRequest<T>(
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       },
       body: JSON.stringify(body),
     },
@@ -483,7 +512,7 @@ async function stepUpBackupRequest<T>(
 
     const message =
       response.status >= 500
-        ? humanMessage || "Ada gangguan sebentar, coba lagi ya."
+        ? "Ada gangguan sebentar, coba lagi ya."
         : humanMessage || "Permintaan backup tidak dapat diproses.";
 
     throw new ApiError(message, response.status, {
@@ -546,11 +575,15 @@ export async function restoreBackupSnapshot(
     snapshot: BackupSnapshot;
   },
   onUnauthorized: () => void,
+  idempotencyKey?: string,
 ): Promise<BackupRestoreResponse> {
+  const resolvedKey =
+    idempotencyKey ?? getOrCreateObjectIdempotencyKey(payload.snapshot);
   return stepUpBackupRequest<BackupRestoreResponse>(
     "/api/v1/web/backup/restore",
     token,
     payload,
     onUnauthorized,
+    resolvedKey,
   );
 }

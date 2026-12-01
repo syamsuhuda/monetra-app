@@ -6,6 +6,9 @@ export type InsufficientBalanceOperation =
   | 'batch'
   | 'transfer'
   | 'debt'
+  | 'debt_payment'
+  | 'edit'
+  | 'reconcile'
   | 'split_bill'
   | 'receipt';
 
@@ -211,5 +214,8 @@ export function isNegativeTargetBalanceError(err: unknown): boolean {
 export function isWalletArchivedError(err: unknown): boolean {
   if (err instanceof WalletArchivedError) return true;
   const msg = extractErrorMessage(err);
-  return msg.includes('WALLET_ARCHIVED');
+  return (
+    msg.includes('WALLET_ARCHIVED') ||
+    /wallet\s+not\s+found\s+or\s+archived/i.test(msg)
+  );
 }

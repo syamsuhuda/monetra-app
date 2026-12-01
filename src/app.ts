@@ -36,6 +36,7 @@ export function createApp(): Hono<{ Bindings: Env }> {
       },
       allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      exposeHeaders: ['Content-Disposition', 'X-Export-Count', 'Retry-After'],
     })
   );
 

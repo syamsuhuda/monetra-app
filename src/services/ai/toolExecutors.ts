@@ -10,6 +10,7 @@ import {
   WalletArchivedError,
   formatInsufficientBalanceText,
 } from '../../lib/insufficientBalance';
+import { getCurrentWibMonth } from '../../utils/wibDate';
 import {
   reconcileAmountWithUserText,
   resolveWalletAlias,
@@ -67,6 +68,24 @@ import type {
 import { findRecentDuplicateTransaction } from '../transactions/duplicateGuard';
 
 const MAX_SAFE_RUPIAH = 9_000_000_000_000;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuidLike(val: string): boolean {
+  return UUID_REGEX.test(val.trim());
+}
+
+function buildWalletArchivedOutcome(err: WalletArchivedError): ToolExecutionOutcome {
+  return {
+    mutated: false,
+    responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
+    shortCircuit: {
+      htmlText: `⚠️ ${escapeHtml(err.message)}`,
+      plainText: `⚠️ ${err.message}`,
+    },
+  };
+}
 
 export function validatePositiveRupiahAmount(raw: unknown): number | null {
   const numeric = typeof raw === 'number' ? raw : Number(raw);
@@ -148,14 +167,10 @@ async function listActiveDebtsSafe(
   userId: string,
   direction: 'all' | 'payable' | 'receivable' = 'all'
 ): Promise<DebtItem[]> {
-  try {
-    const supabase = txService.getSupabaseClient();
-    if (!supabase || typeof supabase.from !== 'function') return [];
-    const res = await listDebts(supabase, userId, { direction, status: 'active' });
-    return res.debts.filter((d) => d.status !== 'paid');
-  } catch {
-    return [];
-  }
+  const supabase = txService.getSupabaseClient();
+  if (!supabase || typeof supabase.from !== 'function') return [];
+  const res = await listDebts(supabase, userId, { direction, status: 'active' });
+  return res.debts.filter((d) => d.status !== 'paid');
 }
 
 export async function executeAgentTool(params: {
@@ -403,10 +418,7 @@ export async function executeAgentTool(params: {
               return buildInsufficientBalanceOutcome(err.details);
             }
             if (err instanceof WalletArchivedError) {
-              return {
-                mutated: false,
-                responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-              };
+              return buildWalletArchivedOutcome(err);
             }
             throw err;
           }
@@ -518,10 +530,7 @@ export async function executeAgentTool(params: {
             return buildInsufficientBalanceOutcome(err.details);
           }
           if (err instanceof WalletArchivedError) {
-            return {
-              mutated: false,
-              responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-            };
+            return buildWalletArchivedOutcome(err);
           }
           throw err;
         }
@@ -609,28 +618,36 @@ export async function executeAgentTool(params: {
 
       for (let i = 0; i < txList.length; i++) {
         const item = txList[i];
-        const amount = validatePositiveRupiahAmount(item.amount);
+        const validatedAmt = validatePositiveRupiahAmount(item.amount);
         const cleanDesc = String(item.description ?? '').trim();
         if (
-          amount === null ||
+          validatedAmt === null ||
           !cleanDesc ||
           (item.type !== 'expense' && item.type !== 'income')
         ) {
-          continue;
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: 'INVALID_BATCH_ITEM',
+              error: `Item ke-${i + 1} tidak valid: deskripsi wajib diisi, tipe harus 'expense' atau 'income', dan nominal harus bilangan bulat positif.`,
+            },
+          };
         }
-        const amountCheck = validateAmountAgainstRawText(effectiveAmountText, amount, {
+        const amountCheck = validateAmountAgainstRawText(effectiveAmountText, validatedAmt, {
           hasReplyOrReceiptContext,
         });
         if (!amountCheck.ok) {
-          return { responsePayload: amountCheck };
+          return { mutated: false, responsePayload: amountCheck };
         }
+        const amount = reconcileAmountWithUserText(validatedAmt, effectiveAmountText);
         const dateCheck = validateTransactionDateWib({
           rawUserText,
           dateIso: item.date_iso ?? null,
           now,
         });
         if (!dateCheck.ok) {
-          return { responsePayload: dateCheck };
+          return { mutated: false, responsePayload: dateCheck };
         }
         const walletCheck = validateWalletSelection({
           rawUserText,
@@ -784,23 +801,30 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         throw err;
       }
 
       const linesHtml: string[] = [];
       const plainItemLines: string[] = [];
-      const batchExpenseCategories: string[] = [];
+      const expenseCatsByMonth = new Map<string, { refIso: string; categories: string[] }>();
       let totalBatchAmount = 0;
 
       for (const entry of preparedBatch) {
         const { item, categoryName } = entry;
         if (item.type === 'expense') {
-          batchExpenseCategories.push(categoryName);
+          const itemDate = item.dateIso ? new Date(item.dateIso) : now;
+          const refIso = Number.isNaN(itemDate.getTime())
+            ? now.toISOString()
+            : itemDate.toISOString();
+          const wibMonth = getCurrentWibMonth(new Date(refIso));
+          const bucket = expenseCatsByMonth.get(wibMonth);
+          if (bucket) {
+            bucket.categories.push(categoryName);
+          } else {
+            expenseCatsByMonth.set(wibMonth, { refIso, categories: [categoryName] });
+          }
         }
         totalBatchAmount += item.amount;
         const formattedAmt =
@@ -823,16 +847,20 @@ export async function executeAgentTool(params: {
         };
       }
 
-      const batchBudgetWarnings =
-        batchExpenseCategories.length > 0
-          ? await checkExpenseBudgetWarnings(
-              typeof txService.getSupabaseClient === 'function'
-                ? txService.getSupabaseClient()
-                : null,
-              user.id,
-              batchExpenseCategories
-            )
-          : [];
+      const supabaseClientForWarn =
+        typeof txService.getSupabaseClient === 'function'
+          ? txService.getSupabaseClient()
+          : null;
+      const batchBudgetWarnings: string[] = [];
+      for (const { refIso, categories } of expenseCatsByMonth.values()) {
+        const warnings = await checkExpenseBudgetWarnings(
+          supabaseClientForWarn,
+          user.id,
+          categories,
+          refIso
+        );
+        batchBudgetWarnings.push(...warnings);
+      }
 
       const batchPlainBase = [
         `${plainItemLines.length} catatan tersimpan, ${userNickname}:`,
@@ -917,35 +945,92 @@ export async function executeAgentTool(params: {
         }
       }
 
+      const responsePayload = {
+        ok: true,
+        source: 'live_database',
+        totalBalance,
+        formattedTotalBalance: formatRupiah(totalBalance),
+        ...(rawWalletArg
+          ? {
+              requestedWalletQuery: rawWalletArg,
+              requestedWallet,
+            }
+          : {}),
+        wallets: liveWallets.map((w) => ({
+          id: w.id,
+          name: w.name,
+          slug: w.slug,
+          balance: w.current_balance,
+          formattedBalance: formatRupiah(w.current_balance),
+          lastReconciledAt: w.last_reconciled_at ?? null,
+          isDefault: Boolean(
+            user.default_wallet_id && w.id === user.default_wallet_id
+          ),
+        })),
+      };
+
+      if (rawWalletArg && !requestedWallet) {
+        const availableNames =
+          liveWallets.map((w) => w.name).join(', ') || 'Belum ada';
+        const missingPlain = `Dompet "${rawWalletArg}" tidak ditemukan, ${userNickname}. Dompet aktif saat ini: ${availableNames}.`;
+        return {
+          mutated: false,
+          responsePayload,
+          shortCircuit: {
+            htmlText: escapeHtml(missingPlain),
+            plainText: missingPlain,
+          },
+        };
+      }
+
+      if (requestedWallet) {
+        const plainText = `💳 Saldo **${requestedWallet.name}** saat ini: **${requestedWallet.formattedBalance}** (Total seluruh dompet: ${formatRupiah(totalBalance)}).`;
+        const htmlText = `💳 Saldo <b>${escapeHtml(requestedWallet.name)}</b> saat ini: <b>${escapeHtml(requestedWallet.formattedBalance)}</b>\n💰 Total seluruh dompet: <b>${escapeHtml(formatRupiah(totalBalance))}</b>`;
+        return {
+          mutated: false,
+          responsePayload,
+          shortCircuit: { htmlText, plainText },
+        };
+      }
+
+      const walletLinesPlain =
+        liveWallets.length > 0
+          ? liveWallets.map((w) => `• ${w.name}: ${formatRupiah(w.current_balance)}`)
+          : ['• Belum ada dompet aktif.'];
+      const walletLinesHtml =
+        liveWallets.length > 0
+          ? liveWallets.map(
+              (w) =>
+                `• ${escapeHtml(w.name)}: <b>${escapeHtml(formatRupiah(w.current_balance))}</b>`
+            )
+          : ['• Belum ada dompet aktif.'];
+
       return {
-        responsePayload: {
-          ok: true,
-          source: 'live_database',
-          totalBalance,
-          formattedTotalBalance: formatRupiah(totalBalance),
-          ...(rawWalletArg
-            ? {
-                requestedWalletQuery: rawWalletArg,
-                requestedWallet,
-              }
-            : {}),
-          wallets: liveWallets.map((w) => ({
-            id: w.id,
-            name: w.name,
-            slug: w.slug,
-            balance: w.current_balance,
-            formattedBalance: formatRupiah(w.current_balance),
-            lastReconciledAt: w.last_reconciled_at ?? null,
-            isDefault: Boolean(
-              user.default_wallet_id && w.id === user.default_wallet_id
-            ),
-          })),
+        mutated: false,
+        responsePayload,
+        shortCircuit: {
+          plainText: [
+            `💳 **Saldo Dompet Live (${userNickname})**`,
+            ...walletLinesPlain,
+            `Total: **${formatRupiah(totalBalance)}**`,
+          ].join('\n'),
+          htmlText: [
+            `💳 <b>Saldo Dompet Live (${escapeHtml(userNickname)})</b>`,
+            ...walletLinesHtml,
+            `Total: <b>${escapeHtml(formatRupiah(totalBalance))}</b>`,
+          ].join('\n'),
         },
       };
     }
 
     case 'apply_split_bill': {
-      const draftId = String(fnArgs.draft_id || activeDraft?.id || '');
+      const draftId = String(fnArgs.draft_id || activeDraft?.id || '').trim();
+      if (!draftId || (!activeDraft?.id && !isUuidLike(draftId)) || (activeDraft?.id !== draftId && !isUuidLike(draftId))) {
+        return {
+          mutated: false,
+          responsePayload: { error: 'ID draft struk tidak valid atau belum tersedia.' },
+        };
+      }
       const draft =
         activeDraft && activeDraft.id === draftId
           ? activeDraft
@@ -953,7 +1038,19 @@ export async function executeAgentTool(params: {
 
       if (!draft) {
         return {
+          mutated: false,
           responsePayload: { error: 'Draft struk aktif tidak ditemukan.' },
+        };
+      }
+
+      if (draft.status === 'confirmed' || draft.status === 'cancelled') {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'DRAFT_ALREADY_FINALIZED',
+            error: `Draft struk ini sudah berstatus "${draft.status}" dan tidak dapat diubah lagi.`,
+          },
         };
       }
 
@@ -1006,12 +1103,21 @@ export async function executeAgentTool(params: {
           people,
         });
 
-        await txService.updatePendingReceiptStatus(
+        const updatedDraft = await txService.updatePendingReceiptStatus(
           user.id,
           draft.id,
           'split_ready',
           split
         );
+        if (!updatedDraft) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              error: 'Draft struk sudah dikonfirmasi atau dibatalkan sebelumnya.',
+            },
+          };
+        }
 
         const categories = await txService.getCategoriesByType(user.id, draft.type);
         const wallet = wallets.find((w) => w.id === draft.wallet_id) ?? wallets[0];
@@ -1037,6 +1143,7 @@ export async function executeAgentTool(params: {
         });
 
         return {
+          mutated: true,
           shortCircuit: {
             htmlText: html,
             plainText: split.share_text,
@@ -1086,18 +1193,28 @@ export async function executeAgentTool(params: {
               },
             };
           }
-          const tBal = Number(adj.target_balance);
-          if (!Number.isFinite(tBal) || Math.round(tBal) < 0) {
+          const tBalCheck = validateActualBalance(Number(adj.target_balance));
+          if (!tBalCheck.ok) {
             return {
               mutated: false,
               responsePayload: {
                 ok: false,
                 code: 'NEGATIVE_TARGET_BALANCE',
-                error: `Saldo target untuk ${matched.name} tidak boleh negatif (minimal Rp0).`,
+                error: `Saldo target untuk ${matched.name} tidak valid: ${tBalCheck.error}`,
               },
             };
           }
-          targets.push({ wallet: matched, targetBalance: Math.round(tBal) });
+          if (tBalCheck.value > 0) {
+            const amtCheck = validateAmountAgainstRawText(
+              effectiveAmountText,
+              tBalCheck.value,
+              { hasReplyOrReceiptContext }
+            );
+            if (!amtCheck.ok) {
+              return { mutated: false, responsePayload: amtCheck };
+            }
+          }
+          targets.push({ wallet: matched, targetBalance: tBalCheck.value });
         }
       } else {
         const mode =
@@ -1113,37 +1230,69 @@ export async function executeAgentTool(params: {
           currentBalance: number
         ): { ok: true; value: number } | { ok: false; code: string; error: string } => {
           if (mode === 'relative_add' || mode === 'relative_subtract') {
-            const deltaAmt = Number(fnArgs.amount ?? fnArgs.target_balance);
-            if (!Number.isFinite(deltaAmt) || deltaAmt <= 0) {
+            const validatedDelta = validatePositiveRupiahAmount(
+              fnArgs.amount ?? fnArgs.target_balance
+            );
+            if (validatedDelta === null) {
               return { ok: false, code: 'INVALID_AMOUNT', error: 'Nominal saldo tidak valid.' };
             }
-            const roundedDelta = Math.round(deltaAmt);
+            const amtCheck = validateAmountAgainstRawText(
+              effectiveAmountText,
+              validatedDelta,
+              { hasReplyOrReceiptContext }
+            );
+            if (!amtCheck.ok) {
+              return { ok: false, code: amtCheck.code, error: amtCheck.message };
+            }
+            const roundedDelta = reconcileAmountWithUserText(
+              validatedDelta,
+              effectiveAmountText
+            );
             const projected =
               mode === 'relative_add'
                 ? currentBalance + roundedDelta
                 : currentBalance - roundedDelta;
-            if (projected < 0) {
+            const projectedCheck = validateActualBalance(projected);
+            if (!projectedCheck.ok) {
               return {
                 ok: false,
-                code: 'NEGATIVE_TARGET_BALANCE',
-                error: `Saldo dompet tidak boleh menjadi negatif (${formatRupiah(projected)}). Minimal Rp0.`,
+                code: projected < 0 ? 'NEGATIVE_TARGET_BALANCE' : 'INVALID_AMOUNT',
+                error:
+                  projected < 0
+                    ? `Saldo dompet tidak boleh menjadi negatif (${formatRupiah(projected)}). Minimal Rp0.`
+                    : projectedCheck.error,
               };
             }
-            return { ok: true, value: projected };
+            return { ok: true, value: projectedCheck.value };
           }
-          const tBal = Number(fnArgs.target_balance ?? fnArgs.amount);
-          if (!Number.isFinite(tBal)) {
-            return { ok: false, code: 'INVALID_AMOUNT', error: 'Nominal saldo tidak valid.' };
-          }
-          const rounded = Math.round(tBal);
-          if (rounded < 0) {
+          const tBalCheck = validateActualBalance(Number(fnArgs.target_balance ?? fnArgs.amount));
+          if (!tBalCheck.ok) {
             return {
               ok: false,
-              code: 'NEGATIVE_TARGET_BALANCE',
-              error: 'Saldo dompet target tidak boleh negatif (minimal Rp0).',
+              code: Number(fnArgs.target_balance ?? fnArgs.amount) < 0 ? 'NEGATIVE_TARGET_BALANCE' : 'INVALID_AMOUNT',
+              error: tBalCheck.error,
             };
           }
-          return { ok: true, value: rounded };
+          if (tBalCheck.value > 0) {
+            const amtCheck = validateAmountAgainstRawText(
+              effectiveAmountText,
+              tBalCheck.value,
+              { hasReplyOrReceiptContext }
+            );
+            if (!amtCheck.ok) {
+              return { ok: false, code: amtCheck.code, error: amtCheck.message };
+            }
+            const reconciled = reconcileAmountWithUserText(
+              tBalCheck.value,
+              effectiveAmountText
+            );
+            const reconciledCheck = validateActualBalance(reconciled);
+            if (!reconciledCheck.ok) {
+              return { ok: false, code: 'INVALID_AMOUNT', error: reconciledCheck.error };
+            }
+            return { ok: true, value: reconciledCheck.value };
+          }
+          return { ok: true, value: tBalCheck.value };
         };
 
         if (isAll) {
@@ -1158,14 +1307,17 @@ export async function executeAgentTool(params: {
             targets.push({ wallet: w, targetBalance: targetBal.value });
           }
         } else {
-          const wallet = findWallet(rawName);
-          if (!wallet) {
-            return {
-              responsePayload: {
-                error: `Dompet "${rawName}" tidak ditemukan.`,
-              },
-            };
+          const walletCheck = validateWalletSelection({
+            rawUserText,
+            llmWalletName: rawName,
+            wallets,
+            defaultWallet,
+            contextualWalletText,
+          });
+          if (!walletCheck.ok) {
+            return { mutated: false, responsePayload: walletCheck };
           }
+          const wallet = walletCheck.wallet;
           const targetBal = computeTargetBalance(wallet.current_balance);
           if (!targetBal.ok) {
             return {
@@ -1205,6 +1357,7 @@ export async function executeAgentTool(params: {
 
       if (proposal.kind === 'unchanged') {
         return {
+          mutated: false,
           shortCircuit: {
             htmlText: proposal.htmlText,
             plainText: proposal.plainText,
@@ -1213,6 +1366,7 @@ export async function executeAgentTool(params: {
       }
 
       return {
+        mutated: false,
         shortCircuit: {
           htmlText: proposal.htmlText,
           plainText: proposal.plainText,
@@ -1226,19 +1380,45 @@ export async function executeAgentTool(params: {
     case 'settle_receivable': {
       const rawWalletArg =
         typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
-      const wallet = rawWalletArg ? findWallet(rawWalletArg) : defaultWallet;
-      if (rawWalletArg && !wallet) {
-        return {
-          responsePayload: {
-            error: `Dompet "${rawWalletArg}" tidak ditemukan. Pilihan dompet: ${wallets.map((w) => w.name).join(', ')}.`,
-          },
-        };
+      let wallet: WalletRecord | null = null;
+      if (rawWalletArg) {
+        const walletCheck = validateWalletSelection({
+          rawUserText,
+          llmWalletName: rawWalletArg,
+          wallets,
+          defaultWallet,
+          contextualWalletText,
+        });
+        if (!walletCheck.ok) {
+          return { mutated: false, responsePayload: walletCheck };
+        }
+        wallet = walletCheck.wallet;
+      } else {
+        wallet = defaultWallet;
       }
 
-      const rawAmount =
-        typeof fnArgs.amount === 'number' && fnArgs.amount > 0
-          ? reconcileAmountWithUserText(Math.round(fnArgs.amount), rawUserText)
-          : null;
+      let rawAmount: number | null = null;
+      if (fnArgs.amount !== undefined && fnArgs.amount !== null && fnArgs.amount !== '') {
+        const validated = validatePositiveRupiahAmount(fnArgs.amount);
+        if (validated === null) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: 'INVALID_AMOUNT',
+              error: 'Nominal pelunasan harus berupa bilangan bulat positif.',
+            },
+          };
+        }
+        const reconciled = reconcileAmountWithUserText(validated, rawUserText);
+        const amtCheck = validateAmountAgainstRawText(rawUserText, reconciled, {
+          hasReplyOrReceiptContext,
+        });
+        if (!amtCheck.ok) {
+          return { mutated: false, responsePayload: amtCheck };
+        }
+        rawAmount = reconciled;
+      }
 
       const supabaseClient =
         typeof txService.getSupabaseClient === 'function'
@@ -1282,19 +1462,29 @@ export async function executeAgentTool(params: {
               `• Sisa Pinjaman: ${formatRupiah(debtRes.remainingTotalAfter)}`,
               `• Status: ${statusText}`,
             ].join('\n');
-            return { shortCircuit: { htmlText: html, plainText: plain } };
+            return { mutated: true, shortCircuit: { htmlText: html, plainText: plain } };
           }
 
           if (debtRes.code !== 'NOT_FOUND') {
             return {
+              mutated: false,
               shortCircuit: {
                 htmlText: `⚠️ ${escapeHtml(debtRes.message)}`,
                 plainText: `⚠️ ${debtRes.message}`,
               },
             };
           }
-        } catch {
-          // Fall back to legacy receivables table if `debts` is unavailable
+        } catch (err) {
+          if (err instanceof InsufficientBalanceError) {
+            return buildInsufficientBalanceOutcome(err.details);
+          }
+          if (err instanceof WalletArchivedError) {
+            return buildWalletArchivedOutcome(err);
+          }
+          const msg = err instanceof Error ? err.message : '';
+          if (!/does not exist|relation .*debts/i.test(msg)) {
+            throw err;
+          }
         }
       }
 
@@ -1308,6 +1498,7 @@ export async function executeAgentTool(params: {
 
       const html = formatSettleReceivableHtml(res);
       return {
+        mutated: Boolean(res.settled),
         shortCircuit: {
           htmlText: html,
           plainText: res.settled
@@ -1373,10 +1564,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         throw err;
       }
@@ -1406,6 +1594,7 @@ export async function executeAgentTool(params: {
           period: fnArgs.period as
             | 'today'
             | 'this_week'
+            | 'last_week'
             | 'this_month'
             | 'last_month'
             | 'custom'
@@ -1417,27 +1606,63 @@ export async function executeAgentTool(params: {
           search_keyword: fnArgs.search_keyword as string | undefined,
           limit: typeof fnArgs.limit === 'number' ? fnArgs.limit : 10,
         });
-        return { responsePayload: summary };
+        return { mutated: false, responsePayload: summary };
       } catch (err) {
+        const rawErr = err instanceof Error ? err.message : '';
+        if (rawErr.startsWith('INVALID_CUSTOM_DATE:')) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              error: 'INVALID_CUSTOM_DATE',
+              message: rawErr.replace('INVALID_CUSTOM_DATE:', '').trim(),
+            },
+          };
+        }
+        console.error('[tool] query_financial_data failed:', rawErr.slice(0, 160));
+        const safeMsg =
+          'Gagal membaca ringkasan transaksi dari database saat ini. Coba ulangi beberapa saat lagi ya, Bos.';
         return {
+          mutated: false,
           responsePayload: {
             ok: false,
             error: 'QUERY_FINANCIAL_DATA_FAILED',
-            message:
-              err instanceof Error
-                ? `Gagal membaca ringkasan transaksi sementara (${err.message.slice(0, 120)}).`
-                : 'Gagal membaca ringkasan transaksi sementara.',
+            message: safeMsg,
+          },
+          shortCircuit: {
+            htmlText: `⚠️ ${escapeHtml(safeMsg)}`,
+            plainText: `⚠️ ${safeMsg}`,
           },
         };
       }
     }
 
     case 'cancel_pending_receipt': {
-      const draftId = String(fnArgs.draft_id || activeDraft?.id || '');
-      if (draftId) {
-        await txService.cancelPendingReceipt(user.id, draftId);
+      const draftId = String(fnArgs.draft_id || activeDraft?.id || '').trim();
+      if (!draftId || !isUuidLike(draftId)) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            error: 'INVALID_DRAFT_ID',
+            message: 'Draft struk aktif tidak ditemukan atau ID tidak valid.',
+          },
+        };
+      }
+      const cancelled = await txService.cancelPendingReceipt(user.id, draftId);
+      if (!cancelled) {
+        const msg = 'Draft struk tidak ditemukan atau sudah diproses sebelumnya.';
+        return {
+          mutated: false,
+          responsePayload: { ok: false, error: 'DRAFT_NOT_FOUND', message: msg },
+          shortCircuit: {
+            htmlText: `ℹ️ ${escapeHtml(msg)}`,
+            plainText: `ℹ️ ${msg}`,
+          },
+        };
       }
       return {
+        mutated: true,
         shortCircuit: {
           htmlText: '❌ Draft struk dibatalkan. Saldo tidak berubah.',
           plainText: 'Draft struk dibatalkan.',
@@ -1447,28 +1672,31 @@ export async function executeAgentTool(params: {
 
     case 'set_category_budget': {
       const rawCat = String(fnArgs.category ?? '');
-      const limit = Math.round(Number(fnArgs.monthly_limit ?? 0));
+      const validatedLimit = validatePositiveRupiahAmount(fnArgs.monthly_limit);
       const matchedCat = EXPENSE_CATEGORIES.find(
         (c) => c.toLowerCase() === rawCat.trim().toLowerCase()
       );
       if (!matchedCat) {
         return {
+          mutated: false,
           responsePayload: {
             error: `Kategori tidak valid. Pilih dari: ${EXPENSE_CATEGORIES.join(', ')}`,
           },
         };
       }
-      if (!Number.isSafeInteger(limit) || limit <= 0) {
+      if (validatedLimit === null) {
         return {
+          mutated: false,
           responsePayload: { error: 'Nominal budget harus bilangan bulat lebih dari 0.' },
         };
       }
-      const budgetAmountCheck = validateAmountAgainstRawText(rawUserText, limit, {
+      const budgetAmountCheck = validateAmountAgainstRawText(rawUserText, validatedLimit, {
         hasReplyOrReceiptContext,
       });
       if (!budgetAmountCheck.ok) {
-        return { responsePayload: budgetAmountCheck };
+        return { mutated: false, responsePayload: budgetAmountCheck };
       }
+      const limit = reconcileAmountWithUserText(validatedLimit, rawUserText);
       const saved = await upsertCategoryBudget(
         txService.getSupabaseClient(),
         user.id,
@@ -1476,6 +1704,7 @@ export async function executeAgentTool(params: {
         limit
       );
       return {
+        mutated: true,
         shortCircuit: {
           htmlText: `✅ Batas pengeluaran bulanan <b>${escapeHtml(saved.category)}</b> diatur ke <b>${escapeHtml(formatRupiah(saved.monthlyLimit))}</b>, ${escapeHtml(userNickname)}.`,
           plainText: `Batas pengeluaran bulanan ${saved.category} diatur ke ${formatRupiah(saved.monthlyLimit)}, ${userNickname}.`,
@@ -1493,10 +1722,37 @@ export async function executeAgentTool(params: {
         user.id,
         month
       );
+      const payload = {
+        month: dashboard.month,
+        budgets: dashboard.budgets,
+      };
+      if (dashboard.budgets.length === 0) {
+        const emptyPlain = `Belum ada batas anggaran (budget) kategori yang diatur untuk bulan ${dashboard.month}, ${userNickname}.`;
+        return {
+          mutated: false,
+          responsePayload: payload,
+          shortCircuit: {
+            htmlText: escapeHtml(emptyPlain),
+            plainText: emptyPlain,
+          },
+        };
+      }
+      const statusBadge = (s: string) =>
+        s === 'exceeded' ? '🚨 Lewat' : s === 'warning' ? '⚠️ Waspada' : '✅ Aman';
+      const plainLines = dashboard.budgets.map(
+        (b) =>
+          `• ${b.category}: ${formatRupiah(b.spent)} / ${formatRupiah(b.monthlyLimit)} (${b.percentage}% — ${statusBadge(b.status)}, sisa ${formatRupiah(b.remaining)})`
+      );
+      const htmlLines = dashboard.budgets.map(
+        (b) =>
+          `• <b>${escapeHtml(b.category)}</b>: ${escapeHtml(formatRupiah(b.spent))} / ${escapeHtml(formatRupiah(b.monthlyLimit))} (<b>${b.percentage}%</b> — ${escapeHtml(statusBadge(b.status))}, sisa ${escapeHtml(formatRupiah(b.remaining))})`
+      );
       return {
-        responsePayload: {
-          month: dashboard.month,
-          budgets: dashboard.budgets,
+        mutated: false,
+        responsePayload: payload,
+        shortCircuit: {
+          plainText: [`📊 **Status Budget ${dashboard.month} (${userNickname})**`, ...plainLines].join('\n'),
+          htmlText: [`📊 <b>Status Budget ${escapeHtml(dashboard.month)} (${escapeHtml(userNickname)})</b>`, ...htmlLines].join('\n'),
         },
       };
     }
@@ -1505,7 +1761,7 @@ export async function executeAgentTool(params: {
       const direction =
         fnArgs.direction === 'payable' ? 'payable' : 'receivable';
       const counterpartyName = String(fnArgs.counterparty_name ?? '').trim();
-      const totalAmount = Math.round(Number(fnArgs.total_amount ?? 0));
+      const validatedDebtAmount = validatePositiveRupiahAmount(fnArgs.total_amount);
       const dueDate =
         typeof fnArgs.due_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fnArgs.due_date.trim())
           ? fnArgs.due_date.trim()
@@ -1514,22 +1770,25 @@ export async function executeAgentTool(params: {
       const rawWalletArg =
         typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
 
-      if (!counterpartyName || !Number.isSafeInteger(totalAmount) || totalAmount <= 0) {
+      if (!counterpartyName || validatedDebtAmount === null) {
         return {
+          mutated: false,
           responsePayload: {
             error: 'Nama pihak dan nominal utang/piutang harus diisi dengan benar.',
           },
         };
       }
-      const debtAmountCheck = validateAmountAgainstRawText(rawUserText, totalAmount, {
+      const debtAmountCheck = validateAmountAgainstRawText(rawUserText, validatedDebtAmount, {
         hasReplyOrReceiptContext,
       });
       if (!debtAmountCheck.ok) {
-        return { responsePayload: debtAmountCheck };
+        return { mutated: false, responsePayload: debtAmountCheck };
       }
+      const totalAmount = reconcileAmountWithUserText(validatedDebtAmount, rawUserText);
 
       if (affectsWallet && !rawWalletArg) {
         return {
+          mutated: false,
           responsePayload: {
             needs_clarification: true,
             available_wallets: wallets.map((w) => w.name),
@@ -1543,13 +1802,20 @@ export async function executeAgentTool(params: {
 
       let resolvedWallet: WalletRecord | null = null;
       if (rawWalletArg) {
-        resolvedWallet = findWallet(rawWalletArg);
-        if (affectsWallet && !resolvedWallet) {
-          return {
-            responsePayload: {
-              error: `Dompet "${rawWalletArg}" tidak ditemukan. Pilihan dompet: ${wallets.map((w) => w.name).join(', ')}.`,
-            },
-          };
+        if (affectsWallet) {
+          const walletCheck = validateWalletSelection({
+            rawUserText,
+            llmWalletName: rawWalletArg,
+            wallets,
+            defaultWallet,
+            contextualWalletText,
+          });
+          if (!walletCheck.ok) {
+            return { mutated: false, responsePayload: walletCheck };
+          }
+          resolvedWallet = walletCheck.wallet;
+        } else {
+          resolvedWallet = findWallet(rawWalletArg);
         }
       }
 
@@ -1632,10 +1898,7 @@ export async function executeAgentTool(params: {
               return buildInsufficientBalanceOutcome(err.details);
             }
             if (err instanceof WalletArchivedError) {
-              return {
-                mutated: false,
-                responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-              };
+              return buildWalletArchivedOutcome(err);
             }
             throw err;
           }
@@ -1692,10 +1955,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         throw err;
       }
@@ -1727,61 +1987,46 @@ export async function executeAgentTool(params: {
       const personName = String(
         fnArgs.personName ?? fnArgs.counterparty_name ?? ''
       ).trim();
-      const debtIdArg =
+      const rawDebtId =
         typeof fnArgs.debtId === 'string' && fnArgs.debtId.trim()
           ? fnArgs.debtId.trim()
           : null;
-      const rawAmount =
-        fnArgs.amount !== undefined && fnArgs.amount !== null
-          ? Math.round(Number(fnArgs.amount))
-          : undefined;
-      const rawWalletArg =
-        typeof fnArgs.walletName === 'string'
-          ? fnArgs.walletName.trim()
-          : typeof fnArgs.wallet_name === 'string'
-            ? fnArgs.wallet_name.trim()
-            : '';
+      const debtIdArg = rawDebtId && isUuidLike(rawDebtId) ? rawDebtId : null;
+      const rawWalletArg = String(
+        fnArgs.walletName ?? fnArgs.wallet ?? ''
+      ).trim();
       const hasAffectsArg =
-        typeof fnArgs.affectsWallet === 'boolean' ||
-        typeof fnArgs.affects_wallet === 'boolean';
-      const affectsWalletArg =
-        typeof fnArgs.affectsWallet === 'boolean'
-          ? fnArgs.affectsWallet
-          : typeof fnArgs.affects_wallet === 'boolean'
-            ? fnArgs.affects_wallet
-            : undefined;
+        fnArgs.affectsWallet !== undefined && fnArgs.affectsWallet !== null;
+      const affectsWalletArg = hasAffectsArg
+        ? fnArgs.affectsWallet === true || fnArgs.affectsWallet === 'true'
+        : undefined;
       const noteArg =
         typeof fnArgs.note === 'string' ? fnArgs.note.trim() : undefined;
       const dueDateArg =
-        typeof fnArgs.dueDate === 'string' &&
-        /^\d{4}-\d{2}-\d{2}$/.test(fnArgs.dueDate.trim())
+        typeof fnArgs.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fnArgs.dueDate.trim())
           ? fnArgs.dueDate.trim()
-          : undefined;
-
-      if (!personName && !debtIdArg) {
-        return {
-          responsePayload: {
-            ok: false,
-            error: 'Sebutkan nama pihak (personName) atau debtId yang ingin diperbarui.',
-          },
-        };
-      }
-
-      if (rawAmount !== undefined) {
-        if (!Number.isSafeInteger(rawAmount) || rawAmount <= 0) {
+          : fnArgs.dueDate === null
+            ? null
+            : undefined;
+      let rawAmount: number | undefined;
+      if (fnArgs.amount !== undefined && fnArgs.amount !== null && fnArgs.amount !== '') {
+        const validated = validatePositiveRupiahAmount(fnArgs.amount);
+        if (validated === null) {
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               error: 'Nominal baru harus berupa bilangan bulat lebih dari 0.',
             },
           };
         }
-        const amountCheck = validateAmountAgainstRawText(rawUserText, rawAmount, {
+        const amountCheck = validateAmountAgainstRawText(rawUserText, validated, {
           hasReplyOrReceiptContext,
         });
         if (!amountCheck.ok) {
-          return { responsePayload: amountCheck };
+          return { mutated: false, responsePayload: amountCheck };
         }
+        rawAmount = reconcileAmountWithUserText(validated, rawUserText);
       }
 
       let resolvedWallet: WalletRecord | null = null;
@@ -1789,6 +2034,7 @@ export async function executeAgentTool(params: {
         resolvedWallet = findWallet(rawWalletArg);
         if (!resolvedWallet) {
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               error: `Dompet "${rawWalletArg}" tidak ditemukan. Pilihan dompet aktif: ${wallets.map((w) => w.name).join(', ')}.`,
@@ -1799,13 +2045,24 @@ export async function executeAgentTool(params: {
 
       const activeDebts = await listActiveDebtsSafe(txService, user.id, 'all');
       const normTarget = normalizeCounterpartyName(personName);
-      let candidates = debtIdArg
-        ? activeDebts.filter((d) => d.id === debtIdArg)
-        : activeDebts.filter(
-            (d) =>
-              normalizeCounterpartyName(d.counterpartyName) === normTarget ||
-              normalizeCounterpartyName(d.counterpartyName).includes(normTarget)
-          );
+      let candidates: DebtItem[] = [];
+      if (debtIdArg) {
+        candidates = activeDebts.filter((d) => d.id === debtIdArg);
+      } else if (normTarget.length >= 2) {
+        const exact = activeDebts.filter(
+          (d) => normalizeCounterpartyName(d.counterpartyName) === normTarget
+        );
+        candidates =
+          exact.length > 0
+            ? exact
+            : activeDebts.filter((d) =>
+                normalizeCounterpartyName(d.counterpartyName).includes(normTarget)
+              );
+      } else if (normTarget.length > 0) {
+        candidates = activeDebts.filter(
+          (d) => normalizeCounterpartyName(d.counterpartyName) === normTarget
+        );
+      }
 
       if (candidates.length === 0) {
         return {
@@ -1903,10 +2160,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
@@ -1964,13 +2218,24 @@ export async function executeAgentTool(params: {
 
       const activeDebts = await listActiveDebtsSafe(txService, user.id, 'all');
       const normTarget = normalizeCounterpartyName(personName);
-      let candidates = debtIdArg
-        ? activeDebts.filter((d) => d.id === debtIdArg)
-        : activeDebts.filter(
-            (d) =>
-              normalizeCounterpartyName(d.counterpartyName) === normTarget ||
-              normalizeCounterpartyName(d.counterpartyName).includes(normTarget)
-          );
+      let candidates: DebtItem[] = [];
+      if (debtIdArg) {
+        candidates = activeDebts.filter((d) => d.id === debtIdArg);
+      } else if (normTarget.length >= 2) {
+        const exact = activeDebts.filter(
+          (d) => normalizeCounterpartyName(d.counterpartyName) === normTarget
+        );
+        candidates =
+          exact.length > 0
+            ? exact
+            : activeDebts.filter((d) =>
+                normalizeCounterpartyName(d.counterpartyName).includes(normTarget)
+              );
+      } else if (normTarget.length > 0) {
+        candidates = activeDebts.filter(
+          (d) => normalizeCounterpartyName(d.counterpartyName) === normTarget
+        );
+      }
 
       if (candidates.length > 1 && noteKeyword) {
         const walletNameMap = new Map(wallets.map((w) => [w.id, w.name.toLowerCase()]));
@@ -2045,10 +2310,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
@@ -2073,21 +2335,53 @@ export async function executeAgentTool(params: {
 
       const rawWalletArg =
         typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
-      const wallet = rawWalletArg ? findWallet(rawWalletArg) : defaultWallet;
+      let wallet: WalletRecord | null = null;
+      if (rawWalletArg) {
+        const walletCheck = validateWalletSelection({
+          rawUserText,
+          llmWalletName: rawWalletArg,
+          wallets,
+          defaultWallet,
+          contextualWalletText,
+        });
+        if (!walletCheck.ok) {
+          return { mutated: false, responsePayload: walletCheck };
+        }
+        wallet = walletCheck.wallet;
+      } else {
+        wallet = defaultWallet;
+      }
       if (!wallet) {
         return {
+          mutated: false,
           responsePayload: {
-            error: rawWalletArg
-              ? `Dompet "${rawWalletArg}" tidak ditemukan. Pilihan dompet: ${wallets.map((w) => w.name).join(', ')}.`
-              : 'Belum ada dompet aktif untuk mencatat pembayaran.',
+            error: 'Belum ada dompet aktif untuk mencatat pembayaran.',
           },
         };
       }
 
-      const requestedAmount =
-        typeof fnArgs.amount === 'number' && fnArgs.amount > 0
-          ? reconcileAmountWithUserText(Math.round(fnArgs.amount), rawUserText)
-          : null;
+      let requestedAmount: number | null = null;
+      if (fnArgs.amount !== undefined && fnArgs.amount !== null && fnArgs.amount !== '') {
+        const validated = validatePositiveRupiahAmount(fnArgs.amount);
+        if (validated === null) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: 'INVALID_AMOUNT',
+              error: 'Nominal pembayaran harus berupa bilangan bulat positif.',
+            },
+          };
+        }
+        const reconciled = reconcileAmountWithUserText(validated, rawUserText);
+        const amtCheck = validateAmountAgainstRawText(rawUserText, reconciled, {
+          hasReplyOrReceiptContext,
+        });
+        if (!amtCheck.ok) {
+          return { mutated: false, responsePayload: amtCheck };
+        }
+        requestedAmount = reconciled;
+      }
 
       try {
         const payRes = await settleDebtByCounterparty(
@@ -2106,6 +2400,7 @@ export async function executeAgentTool(params: {
 
         if (!payRes.ok) {
           return {
+            mutated: false,
             shortCircuit: {
               htmlText: `⚠️ ${escapeHtml(payRes.message)}`,
               plainText: `⚠️ ${payRes.message}`,
@@ -2156,10 +2451,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         const msg = err instanceof Error ? err.message : 'Gagal mencatat pembayaran.';
         return { responsePayload: { error: msg } };
@@ -2348,6 +2640,7 @@ export async function executeAgentTool(params: {
       };
 
       return {
+        mutated: false,
         shortCircuit: {
           htmlText,
           plainText,
@@ -2357,9 +2650,6 @@ export async function executeAgentTool(params: {
     }
 
     case 'update_transaction': {
-      const isUuidLike = (val: string): boolean =>
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-
       const loadRecentPool = async (): Promise<RecentContextTransactionItem[]> => {
         if (recentTransactions && recentTransactions.length > 0) {
           return recentTransactions;
@@ -2648,10 +2938,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         return {
           mutated: false,
@@ -2778,11 +3065,12 @@ export async function executeAgentTool(params: {
         typeof fnArgs.transaction_id === 'string'
           ? fnArgs.transaction_id.trim()
           : '';
-      if (!targetTxId) {
+      if (!targetTxId || !isUuidLike(targetTxId)) {
         return {
+          mutated: false,
           responsePayload: {
             ok: false,
-            error: 'transaction_id wajib diisi untuk menghapus transaksi.',
+            error: 'transaction_id UUID yang valid wajib diisi untuk menghapus transaksi.',
           },
         };
       }
@@ -2848,10 +3136,7 @@ export async function executeAgentTool(params: {
           return buildInsufficientBalanceOutcome(err.details);
         }
         if (err instanceof WalletArchivedError) {
-          return {
-            mutated: false,
-            responsePayload: { ok: false, code: 'WALLET_ARCHIVED', error: err.message },
-          };
+          return buildWalletArchivedOutcome(err);
         }
         return {
           mutated: false,

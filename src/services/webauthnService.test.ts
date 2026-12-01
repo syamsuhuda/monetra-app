@@ -238,6 +238,27 @@ describe('webauthnService & /api/v1/auth/webauthn/*', () => {
           delete: vi.fn().mockReturnValue({ eq: deleteEq }),
         };
       }
+      if (table === 'app_security_settings') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: {
+                  user_id: 'monetra-owner',
+                  pin_hash: 'salt:hash',
+                  pin_updated_at: '2026-01-01T00:00:00Z',
+                  failed_pin_attempts: 0,
+                  pin_locked_until: null,
+                  pin_lockout_level: 0,
+                  lockout_alert_sent_level: 0,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
       return {
         select: vi.fn().mockReturnValue(credChain),
         update: updateMock,
@@ -346,6 +367,27 @@ describe('webauthnService & /api/v1/auth/webauthn/*', () => {
         return {
           select: vi.fn().mockReturnValue(challengeChain),
           delete: vi.fn().mockReturnValue({ eq: deleteEq }),
+        };
+      }
+      if (table === 'app_security_settings') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: {
+                  user_id: 'monetra-owner',
+                  pin_hash: 'salt:hash',
+                  pin_updated_at: '2026-01-01T00:00:00Z',
+                  failed_pin_attempts: 0,
+                  pin_locked_until: null,
+                  pin_lockout_level: 0,
+                  lockout_alert_sent_level: 0,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
         };
       }
       return {

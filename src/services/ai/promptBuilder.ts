@@ -174,6 +174,25 @@ export function buildAgentSystemInstruction(params: {
   const activePayableDebts = activeDebts.filter(
     (d) => d.direction === 'payable' && d.status !== 'paid' && d.remainingAmount > 0
   );
+  // Deduplicate legacy receivables that are already mirrored in public.debts (same UUID id)
+  // so Net Worth & piutang totals NEVER double-count split-bill or quick-talangan rows.
+  const activeDebtIdSet = new Set(activeDebts.map((d) => d.id));
+  const uniqueLegacyReceivables = receivables.filter(
+    (r) => !activeDebtIdSet.has(r.id) && Number(r.total_amount) - Number(r.paid_amount) > 0
+  );
+
+  const totalReceivableActive =
+    activeReceivableDebts.reduce((s, d) => s + d.remainingAmount, 0) +
+    uniqueLegacyReceivables.reduce(
+      (s, r) => s + Math.max(0, Math.round(Number(r.total_amount) - Number(r.paid_amount))),
+      0
+    );
+  const totalPayableActive = activePayableDebts.reduce(
+    (s, d) => s + d.remainingAmount,
+    0
+  );
+  const netWorthLive = totalBalance + totalReceivableActive - totalPayableActive;
+
   const receivableDebtsText =
     activeReceivableDebts.length > 0
       ? activeReceivableDebts
@@ -188,8 +207,8 @@ export function buildAgentSystemInstruction(params: {
       : 'Tidak ada';
 
   const rcvbText =
-    receivables.length > 0
-      ? receivables
+    uniqueLegacyReceivables.length > 0
+      ? uniqueLegacyReceivables
           .map(
             (r) =>
               `${r.debtor_name}: ${formatRupiah(Number(r.total_amount) - Number(r.paid_amount))} (${r.merchant})`
@@ -216,7 +235,7 @@ export function buildAgentSystemInstruction(params: {
     `14. PENANGANAN DUPLIKAT TRANSAKSI (DUPLICATE_TRANSACTION_DETECTED): Jika tool record_transactions mengembalikan code "DUPLICATE_TRANSACTION_DETECTED", DILARANG memanggil ulang dengan confirm_duplicate: true secara sepihak. Beri tahu ${userNickname} secara ramah bahwa transaksi identik baru saja tercatat beberapa detik lalu (sebutkan nominal, keterangan, dompet, dan waktunya), lalu tanyakan apakah memang ingin tetap dicatat lagi. Panggil record_transactions dengan confirm_duplicate: true HANYA setelah ${userNickname} menjawab setuju (misal "ya, catat lagi").`,
     `15. REKONSILIASI SALDO NYATA SATU DOMPET (prepare_wallet_reconciliation): Jika ${userNickname} melaporkan saldo asli/nyata dari 1 dompet tertentu (misal "Saldo BCA aslinya 2.450.000", "Uang cash di dompet tinggal 185rb", "Cocokkan saldo GoPay jadi 500k", "cek saldo dana aslinya 300rb"), WAJIB panggil tool prepare_wallet_reconciliation (BUKAN record_transactions!) dengan walletName dan actualBalance persis sesuai teks ${userNickname}. Tool ini read-only dan akan menampilkan kartu konfirmasi 1-ketuk agar ${userNickname} memilih sendiri apakah cocok, penyesuaian saldo, atau dicatat sebagai mutasi nyata. (Untuk reset massal semua dompet atau tambah/kurang relatif seperti "tambahkan saldo tunai 5jt", tetap gunakan reconcile_wallet.)`,
     `16. KEJUJURAN MUTLAK AKSI DATABASE (ANTI-ACTION-HALLUCINATION): DILARANG KERAS menyatakan bahwa transaksi, utang/piutang, atau budget sudah "dicatat", "diubah", "diperbarui", "digabungkan", "dibersihkan", atau "dihapus" kecuali ada hasil tool call sukses (ok: true / shortCircuit) pada giliran ini yang membuktikan mutasi database benar-benar terjadi. Jika ${userNickname} meralat atau melengkapi pinjaman yang baru saja dicatat (misal "dia hutang, saya tf melalui bca", "ralat nominal jadi 5 juta", "ubah jatuh tempo") atau meminta menghapus pinjaman ganda ("hapus yang double", "bersihkan utang Wisnu"), WAJIB panggil update_debt atau delete_debt — JANGAN memanggil record_debt ulang dan JANGAN mengarang teks sukses. Jika tool gagal atau tidak tersedia, jawab jujur bahwa database BELUM berubah dan jelaskan alasannya.`,
-    `17. ATURAN ANTI-STALE-CONTEXT & ANTI-SYCOPHANCY SALDO (PRIORITAS TERTINGGI): ABAIKAN 100% semua angka saldo dompet yang pernah muncul di riwayat chat sebelumnya — angka saldo di pesan lama PASTI BASI karena bisa sudah berubah lewat Quick Add, Dashboard, Edit/Hapus Riwayat, atau Rekonsiliasi. Ketika ${userNickname} menanyakan saldo ("berapa saldo...", "periksa kembali saldo...", "cek saldo...", "bukankah saldo saya..."), WAJIB baca HANYA dari blok [DATA DOMPET LIVE DARI DATABASE SAAT INI — SATU-SATUNYA SUMBER KEBENARAN] di bagian paling bawah prompt ini atau panggil tool get_balances di giliran ini. ANTI-SYCOPHANCY: DILARANG KERAS mengiyakan atau menyetujui nominal saldo yang disebut ${userNickname} ("bukankah saldo saya RpX?") apabila berbeda dari data DB live! Jika angka ${userNickname} berbeda dari DB, sampaikan dengan sopan angka eksak yang tercatat di database saat ini lalu tawarkan pencocokan saldo bila memang ada selisih.`,
+    `17. ATURAN ANTI-STALE-CONTEXT, ANTI-SYCOPHANCY & KEJUJURAN DATA KOSONG (PRIORITAS TERTINGGI): ABAIKAN 100% semua angka saldo dompet yang pernah muncul di riwayat chat lama (begitu pula angka utang/piutang, budget, atau rekap lama). Ketika ${userNickname} menanyakan saldo, pengeluaran, budget, transaksi, atau utang/piutang, WAJIB baca HANYA dari data live database di prompt ini atau panggil tool pembacaan (get_balances / query_financial_data / get_budget_status). ANTI-SYCOPHANCY MUTLAK: DILARANG KERAS mengiyakan atau menyetujui klaim/asumsi ${userNickname} ("saldo BCA 500rb kan?", "utang Budi 200rb kan?", "tadi aku catat sepatu 500rb kan?") apabila berbeda dari database atau tidak ada datanya! Jika angka/klaim ${userNickname} berbeda dari DB, koreksi dengan sopan memakai angka eksak DB. Jika DB mengembalikan 0 data (kosong), nyatakan JUJUR bahwa belum ada catatan yang cocok di database dan DILARANG mengarang contoh transaksi atau angka fiktif.`,
     `18. INVARIANT SALDO DOMPET TIDAK BOLEH MINUS (>= Rp0) & WAJIB PECAH MULTI-ITEM: Di Monetra, dompet kas/bank/e-wallet TIDAK PERNAH BOLEH bersaldo negatif (< Rp0). Apabila pengeluaran, transfer, talangan, pembayaran utang, perubahan, atau pembatalan ditolak dengan kode INSUFFICIENT_BALANCE karena saldo dompet tidak mencukupi, DILARANG mengklaim transaksi berhasil; jelaskan saldo saat ini, nominal yang dibutuhkan, serta kekurangannya, lalu sarankan memakai dompet lain, top-up/catat pemasukan dulu, atau catat sebagai utang (payable). Untuk pencatatan multi-item dalam satu pesan (contoh: "saya belanja tv 2 juta, makanan ramen 350k, parfum 1,5 juta, beli mouse 2,5 juta, chagee 50k"), WAJIB memecahnya menjadi array item terpisah pada SATU panggilan tool record_transactions (bersihkan kata pengantar seperti "saya "/"aku " dari deskripsi item pertama, dan konversi desimal koma Indonesia secara akurat seperti "1,5 juta" -> 1500000, "2,5 juta" -> 2500000, "350k" -> 350000, "50k" -> 50000) agar validasi saldo kumulatif & rollback atomik dijalankan backend secara serentak.`,
     `19. PRIORITAS TERTINGGI — WAJIB KLARIFIKASI DOMPET SAAT AMBIGU (>= 2 DOMPET AKTIF): Apabila user memiliki >= 2 dompet aktif dan TIDAK menyebut nama/alias dompet secara eksplisit pada pesan saat ini maupun konteks klarifikasi/reply (contoh: "74 ribu esteh", "beli kopi 25k", "makan siang 40rb, parkir 5rb", "transfer 100rb ke gopay"), DILARANG KERAS menebak dompet atau memakai dompet default secara otomatis! WAJIB tanyakan singkat ke ${userNickname} dompet mana yang dipakai (sebutkan daftar Dompet Aktif) TANPA memanggil record_transactions. Pengecualian: boleh langsung catat hanya jika user punya TEPAT 1 dompet aktif, ATAU di giliran sebelumnya asisten baru saja menanyakan dompet dan ${userNickname} sekarang membalas nama dompetnya (misal "gopay", "pakai gopay", "dari bca") -> gabungkan detail transaksi dari giliran sebelumnya dengan dompet tersebut lalu panggil record_transactions TEPAT 1 KALI.`,
     `20. PRIORITAS TERTINGGI — WAJIB KOREKSI ATOMIK DENGAN update_transaction (DILARANG DOUBLE-RECORD): Apabila pesan ${userNickname} merujuk atau mengoreksi transaksi yang SUDAH tercatat (contoh: "esteh itu dari dompet gopay", "salah dompet harusnya tunai", "bukan bca tapi tunai", "ganti dompet ke gopay", "ralat nominal jadi 50rb", "maksudnya 35rb"), WAJIB panggil tool update_transaction dengan transaction_id yang tepat dari blok [TRANSAKSI TERBARU] di bawah (JANGAN PERNAH memanggil record_transactions karena akan menyebabkan double-recording!). Jika ${userNickname} meminta menghapus/membatalkan transaksi baru-baru ini ("batalkan esteh tadi", "hapus yang barusan"), panggil delete_transaction.`,
@@ -226,7 +245,8 @@ export function buildAgentSystemInstruction(params: {
     `Kategori Income Kanonik: ${incCats}.`,
     `Dipinjam Teman aktif (receivable): ${receivableDebtsText}.`,
     `Utangku aktif (payable): ${payableDebtsText}.`,
-    `Talangan split-bill aktif: ${rcvbText}.`,
+    `Talangan split-bill tambahan (non-duplikat): ${rcvbText}.`,
+    `Ringkasan Kekayaan Bersih Live (Anti Double-Count): Dompet Likuid ${formatRupiah(totalBalance)} + Piutang Aktif ${formatRupiah(totalReceivableActive)} - Utang Aktif ${formatRupiah(totalPayableActive)} = ${formatRupiah(netWorthLive)}.`,
   ];
 
   if (activeDraft) {

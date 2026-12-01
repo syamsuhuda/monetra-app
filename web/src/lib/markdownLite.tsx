@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+  const tokenRegex =
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<!\w)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\w))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;

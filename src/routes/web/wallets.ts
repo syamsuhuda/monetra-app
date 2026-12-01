@@ -1,11 +1,22 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  computeSha256Hex,
+  executeIdempotent,
+  validateIdempotencyKeyHeader,
+} from '../../services/idempotencyService';
+import {
   WalletService,
   WalletServiceError,
 } from '../../services/transactions/walletService';
 import type { Env } from '../../types/env';
-import { isValidUuid, parseJsonBody, resolveWebContext } from './helpers';
+import {
+  isValidUuid,
+  parseJsonBody,
+  resolveWebContext,
+  scheduleBackgroundTask,
+  sendIdempotentResponse,
+} from './helpers';
 
 export const webWalletRoutes = new Hono<{ Bindings: Env }>();
 
@@ -72,19 +83,45 @@ webWalletRoutes.post('/wallets', async (c) => {
   const parsed = await parseJsonBody(c, CreateWalletSchema, 'Data dompet tidak valid.');
   if (!parsed.ok) return parsed.response;
 
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ error: idempCheck.error, code: 'INVALID_IDEMPOTENCY_KEY' }, 400);
+  }
+
   const resolvedCtx = await resolveWebContext(c);
   if (!resolvedCtx.ok) return resolvedCtx.response;
   const { supabase, user } = resolvedCtx.ctx;
 
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(JSON.stringify(parsed.data))
+    : '';
+
   const walletService = new WalletService(supabase);
-  try {
-    const wallet = await walletService.createWallet(user.id, parsed.data);
-    return c.json({ wallet }, 201);
-  } catch (err) {
-    const handled = handleWalletServiceError(c as never, err);
-    if (handled) return handled;
-    throw err;
-  }
+  const idemRes = await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: idempCheck.key,
+    endpoint: 'POST /api/v1/web/wallets',
+    requestHash,
+    staleSeconds: 60,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: async () => {
+      try {
+        const wallet = await walletService.createWallet(user.id, parsed.data);
+        return { status: 201, body: { wallet } };
+      } catch (err) {
+        if (err instanceof WalletServiceError) {
+          return {
+            status: err.status,
+            body: { error: err.message, code: err.code },
+          };
+        }
+        throw err;
+      }
+    },
+  });
+
+  return sendIdempotentResponse(c, idemRes);
 });
 
 /**

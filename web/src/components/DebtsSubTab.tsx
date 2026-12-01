@@ -65,7 +65,7 @@ export function DebtsSubTab({
 }: DebtsSubTabProps) {
   const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
   const maskAmount = (value: string) => (isBalanceHidden ? "Rp ••••••" : value);
-  const todayWib = useMemo(() => getTodayWibDate(), []);
+  const todayWib = getTodayWibDate();
 
   const [directionFilter, setDirectionFilter] = useState<"all" | DebtDirection>(
     "all",
@@ -487,8 +487,16 @@ function DebtFormSheet({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const createIdempotencyKeyRef = useRef<string>(generateIdempotencyKey());
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
+
+  const rotateCreateKey = () => {
+    if (mode === "create") {
+      createIdempotencyKeyRef.current = generateIdempotencyKey();
+    }
+  };
 
   const handleDirectionChange = (nextDir: DebtDirection) => {
+    rotateCreateKey();
     setDirection(nextDir);
     if (mode === "create") {
       setAffectsWallet(nextDir === "receivable");
@@ -550,9 +558,13 @@ function DebtFormSheet({
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        rotateCreateKey();
+      }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menyimpan catatan pinjaman."),
       );
+      errorBannerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } finally {
       setIsSubmitting(false);
     }
@@ -570,6 +582,7 @@ function DebtFormSheet({
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menghapus catatan pinjaman."),
       );
+      errorBannerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       setIsSubmitting(false);
     }
   };
@@ -600,7 +613,10 @@ function DebtFormSheet({
         </div>
 
         {formError && (
-          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div
+            ref={errorBannerRef}
+            className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+          >
             {formError}
           </div>
         )}
@@ -640,7 +656,10 @@ function DebtFormSheet({
               maxLength={120}
               disabled={isSubmitting}
               value={counterpartyName}
-              onChange={(e) => setCounterpartyName(e.target.value)}
+              onChange={(e) => {
+                rotateCreateKey();
+                setCounterpartyName(e.target.value);
+              }}
               placeholder="Contoh: Wisnu"
               className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
@@ -658,7 +677,10 @@ function DebtFormSheet({
                 step={1}
                 disabled={isSubmitting}
                 value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
+                onChange={(e) => {
+                  rotateCreateKey();
+                  setAmountStr(e.target.value);
+                }}
                 className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
@@ -671,7 +693,10 @@ function DebtFormSheet({
                 type="date"
                 disabled={isSubmitting}
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => {
+                  rotateCreateKey();
+                  setDueDate(e.target.value);
+                }}
                 className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
@@ -686,7 +711,10 @@ function DebtFormSheet({
               maxLength={300}
               disabled={isSubmitting}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                rotateCreateKey();
+                setNote(e.target.value);
+              }}
               placeholder="Contoh: Talangan makan malam"
               className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
@@ -705,6 +733,7 @@ function DebtFormSheet({
                   checked={affectsWallet}
                   disabled={isSubmitting}
                   onChange={(e) => {
+                    rotateCreateKey();
                     setAffectsWallet(e.target.checked);
                     if (!e.target.checked) setSourceWalletId("");
                   }}
@@ -728,6 +757,7 @@ function DebtFormSheet({
                         type="button"
                         disabled={isSubmitting}
                         onClick={() => {
+                          rotateCreateKey();
                           setSourceWalletId(w.id);
                           setFormError(null);
                         }}
@@ -840,7 +870,18 @@ function DebtPaymentSheet({
   onClose: () => void;
   onPaid: () => void;
 }) {
-  const idempotencyKey = useMemo(() => crypto.randomUUID(), [debt.id]);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    generateIdempotencyKey(),
+  );
+  const paymentErrorBannerRef = useRef<HTMLDivElement | null>(null);
+
+  const rotatePaymentKey = () => {
+    setIdempotencyKey(generateIdempotencyKey());
+  };
+
+  useEffect(() => {
+    setIdempotencyKey(generateIdempotencyKey());
+  }, [debt.id]);
 
   const noteMatchedWalletId = useMemo(() => {
     const noteLower = (debt.note ?? "").toLowerCase();
@@ -904,9 +945,16 @@ function DebtPaymentSheet({
       onPaid();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        rotatePaymentKey();
+      }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal mencatat pembayaran."),
       );
+      paymentErrorBannerRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -945,7 +993,10 @@ function DebtPaymentSheet({
         </div>
 
         {formError && (
-          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div
+            ref={paymentErrorBannerRef}
+            className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+          >
             {formError}
           </div>
         )}
@@ -960,11 +1011,12 @@ function DebtPaymentSheet({
                 <button
                   type="button"
                   disabled={isSubmitting}
-                  onClick={() =>
+                  onClick={() => {
+                    rotatePaymentKey();
                     setAmountStr(
                       String(Math.max(1, Math.round(debt.remainingAmount / 2))),
-                    )
-                  }
+                    );
+                  }}
                   className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
                 >
                   50%
@@ -972,7 +1024,10 @@ function DebtPaymentSheet({
                 <button
                   type="button"
                   disabled={isSubmitting}
-                  onClick={() => setAmountStr(String(debt.remainingAmount))}
+                  onClick={() => {
+                    rotatePaymentKey();
+                    setAmountStr(String(debt.remainingAmount));
+                  }}
                   className="rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
                 >
                   Lunas (100%)
@@ -987,7 +1042,10 @@ function DebtPaymentSheet({
               step={1}
               disabled={isSubmitting}
               value={amountStr}
-              onChange={(e) => setAmountStr(e.target.value)}
+              onChange={(e) => {
+                rotatePaymentKey();
+                setAmountStr(e.target.value);
+              }}
               className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
           </div>
@@ -1007,6 +1065,7 @@ function DebtPaymentSheet({
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => {
+                      rotatePaymentKey();
                       setWalletId(w.id);
                       setFormError(null);
                     }}
@@ -1041,7 +1100,10 @@ function DebtPaymentSheet({
               maxLength={300}
               disabled={isSubmitting}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                rotatePaymentKey();
+                setNote(e.target.value);
+              }}
               placeholder="Contoh: Cicilan pertama"
               className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
@@ -1082,6 +1144,7 @@ function DebtPaymentSheet({
                     </div>
                     <div className="text-[11px] text-slate-400">
                       {new Date(p.paidAt).toLocaleDateString("id-ID", {
+                        timeZone: "Asia/Jakarta",
                         day: "2-digit",
                         month: "short",
                         year: "numeric",

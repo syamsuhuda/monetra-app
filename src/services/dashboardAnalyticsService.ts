@@ -421,7 +421,7 @@ export function computeDashboardAnalytics(params: {
       const status: BudgetAlertStatus =
         usagePercent >= 100
           ? 'over'
-          : usagePercent >= 75
+          : usagePercent >= 80
             ? 'warning'
             : 'safe';
       return {
@@ -522,7 +522,13 @@ async function fetchAllPaginatedRows<T>(
   error: { code?: string; message?: string; details?: string; hint?: string } | null;
 }> {
   const BATCH_SIZE = 1000;
-  const firstQuery = buildQuery() as {
+  const applyDeterministicOrder = (q: unknown) => {
+    const candidate = q as { order?: (col: string, opts?: { ascending?: boolean }) => unknown };
+    return typeof candidate?.order === 'function'
+      ? candidate.order('id', { ascending: true })
+      : q;
+  };
+  const firstQuery = applyDeterministicOrder(buildQuery()) as {
     range?: (
       from: number,
       to: number
@@ -545,7 +551,7 @@ async function fetchAllPaginatedRows<T>(
 
   while (all.length < maxRows) {
     const batchLimit = Math.min(BATCH_SIZE, maxRows - all.length);
-    const q = (offset === 0 ? firstQuery : buildQuery()) as {
+    const q = (offset === 0 ? firstQuery : applyDeterministicOrder(buildQuery())) as {
       range: (
         from: number,
         to: number
@@ -641,6 +647,15 @@ export async function getDashboardAnalytics(
       `Supabase dashboard analytics budgets failed: ${budgetsRes.error.code ?? 'ERR'}`
     );
   }
+  if (debtsRes.error) {
+    console.error('[supabase] dashboard analytics debts failed:', {
+      code: debtsRes.error.code,
+      message: debtsRes.error.message,
+    });
+    throw new Error(
+      `Supabase dashboard analytics debts failed: ${debtsRes.error.code ?? 'ERR'}`
+    );
+  }
 
   return computeDashboardAnalytics({
     month,
@@ -648,7 +663,7 @@ export async function getDashboardAnalytics(
     wallets: (walletsRes.data ?? []) as DashboardAnalyticsWalletRow[],
     transactions: txRes.data ?? [],
     budgets: (budgetsRes.data ?? []) as DashboardAnalyticsBudgetRow[],
-    debts: (debtsRes.error ? [] : (debtsRes.data ?? [])) as DashboardAnalyticsDebtRow[],
+    debts: (debtsRes.data ?? []) as DashboardAnalyticsDebtRow[],
     now,
   });
 }

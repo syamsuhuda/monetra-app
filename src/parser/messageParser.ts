@@ -1292,7 +1292,7 @@ const BALANCE_INQUIRY_CUE_REGEX =
   /\b(?:berapa|cek|periksa|lihat|info|tampilkan|kasih\s+tau|kasih\s+tahu|sisa|sekarang|terbaru|saat\s+ini|total|semua|tinggal|update|terkini|kembali|ulang)\b/i;
 
 const BALANCE_CHALLENGE_CUE_REGEX =
-  /\b(?:bukankah|bukan\s+kah|apakah\s+benar|benar\s+gak|bener\s+gak|benarkah|masa\s+sih|harusnya|seharusnya|kok\s+bukan|bukannya)\b/i;
+  /\b(?:bukankah|bukan\s+kah|apakah\s+benar|benar\s+gak|bener\s+gak|benarkah|masa\s+sih|harusnya|seharusnya|kok\s+bukan|bukannya|(?:ya\s+)?kan(?=\s*(?:\?|$|\d|rp\b)))\b/i;
 
 const BALANCE_STOPWORDS = new Set([
   'berapa',

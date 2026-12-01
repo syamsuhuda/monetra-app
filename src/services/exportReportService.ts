@@ -468,18 +468,33 @@ export async function buildFinancialReportSnapshot(
     );
   }
 
-  // Ledger drift map
+  // Ledger drift map — fail closed if integrity RPC errors (never falsely stamp ledgerHealthy: true)
+  if (ledgerRpcRes.error) {
+    console.error('[supabase] export check_ledger_integrity_for_user failed:', {
+      code: ledgerRpcRes.error.code,
+      message: ledgerRpcRes.error.message,
+    });
+    throw new Error(
+      `Supabase export ledger integrity failed: ${ledgerRpcRes.error.code ?? 'ERR'}`
+    );
+  }
+
   const driftByWalletId = new Map<string, number>();
   let ledgerHealthy = true;
   let totalDrift = 0;
 
-  if (!ledgerRpcRes.error && Array.isArray(ledgerRpcRes.data)) {
+  if (Array.isArray(ledgerRpcRes.data)) {
     for (const row of ledgerRpcRes.data as Array<{
+      account_id?: string;
       wallet_id?: string;
       drift?: number;
       is_healthy?: boolean;
     }>) {
-      const wid = row.wallet_id ? String(row.wallet_id) : '';
+      const wid = row.account_id
+        ? String(row.account_id)
+        : row.wallet_id
+          ? String(row.wallet_id)
+          : '';
       const drift = Number(row.drift ?? 0);
       if (wid) {
         driftByWalletId.set(wid, drift);
@@ -743,7 +758,7 @@ export async function buildFinancialReportSnapshot(
     const safeLimit = Math.max(limit, 1);
     const usagePercent = Math.round((spent / safeLimit) * 1000) / 10;
     const status: 'Aman' | 'Waspada' | 'Melebihi' =
-      usagePercent > 100 ? 'Melebihi' : usagePercent >= 80 ? 'Waspada' : 'Aman';
+      usagePercent >= 100 ? 'Melebihi' : usagePercent >= 80 ? 'Waspada' : 'Aman';
 
     return {
       id: String(b.id),

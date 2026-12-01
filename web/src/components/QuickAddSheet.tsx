@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Loader2, X } from "lucide-react";
 import {
   EXPENSE_CATEGORIES,
@@ -77,6 +77,7 @@ export function QuickAddSheet({
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey(),
   );
+  const lockedTimeRef = useRef<{ key: string; timeHm: string } | null>(null);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -225,9 +226,22 @@ export function QuickAddSheet({
       return;
     }
 
+    const effectiveKey = allowDuplicate
+      ? generateIdempotencyKey()
+      : idempotencyKey;
+    if (allowDuplicate) {
+      setIdempotencyKey(effectiveKey);
+    }
+
     const todayYmd = getTodayWibYmd();
+    if (lockedTimeRef.current?.key !== effectiveKey) {
+      lockedTimeRef.current = {
+        key: effectiveKey,
+        timeHm: getCurrentWibTimeHm(),
+      };
+    }
     const timePart =
-      dateStr === todayYmd ? `${getCurrentWibTimeHm()}:00` : "12:00:00";
+      dateStr === todayYmd ? `${lockedTimeRef.current.timeHm}:00` : "12:00:00";
     const transactionDateIso = `${dateStr}T${timePart}+07:00`;
 
     setIsSubmitting(true);
@@ -249,7 +263,7 @@ export function QuickAddSheet({
           allowDuplicate,
         },
         onUnauthorized,
-        idempotencyKey,
+        effectiveKey,
       );
 
       const toastMsg =
@@ -345,7 +359,7 @@ export function QuickAddSheet({
         </div>
 
         {formError && (
-          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {formError}
           </div>
         )}

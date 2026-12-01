@@ -21,6 +21,7 @@ export interface ReconciliationRecentTx {
   id: string;
   type: string;
   amount: number;
+  signedDelta?: number;
   description: string;
   categoryName: string;
   transactionDate: string;
@@ -456,10 +457,10 @@ export async function getReconciliationOverview(
 
   if (walletIds.length > 0) {
     const earliestCutoffIso = new Date(earliestCutoffMs).toISOString();
-    const { data: txRows } = await supabase
+    const { data: txRows, error: txErr } = await supabase
       .from('transactions')
       .select(
-        'id, wallet_id, target_wallet_id, to_wallet_id, type, amount, description, transaction_date, categories(name)'
+        'id, wallet_id, target_wallet_id, to_wallet_id, type, amount, signed_delta, description, transaction_date, categories(name)'
       )
       .eq('user_id', userId)
       .in('wallet_id', walletIds)
@@ -467,6 +468,11 @@ export async function getReconciliationOverview(
       .gte('transaction_date', earliestCutoffIso)
       .order('transaction_date', { ascending: false })
       .limit(500);
+
+    if (txErr) {
+      console.error('[reconciliation] Failed to load recent transactions:', txErr);
+      throw new Error(`Gagal memuat transaksi mutasi dompet: ${txErr.code ?? 'ERR'}`);
+    }
 
     const recordForWallet = (
       targetWalletId: string,
@@ -492,24 +498,42 @@ export async function getReconciliationOverview(
       to_wallet_id?: string | null;
       type: string;
       amount: number;
+      signed_delta?: number | null;
       description: string;
       transaction_date: string;
       categories?: { name?: string } | Array<{ name?: string }> | null;
     }>) {
       const catObj = Array.isArray(r.categories) ? r.categories[0] : r.categories;
-      const item: ReconciliationRecentTx = {
+      const amt = Number(r.amount ?? 0);
+      let sourceSignedDelta: number;
+      if (r.type === 'income' || r.type === 'pelunasan') {
+        sourceSignedDelta = amt;
+      } else if (r.type === 'adjustment') {
+        sourceSignedDelta =
+          r.signed_delta !== null && r.signed_delta !== undefined
+            ? Number(r.signed_delta)
+            : String(r.description ?? '').includes('(+')
+              ? amt
+              : -amt;
+      } else {
+        // expense, talangan, or outgoing transfer
+        sourceSignedDelta = -amt;
+      }
+
+      const baseItem: ReconciliationRecentTx = {
         id: String(r.id),
         type: String(r.type),
-        amount: Number(r.amount ?? 0),
+        amount: amt,
+        signedDelta: sourceSignedDelta,
         description: String(r.description ?? ''),
         categoryName: String(catObj?.name ?? 'Lainnya'),
         transactionDate: String(r.transaction_date),
       };
-      const txMs = Date.parse(item.transactionDate);
+      const txMs = Date.parse(baseItem.transactionDate);
       const sourceWalletId = String(r.wallet_id);
 
       if (walletIdSet.has(sourceWalletId)) {
-        recordForWallet(sourceWalletId, txMs, item);
+        recordForWallet(sourceWalletId, txMs, baseItem);
       }
 
       if (r.type === 'transfer') {
@@ -523,7 +547,10 @@ export async function getReconciliationOverview(
           destWalletId !== sourceWalletId &&
           walletIdSet.has(destWalletId)
         ) {
-          recordForWallet(destWalletId, txMs, item);
+          recordForWallet(destWalletId, txMs, {
+            ...baseItem,
+            signedDelta: amt,
+          });
         }
       }
     }
@@ -735,6 +762,12 @@ export async function getLedgerHealthAndAuditQueue(
   if (healthRpc.error) {
     throw new Error(`Ledger health check gagal: ${healthRpc.error.message}`);
   }
+  if (walletsRes.error) {
+    throw new Error(`Gagal memuat dompet untuk audit: ${walletsRes.error.code ?? 'ERR'}`);
+  }
+  if (txRes.error) {
+    throw new Error(`Gagal memuat transaksi untuk audit: ${txRes.error.code ?? 'ERR'}`);
+  }
 
   const accounts: LedgerAccountHealthItem[] = (
     (healthRpc.data ?? []) as Array<{
@@ -814,10 +847,18 @@ export async function repairAccountBalanceCache(
   });
 
   if (error) {
+    const insufficient = parseInsufficientBalanceError(error, 'reconcile');
+    if (insufficient) throw insufficient;
+    if (isNegativeTargetBalanceError(error)) {
+      throw new NegativeTargetBalanceError();
+    }
+    if (isWalletArchivedError(error)) {
+      throw new WalletArchivedError();
+    }
     if (/WALLET_NOT_FOUND/i.test(error.message)) {
       throw new Error('WALLET_NOT_FOUND');
     }
-    throw new Error(`Gagal menyinkronkan saldo cache: ${error.message}`);
+    throw new Error(`Gagal menyinkronkan saldo cache: ${error.code ?? 'ERR'}`);
   }
 
   const row = (data ?? {}) as Record<string, unknown>;

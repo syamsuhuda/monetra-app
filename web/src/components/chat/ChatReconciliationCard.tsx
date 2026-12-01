@@ -172,26 +172,35 @@ export function ChatReconciliationCard({
           </button>
           {showRecent && (
             <div className="space-y-1 border-t border-monetra-lightBorder px-2.5 py-2 text-[11px] dark:border-monetra-darkBorder">
-              {preview.recentTransactions.map((tx) => (
-                <div
-                  key={tx.id}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <span className="truncate text-slate-700 dark:text-slate-200">
-                    {tx.description}
-                  </span>
-                  <span
-                    className={`shrink-0 font-bold tabular-nums ${
-                      tx.type === "income"
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-rose-600 dark:text-rose-400"
-                    }`}
+              {preview.recentTransactions.map((tx) => {
+                const signedDelta =
+                  typeof tx.signedDelta === "number"
+                    ? tx.signedDelta
+                    : tx.type === "income"
+                      ? tx.amount
+                      : -tx.amount;
+                const isPositive = signedDelta >= 0;
+                return (
+                  <div
+                    key={tx.id}
+                    className="flex items-center justify-between gap-2"
                   >
-                    {tx.type === "income" ? "+" : "-"}
-                    {formatRupiah(tx.amount)}
-                  </span>
-                </div>
-              ))}
+                    <span className="truncate text-slate-700 dark:text-slate-200">
+                      {tx.description}
+                    </span>
+                    <span
+                      className={`shrink-0 font-bold tabular-nums ${
+                        isPositive
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400"
+                      }`}
+                    >
+                      {isPositive ? "+" : "-"}
+                      {formatRupiah(Math.abs(signedDelta))}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

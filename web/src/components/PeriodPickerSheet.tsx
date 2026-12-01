@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 interface PeriodPickerSheetProps {
@@ -74,7 +74,7 @@ export function PeriodPickerSheet({
   onSelectDate,
   onClose,
 }: PeriodPickerSheetProps) {
-  const nowWib = useMemo(() => getNowWib(), []);
+  const nowWib = getNowWib();
   const [view, setView] = useState<"calendar" | "months">(
     mode === "calendar" ? "calendar" : "months",
   );

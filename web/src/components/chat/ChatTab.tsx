@@ -644,7 +644,7 @@ export function ChatTab({
           role="alert"
           className="animate-slide-up-fade mx-3 mt-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300"
         >
-          <span>{errorBanner}</span>
+          <span className="whitespace-pre-line break-words">{errorBanner}</span>
           <button
             type="button"
             onClick={() => setErrorBanner(null)}

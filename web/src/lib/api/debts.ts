@@ -13,6 +13,7 @@ export async function fetchDebts(
     status?: "active" | "paid" | "all";
   },
   onUnauthorized: () => void,
+  signal?: AbortSignal,
 ): Promise<DebtListResponse> {
   const qs = new URLSearchParams();
   if (params.direction) qs.set("direction", params.direction);
@@ -20,7 +21,7 @@ export async function fetchDebts(
   return authedRequest<DebtListResponse>(
     `/api/v1/web/debts?${qs.toString()}`,
     token,
-    { method: "GET" },
+    { method: "GET", signal },
     onUnauthorized,
   );
 }
@@ -121,11 +122,12 @@ export async function recordDebtPayment(
 export async function fetchDebtReminders(
   token: string,
   onUnauthorized: () => void,
+  signal?: AbortSignal,
 ): Promise<DebtRemindersResponse> {
   return authedRequest<DebtRemindersResponse>(
     "/api/v1/web/reminders/debts",
     token,
-    { method: "GET" },
+    { method: "GET", signal },
     onUnauthorized,
   );
 }

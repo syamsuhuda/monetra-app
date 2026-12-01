@@ -124,6 +124,8 @@ export function useChatSession({
   const isRefreshingUrlsRef = useRef<boolean>(false);
   const isSendingRef = useRef<boolean>(false);
   isSendingRef.current = isSending;
+  const messagesRef = useRef<WebChatMessage[]>(messages);
+  messagesRef.current = messages;
 
   const revokeSentBlobUrls = useCallback(() => {
     for (const url of sentBlobUrlsRef.current) {
@@ -334,47 +336,49 @@ export function useChatSession({
           );
           notifyDataChanged();
         }
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        const msg = toFriendlyErrorMessage(
-          err,
-          "Gagal mengirim pesan, Bos. Coba lagi ya.",
-        );
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempId
-              ? {
-                  ...m,
-                  status: "error" as const,
-                  errorMessage: msg,
-                  retryPayload: {
-                    kind: "text",
-                    text,
-                    clientRequestId,
-                    ...(replyTo ? { replyTo } : {}),
-                  },
-                }
-              : m,
-          ),
-        );
-      } finally {
-        setIsSending(false);
-      }
-    },
-    [
-      inProgressRetryDelayMs,
-      notifyDataChanged,
-      onResetSuccess,
-      onUnauthorized,
-      revokeSentBlobUrls,
-      token,
-    ],
-  );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      const msg = toFriendlyErrorMessage(
+        err,
+        "Gagal mengirim pesan, Bos. Coba lagi ya.",
+      );
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempId
+            ? {
+                ...m,
+                status: "error" as const,
+                errorMessage: msg,
+                retryPayload: {
+                  kind: "text",
+                  text,
+                  clientRequestId,
+                  ...(replyTo ? { replyTo } : {}),
+                },
+              }
+            : m,
+        ),
+      );
+    } finally {
+      isSendingRef.current = false;
+      setIsSending(false);
+    }
+  },
+  [
+    inProgressRetryDelayMs,
+    notifyDataChanged,
+    onResetSuccess,
+    onUnauthorized,
+    revokeSentBlobUrls,
+    token,
+  ],
+);
 
   const sendText = useCallback(
     async (rawText: string) => {
       const text = rawText.trim();
-      if (!text || isSending) return;
+      if (!text || isSendingRef.current) return;
+      isSendingRef.current = true;
 
       const activeReply = replyingTo;
       const clientRequestId = generateIdempotencyKey();
@@ -397,17 +401,14 @@ export function useChatSession({
         },
       };
 
-      setMessages((prev) => {
-        disablePreviousActionMessages(prev);
-        return [...prev, tempUserMsg];
-      });
+      disablePreviousActionMessages(messagesRef.current);
+      setMessages((prev) => [...prev, tempUserMsg]);
 
       await executeTextRequest(text, tempId, activeReply, clientRequestId);
     },
     [
       disablePreviousActionMessages,
       executeTextRequest,
-      isSending,
       onBeforeSend,
       replyingTo,
     ],
@@ -555,6 +556,7 @@ export function useChatSession({
           ),
         );
       } finally {
+        isSendingRef.current = false;
         setIsSending(false);
       }
     },
@@ -569,7 +571,8 @@ export function useChatSession({
 
   const sendReceipt = useCallback(
     async (rawCaption: string) => {
-      if (!pendingReceipt || isSending) return;
+      if (!pendingReceipt || isSendingRef.current) return;
+      isSendingRef.current = true;
 
       const receipt = pendingReceipt;
       const caption = rawCaption.trim();
@@ -604,10 +607,8 @@ export function useChatSession({
         },
       };
 
-      setMessages((prev) => {
-        disablePreviousActionMessages(prev);
-        return [...prev, tempUserMsg];
-      });
+      disablePreviousActionMessages(messagesRef.current);
+      setMessages((prev) => [...prev, tempUserMsg]);
 
       await executeReceiptRequest(
         receipt.blob,
@@ -623,7 +624,6 @@ export function useChatSession({
     [
       disablePreviousActionMessages,
       executeReceiptRequest,
-      isSending,
       onBeforeSend,
       pendingReceipt,
       replyingTo,
@@ -631,7 +631,8 @@ export function useChatSession({
   );
 
   const confirmDuplicateReceipt = useCallback(async () => {
-    if (!duplicateReceiptPrompt || isSending) return;
+    if (!duplicateReceiptPrompt || isSendingRef.current) return;
+    isSendingRef.current = true;
     const prompt = duplicateReceiptPrompt;
     const freshKey = generateIdempotencyKey();
     const tempId = makeTempId("receipt");
@@ -655,6 +656,7 @@ export function useChatSession({
         ...(prompt.replyTo ? { replyTo: prompt.replyTo } : {}),
       },
     };
+    disablePreviousActionMessages(messagesRef.current);
     setMessages((prev) => [...prev, tempUserMsg]);
 
     await executeReceiptRequest(
@@ -667,7 +669,7 @@ export function useChatSession({
       freshKey,
       true,
     );
-  }, [duplicateReceiptPrompt, executeReceiptRequest, isSending]);
+  }, [disablePreviousActionMessages, duplicateReceiptPrompt, executeReceiptRequest]);
 
   const dismissDuplicateReceipt = useCallback(() => {
     setDuplicateReceiptPrompt(null);
@@ -675,7 +677,8 @@ export function useChatSession({
 
   const retryMessage = useCallback(
     async (msg: WebChatMessage) => {
-      if (isSending || !msg.retryPayload) return;
+      if (isSendingRef.current || !msg.retryPayload) return;
+      isSendingRef.current = true;
       const clientRequestId =
         msg.retryPayload.clientRequestId || generateIdempotencyKey();
       setErrorBanner(null);
@@ -706,7 +709,7 @@ export function useChatSession({
         );
       }
     },
-    [executeReceiptRequest, executeTextRequest, isSending],
+    [executeReceiptRequest, executeTextRequest],
   );
 
   const handleActionClick = useCallback(

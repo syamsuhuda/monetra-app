@@ -237,7 +237,11 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
   const diffToDistribute = grandTotal - sumFloored;
 
   const indices = exactTotals.map((_, idx) => idx);
-  indices.sort((a, b) => exactTotals[b].fraction - exactTotals[a].fraction);
+  if (diffToDistribute >= 0) {
+    indices.sort((a, b) => exactTotals[b].fraction - exactTotals[a].fraction);
+  } else {
+    indices.sort((a, b) => exactTotals[a].fraction - exactTotals[b].fraction);
+  }
 
   const finalAmounts = exactTotals.map((p) => p.floored);
   for (let k = 0; k < Math.abs(diffToDistribute); k++) {
@@ -245,14 +249,41 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
     finalAmounts[targetIdx] += diffToDistribute > 0 ? 1 : -1;
   }
 
+  // Allocate integer items_subtotal via Largest Remainder so sum(items_subtotal) matches
+  // Math.round(totalAssignedSubtotal) and a zero-extra odd split never shows a bogus -Rp1 extra_share.
+  const roundedTotalSubtotal = Math.round(totalAssignedSubtotal);
+  const subFloored = exactTotals.map((p) => Math.floor(p.itemsSubtotal));
+  const subDiff =
+    roundedTotalSubtotal - subFloored.reduce((s, v) => s + v, 0);
+  const subIndices = exactTotals.map((_, idx) => idx);
+  if (subDiff >= 0) {
+    subIndices.sort(
+      (a, b) =>
+        (exactTotals[b].itemsSubtotal - subFloored[b]) -
+        (exactTotals[a].itemsSubtotal - subFloored[a])
+    );
+  } else {
+    subIndices.sort(
+      (a, b) =>
+        (exactTotals[a].itemsSubtotal - subFloored[a]) -
+        (exactTotals[b].itemsSubtotal - subFloored[b])
+    );
+  }
+  const integerSubtotals = [...subFloored];
+  for (let k = 0; k < Math.abs(subDiff); k++) {
+    const targetIdx = subIndices[k % subIndices.length];
+    integerSubtotals[targetIdx] += subDiff > 0 ? 1 : -1;
+  }
+
   const people: SplitPersonResult[] = exactTotals.map((p, idx) => {
-    const roundedSubtotal = Math.round(p.itemsSubtotal);
     const finalAmount = finalAmounts[idx];
+    const itemsSubtotalInt =
+      Math.round(extraDelta) === 0 ? finalAmount : integerSubtotals[idx];
     return {
       name: p.name,
       is_self: p.is_self,
-      items_subtotal: roundedSubtotal,
-      extra_share: finalAmount - roundedSubtotal,
+      items_subtotal: itemsSubtotalInt,
+      extra_share: finalAmount - itemsSubtotalInt,
       final_amount: finalAmount,
       items_summary: p.summary,
     };

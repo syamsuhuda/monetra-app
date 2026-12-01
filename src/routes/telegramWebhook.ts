@@ -15,9 +15,14 @@ import { BotOrchestrator } from '../services/botOrchestrator';
 import { checkExpenseBudgetWarnings } from '../services/budgetWarningService';
 import { deleteDebt } from '../services/debtService';
 import {
+  computeSha256Hex,
+  executeIdempotent,
+} from '../services/idempotencyService';
+import {
   analyzeReceiptImage,
   hasSplitCaptionIntent,
   mapSplitInstructions,
+  reconcileReceiptOcrMath,
   resolveReceiptOverrides,
 } from '../services/receiptOcrService';
 import { calculateSplitBill } from '../services/splitBillService';
@@ -203,23 +208,33 @@ async function handleTelegramUpdate(
 ): Promise<void> {
   try {
     if (update.callback_query) {
-      await handleCallbackQuery(update.callback_query, allowedIds, env);
+      await handleCallbackQuery(update.callback_query, allowedIds, env, update.update_id);
       return;
     }
 
     if (update.message) {
-      await handleMessage(update.message, allowedIds, env);
+      await handleMessage(update.message, allowedIds, env, update.update_id);
     }
   } catch (err) {
     const errCode = err instanceof Error ? err.message : 'Unknown error';
     console.error('[telegram-webhook] Processing failed:', errCode);
+    const fallbackChatId =
+      update.message?.chat.id ?? update.callback_query?.message?.chat.id;
+    if (fallbackChatId) {
+      await sendTelegramMessage(
+        env,
+        fallbackChatId,
+        '⚠️ Terjadi kendala sementara di server. Silakan coba beberapa saat lagi ya, Bos.'
+      ).catch(() => {});
+    }
   }
 }
 
 async function handleMessage(
   message: TelegramMessage,
   allowedIds: Set<string>,
-  env: Env
+  env: Env,
+  updateId?: number
 ): Promise<void> {
   const chatId = message.chat.id;
   const fromId = message.from?.id;
@@ -242,105 +257,126 @@ async function handleMessage(
     return;
   }
 
-  // Check for image attachment (photo or uncompressed image document)
-  const selectedPhoto = message.photo ? pickOptimalPhoto(message.photo) : null;
-  const isImageDocument = Boolean(
-    message.document?.mime_type?.startsWith('image/')
-  );
+  const runMessageLogic = async () => {
+    const selectedPhoto = message.photo ? pickOptimalPhoto(message.photo) : null;
+    const isImageDocument = Boolean(
+      message.document?.mime_type?.startsWith('image/')
+    );
 
-  if (selectedPhoto || isImageDocument) {
-    if (
-      isImageDocument &&
-      message.document?.file_size !== undefined &&
-      message.document.file_size > MAX_DOCUMENT_BYTES
-    ) {
-      await sendTelegramMessage(
-        env,
+    if (selectedPhoto || isImageDocument) {
+      if (
+        isImageDocument &&
+        message.document?.file_size !== undefined &&
+        message.document.file_size > MAX_DOCUMENT_BYTES
+      ) {
+        await sendTelegramMessage(
+          env,
+          chatId,
+          '⚠️ Ukuran file gambar terlalu besar (> 4MB). Kirimkan foto terkompresi langsung atau perkecil ukuran gambarnya.'
+        );
+        return { status: 200, body: { ok: true } };
+      }
+
+      const fileId = selectedPhoto?.file_id ?? message.document!.file_id;
+      const explicitMime = isImageDocument
+        ? message.document!.mime_type
+        : undefined;
+
+      await handleReceiptPhotoMessage({
+        message,
         chatId,
-        '⚠️ Ukuran file gambar terlalu besar (> 4MB). Kirimkan foto terkompresi langsung atau perkecil ukuran gambarnya.'
-      );
-      return;
+        user,
+        fileId,
+        explicitMime,
+        txService,
+        env,
+      });
+      return { status: 200, body: { ok: true } };
     }
 
-    const fileId = selectedPhoto?.file_id ?? message.document!.file_id;
-    const explicitMime = isImageDocument
-      ? message.document!.mime_type
-      : undefined;
+    if (!message.text) {
+      await sendTelegramMessage(env, chatId, formatTelegramUnsupportedReply());
+      return { status: 200, body: { ok: true } };
+    }
 
-    await handleReceiptPhotoMessage({
-      message,
-      chatId,
+    const orchestrator = new BotOrchestrator(txService);
+    const timeZone = env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
+    const result = await orchestrator.processMessage({
       user,
-      fileId,
-      explicitMime,
-      txService,
-      env,
+      text: message.text,
+      source: 'telegram',
+      externalMessageId: `tg_${chatId}_${message.message_id}`,
+      timeZone,
+      env: {
+        AI_API_KEY: env.AI_API_KEY,
+        AI_PROVIDER: env.AI_PROVIDER,
+        AI_AGENT_MODEL: env.AI_AGENT_MODEL,
+        AI_VISION_MODEL: env.AI_VISION_MODEL,
+        AI_FALLBACK_MODEL: env.AI_FALLBACK_MODEL,
+        GEMINI_FALLBACK_MODELS: env.GEMINI_FALLBACK_MODELS,
+        FALLBACK_AI_BASE_URL: env.FALLBACK_AI_BASE_URL,
+        FALLBACK_AI_API_KEY: env.FALLBACK_AI_API_KEY,
+        FALLBACK_AI_TEXT_MODEL: env.FALLBACK_AI_TEXT_MODEL,
+        FALLBACK_AI_VISION_MODEL: env.FALLBACK_AI_VISION_MODEL,
+        FALLBACK_AI_PROVIDER_NAME: env.FALLBACK_AI_PROVIDER_NAME,
+        BOT_NAME: env.BOT_NAME,
+        USER_FULL_NAME: env.USER_FULL_NAME,
+        USER_NICKNAME: env.USER_NICKNAME,
+      },
     });
-    return;
-  }
 
-  if (!message.text) {
-    await sendTelegramMessage(env, chatId, formatTelegramUnsupportedReply());
-    return;
-  }
-
-  const orchestrator = new BotOrchestrator(txService);
-  const timeZone = env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
-  const result = await orchestrator.processMessage({
-    user,
-    text: message.text,
-    source: 'telegram',
-    externalMessageId: `tg_${chatId}_${message.message_id}`,
-    timeZone,
-    env: {
-      AI_API_KEY: env.AI_API_KEY,
-      AI_PROVIDER: env.AI_PROVIDER,
-      AI_AGENT_MODEL: env.AI_AGENT_MODEL,
-      AI_VISION_MODEL: env.AI_VISION_MODEL,
-      AI_FALLBACK_MODEL: env.AI_FALLBACK_MODEL,
-      GEMINI_FALLBACK_MODELS: env.GEMINI_FALLBACK_MODELS,
-      FALLBACK_AI_BASE_URL: env.FALLBACK_AI_BASE_URL,
-      FALLBACK_AI_API_KEY: env.FALLBACK_AI_API_KEY,
-      FALLBACK_AI_TEXT_MODEL: env.FALLBACK_AI_TEXT_MODEL,
-      FALLBACK_AI_VISION_MODEL: env.FALLBACK_AI_VISION_MODEL,
-      FALLBACK_AI_PROVIDER_NAME: env.FALLBACK_AI_PROVIDER_NAME,
-      BOT_NAME: env.BOT_NAME,
-      USER_FULL_NAME: env.USER_FULL_NAME,
-      USER_NICKNAME: env.USER_NICKNAME,
-    },
-  });
-
-  if (result.kind === 'duplicate') {
-    return;
-  }
-
-  const htmlReply =
-    result.htmlText ?? formatTelegramEventReply(result.event, timeZone);
-
-  let replyMarkup = result.replyMarkup;
-  if (!replyMarkup) {
-    if (result.transactionRecorded && result.transactionId) {
-      replyMarkup = buildTransactionQuickEditKeyboard(result.transactionId);
-    } else if (result.reconcileRecorded && result.transactionId) {
-      replyMarkup = buildReconcileUndoKeyboard(result.transactionId);
-    } else if (result.batchPrefix) {
-      replyMarkup = buildBatchUndoKeyboard(message.message_id);
-    } else if (result.event.type === 'split_ready') {
-      replyMarkup = buildSplitResultKeyboard(result.event.draft.id);
-    } else if (
-      result.event.type === 'receivables_list' &&
-      result.event.receivables.length > 0
-    ) {
-      replyMarkup = buildReceivablesKeyboard(result.event.receivables);
+    if (result.kind === 'duplicate') {
+      return { status: 200, body: { ok: true, duplicate: true } };
     }
-  }
 
-  await sendTelegramMessage(
-    env,
-    chatId,
-    htmlReply,
-    replyMarkup ? { reply_markup: replyMarkup } : undefined
-  );
+    const htmlReply =
+      result.htmlText ?? formatTelegramEventReply(result.event, timeZone);
+
+    let replyMarkup = result.replyMarkup;
+    if (!replyMarkup) {
+      if (result.transactionRecorded && result.transactionId) {
+        replyMarkup = buildTransactionQuickEditKeyboard(result.transactionId);
+      } else if (result.reconcileRecorded && result.transactionId) {
+        replyMarkup = buildReconcileUndoKeyboard(result.transactionId);
+      } else if (result.batchPrefix) {
+        replyMarkup = buildBatchUndoKeyboard(message.message_id);
+      } else if (result.event.type === 'split_ready') {
+        replyMarkup = buildSplitResultKeyboard(result.event.draft.id);
+      } else if (
+        result.event.type === 'receivables_list' &&
+        result.event.receivables.length > 0
+      ) {
+        replyMarkup = buildReceivablesKeyboard(result.event.receivables);
+      }
+    }
+
+    await sendTelegramMessage(
+      env,
+      chatId,
+      htmlReply,
+      replyMarkup ? { reply_markup: replyMarkup } : undefined
+    );
+
+    if (result.aiUnavailable) {
+      return { status: 503, body: { ok: false, retryable: true } };
+    }
+    return { status: 200, body: { ok: true } };
+  };
+
+  const tgUpdKey =
+    updateId !== undefined
+      ? `tg_upd_${updateId}`.slice(0, 128)
+      : `tg_msg_${chatId}_${message.message_id}`.slice(0, 128);
+  const reqHash = await computeSha256Hex(tgUpdKey);
+  await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: tgUpdKey,
+    endpoint: 'POST /api/v1/webhook/telegram:message',
+    requestHash: reqHash,
+    staleSeconds: 90,
+    execute: runMessageLogic,
+  });
 }
 
 async function handleReceiptPhotoMessage(params: {
@@ -421,7 +457,7 @@ async function handleReceiptPhotoMessage(params: {
       categories,
     });
 
-    const items: PendingReceiptItem[] = ocr.items.slice(0, 8).map((it) => {
+    const items: PendingReceiptItem[] = ocr.items.slice(0, 20).map((it) => {
       const qty = it.qty || 1;
       const unitPrice =
         it.unit_price && it.unit_price > 0
@@ -440,6 +476,7 @@ async function handleReceiptPhotoMessage(params: {
 
     // Check if user included split bill instructions directly in the photo caption
     let splitResult = null;
+    let splitClarificationNote = '';
     let initialStatus: PendingReceiptRecord['status'] = 'pending';
     if (message.caption && hasSplitCaptionIntent(message.caption)) {
       const mapped = await mapSplitInstructions(
@@ -449,20 +486,28 @@ async function handleReceiptPhotoMessage(params: {
         message.caption
       );
       if (mapped.ok) {
-        splitResult = calculateSplitBill({
-          merchant: ocr.merchant.trim() || 'Struk Belanja',
-          items: items.map((it) => ({
-            name: it.name,
-            qty: it.qty,
-            unit_price: it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
-            subtotal: it.subtotal,
-          })),
-          grand_total: ocr.total_amount,
-          mode: mapped.mapping.mode,
-          equal_count: mapped.mapping.equal_count,
-          people: mapped.mapping.people,
-        });
-        initialStatus = 'split_ready';
+        try {
+          splitResult = calculateSplitBill({
+            merchant: ocr.merchant.trim() || 'Struk Belanja',
+            items: items.map((it) => ({
+              name: it.name,
+              qty: it.qty,
+              unit_price: it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
+              subtotal: it.subtotal,
+            })),
+            grand_total: ocr.total_amount,
+            mode: mapped.mapping.mode,
+            equal_count: mapped.mapping.equal_count,
+            people: mapped.mapping.people,
+          });
+          initialStatus = 'split_ready';
+        } catch (splitErr) {
+          splitClarificationNote =
+            splitErr instanceof Error
+              ? `\n\n⚠️ ${escapeHtml(splitErr.message)}`
+              : '';
+          initialStatus = 'awaiting_split';
+        }
       }
     }
 
@@ -484,9 +529,21 @@ async function handleReceiptPhotoMessage(params: {
       splitJson: splitResult,
     });
 
+    const mathWarning = analysis.mathWarning ?? reconcileReceiptOcrMath(ocr);
+    const mathWarningHtml = mathWarning.hasDiscrepancy
+      ? [
+          '',
+          '⚠️ <b>Peringatan Selisih Hitung Struk:</b>',
+          `• Hitungan Item (+ pajak/servis - diskon): <b>${escapeHtml(formatRupiah(mathWarning.computedTotal))}</b> vs Struk: <b>${escapeHtml(formatRupiah(mathWarning.ocrGrandTotal))}</b> (selisih ${escapeHtml(formatRupiah(mathWarning.discrepancy))})`,
+          ...(mathWarning.discountWarning
+            ? [`• Catatan Diskon: ${escapeHtml(mathWarning.discountWarning)}`]
+            : []),
+        ].join('\n')
+      : '';
+
     const previewHtml =
       initialStatus === 'split_ready' && splitResult
-        ? formatSplitResultHtml({
+        ? `${formatSplitResultHtml({
             merchant: draft.merchant,
             occurredAt: draft.occurred_at,
             walletName: resolved.wallet?.name ?? 'Tunai',
@@ -494,8 +551,8 @@ async function handleReceiptPhotoMessage(params: {
             categoryName: resolved.category?.name ?? 'Lainnya',
             split: splitResult,
             timeZone,
-          })
-        : formatReceiptPreviewHtml({
+          })}${mathWarningHtml}`
+        : `${formatReceiptPreviewHtml({
             merchant: draft.merchant,
             items,
             amount: Number(draft.amount),
@@ -507,7 +564,7 @@ async function handleReceiptPhotoMessage(params: {
             walletName: resolved.wallet?.name ?? 'Tunai',
             timeZone,
             lowConfidence: ocr.confidence === 'low',
-          });
+          })}${mathWarningHtml}${splitClarificationNote}`;
 
     const markup =
       initialStatus === 'split_ready'
@@ -596,7 +653,8 @@ async function renderDraftPreviewToMessage(params: {
 async function handleCallbackQuery(
   callbackQuery: TelegramCallbackQuery,
   allowedIds: Set<string>,
-  env: Env
+  env: Env,
+  updateId?: number
 ): Promise<void> {
   const chatId = callbackQuery.message?.chat.id;
   const messageId = callbackQuery.message?.message_id;
@@ -628,6 +686,42 @@ async function handleCallbackQuery(
     return;
   }
 
+  const cbKey = `tg_cb_${callbackQuery.id || updateId || `${targetChatId}_${messageId}`}`.slice(0, 128);
+  const cbHash = await computeSha256Hex(`${cbKey}:${callbackQuery.data ?? ''}`);
+  await executeIdempotent({
+    supabase,
+    userId: user.id,
+    key: cbKey,
+    endpoint: 'POST /api/v1/webhook/telegram:callback',
+    requestHash: cbHash,
+    staleSeconds: 60,
+    execute: async () => {
+      await executeTelegramCallbackAction({
+        callbackQuery,
+        parsedAction,
+        targetChatId,
+        messageId,
+        txService,
+        supabase,
+        user,
+        env,
+      });
+      return { status: 200, body: { ok: true } };
+    },
+  });
+}
+
+async function executeTelegramCallbackAction(params: {
+  callbackQuery: TelegramCallbackQuery;
+  parsedAction: ReturnType<typeof parseTelegramCallbackData>;
+  targetChatId: number;
+  messageId: number | undefined;
+  txService: TransactionService;
+  supabase: ReturnType<typeof createSupabaseAdmin>;
+  user: NonNullable<Awaited<ReturnType<TransactionService['findUserByTelegramChatId']>>>;
+  env: Env;
+}): Promise<void> {
+  const { callbackQuery, parsedAction, targetChatId, messageId, txService, supabase, user, env } = params;
   const timeZone = env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
 
   switch (parsedAction.action) {
@@ -994,42 +1088,60 @@ async function handleCallbackQuery(
         return;
       }
 
-      const updated = await txService.updateTransactionWallet(
-        user.id,
-        txId,
-        parsedAction.walletId
-      );
-      if (!updated.updated) {
-        await answerCallbackQuery(
-          env,
-          callbackQuery.id,
-          updated.message ?? 'Gagal mengganti dompet.'
+      try {
+        const updated = await txService.updateTransactionWallet(
+          user.id,
+          txId,
+          parsedAction.walletId
         );
-        return;
-      }
+        if (!updated.updated) {
+          await answerCallbackQuery(
+            env,
+            callbackQuery.id,
+            updated.message ?? 'Gagal mengganti dompet.'
+          );
+          return;
+        }
 
-      if (messageId !== undefined) {
-        await editTelegramMessageText(
-          env,
-          targetChatId,
-          messageId,
-          formatTelegramTransactionCard({
-            txType: updated.type ?? 'expense',
-            description: updated.description ?? '-',
-            amount: updated.amount ?? 0,
-            categoryIcon: updated.category_icon ?? '📌',
-            categoryName: updated.category_name ?? 'Lainnya',
-            walletName: updated.wallet_name ?? '-',
-            walletBalance: updated.wallet_balance ?? 0,
-            totalBalance: updated.total_balance ?? 0,
-            occurredAt: updated.transaction_date ?? new Date(),
-            timeZone,
-          }),
-          { reply_markup: buildTransactionQuickEditKeyboard(txId) }
-        );
+        if (messageId !== undefined) {
+          await editTelegramMessageText(
+            env,
+            targetChatId,
+            messageId,
+            formatTelegramTransactionCard({
+              txType: updated.type ?? 'expense',
+              description: updated.description ?? '-',
+              amount: updated.amount ?? 0,
+              categoryIcon: updated.category_icon ?? '📌',
+              categoryName: updated.category_name ?? 'Lainnya',
+              walletName: updated.wallet_name ?? '-',
+              walletBalance: updated.wallet_balance ?? 0,
+              totalBalance: updated.total_balance ?? 0,
+              occurredAt: updated.transaction_date ?? new Date(),
+              timeZone,
+            }),
+            { reply_markup: buildTransactionQuickEditKeyboard(txId) }
+          );
+        }
+        await answerCallbackQuery(env, callbackQuery.id, 'Dompet diperbarui.');
+        return;
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          await sendTelegramMessage(
+            env,
+            targetChatId,
+            formatInsufficientBalanceText(err.details, 'html')
+          );
+          await answerCallbackQuery(env, callbackQuery.id, 'Saldo dompet tujuan tidak mencukupi.');
+          return;
+        }
+        if (err instanceof WalletArchivedError) {
+          await sendTelegramMessage(env, targetChatId, `⚠️ ${escapeHtml(err.message)}`);
+          await answerCallbackQuery(env, callbackQuery.id, 'Dompet sudah diarsipkan.');
+          return;
+        }
+        throw err;
       }
-      await answerCallbackQuery(env, callbackQuery.id, 'Dompet diperbarui.');
-      return;
     }
 
     // --- Option B Receipt Draft Callbacks ---

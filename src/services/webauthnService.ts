@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Env } from '../types/env';
 import {
   fromBase64Url,
-  getSecuritySettings,
+  getSecuritySettingsStrict,
   resetPinLockoutAtomic,
   signAuthToken,
   toBase64Url,
@@ -40,9 +40,9 @@ export interface WebAuthnChallengeRow {
 }
 
 export class WebAuthnError extends Error {
-  readonly status: 400 | 401 | 404 | 500;
+  readonly status: 400 | 401 | 404 | 500 | 503;
 
-  constructor(message: string, status: 400 | 401 | 404 | 500) {
+  constructor(message: string, status: 400 | 401 | 404 | 500 | 503) {
     super(message);
     this.name = 'WebAuthnError';
     this.status = status;
@@ -53,9 +53,17 @@ export function resolveWebAuthnUserId(env: Pick<Env, 'APP_USER_ID'>): string {
   return env.APP_USER_ID?.trim() || 'monetra-owner';
 }
 
+const TRUSTED_WEBAUTHN_ORIGINS = new Set<string>([
+  'https://app.monetra-fin.workers.dev',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:8787',
+  'http://127.0.0.1:8787',
+]);
+
 /**
- * Resolves rpID and expectedOrigin dynamically from Origin header (when valid https or localhost)
- * or fallback to request.url so it works on *.workers.dev, custom domains, and localhost Vite proxy.
+ * Resolves rpID and expectedOrigin strictly from an allowlisted Origin header
+ * (or same-origin with request.url) so untrusted Origin headers can never spoof rpID/expectedOrigin.
  */
 export function resolveWebAuthnRpAndOrigin(request: Request): {
   rpID: string;
@@ -67,15 +75,15 @@ export function resolveWebAuthnRpAndOrigin(request: Request): {
   if (originHeader) {
     try {
       const originUrl = new URL(originHeader);
-      const isLocalHttp =
-        originUrl.protocol === 'http:' &&
-        (originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1');
-      if (originUrl.protocol === 'https:' || isLocalHttp) {
+      const isSameOrigin = originUrl.origin === reqUrl.origin;
+      const isTrustedOrigin = TRUSTED_WEBAUTHN_ORIGINS.has(originUrl.origin);
+      if (isSameOrigin || isTrustedOrigin) {
         return {
           rpID: originUrl.hostname,
           expectedOrigin: originUrl.origin,
         };
       }
+      console.warn('[webauthn] Ignoring untrusted Origin header:', originUrl.origin);
     } catch {
       // Ignore malformed Origin header and fall back to request.url
     }
@@ -441,7 +449,12 @@ export async function verifyAuthenticationAndIssueToken(
   // and automatically lifts any PIN lockout or Hard Lockout state.
   const resetInfo = await resetPinLockoutAtomic(supabase, userId);
 
-  const settings = await getSecuritySettings(supabase, userId);
+  let settings;
+  try {
+    settings = await getSecuritySettingsStrict(supabase, userId);
+  } catch {
+    throw new WebAuthnError('Gagal memverifikasi status keamanan sesi. Silakan coba lagi.', 503);
+  }
   const signed = await signAuthToken(
     env.APP_AUTH_SECRET,
     userId,

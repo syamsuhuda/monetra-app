@@ -133,13 +133,25 @@ async function markIdempotencyStatus(params: {
             updated_at: new Date().toISOString(),
           };
 
-    await supabase
-      .from('idempotency_keys')
-      .update(patch)
-      .eq('user_id', userId)
-      .eq('idempotency_key', key);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await supabase
+        .from('idempotency_keys')
+        .update(patch)
+        .eq('user_id', userId)
+        .eq('idempotency_key', key);
+      if (!res?.error) {
+        return;
+      }
+      if (attempt === 1) {
+        console.error('[idempotency] Failed updating key status after retry:', {
+          status,
+          code: res.error.code,
+          message: res.error.message,
+        });
+      }
+    }
   } catch (err) {
-    console.warn(
+    console.error(
       '[idempotency] Failed updating key status:',
       err instanceof Error ? err.message : 'ERR'
     );

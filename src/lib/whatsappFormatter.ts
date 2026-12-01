@@ -55,8 +55,11 @@ export function formatReplyForWhatsApp(text: string): string {
     wrapWithOuterWhitespace(inner, '*')
   );
 
-  // Remove any remaining stray HTML tags BEFORE decoding HTML entities
-  out = out.replace(/<\/?[a-zA-Z][^>]*>/g, '');
+  // Remove only known stray HTML tags BEFORE decoding HTML entities (preserves plain <nama> / <Rp50.000>)
+  out = out.replace(
+    /<\/?(?:b|strong|i|em|u|s|del|code|pre|a|br|p|div|span|ul|ol|li|h[1-6]|script|style|hr|img|table|thead|tbody|tr|td|th)\b[^>]*>/gi,
+    ''
+  );
 
   // Decode standard HTML entities (decode &amp; last to avoid double-unescaping)
   out = out

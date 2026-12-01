@@ -66,3 +66,7 @@ export function useFinancialData(): FinancialDataContextValue {
   }
   return ctx;
 }
+
+export function useOptionalFinancialData(): FinancialDataContextValue | null {
+  return useContext(FinancialDataContext);
+}

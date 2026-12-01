@@ -175,7 +175,7 @@ export const AI_AGENT_TOOLS = [
       properties: {
         period: {
           type: 'STRING',
-          enum: ['today', 'this_week', 'this_month', 'last_month', 'custom'],
+          enum: ['today', 'this_week', 'last_week', 'this_month', 'last_month', 'custom'],
         },
         start_date: { type: 'STRING' },
         end_date: { type: 'STRING' },

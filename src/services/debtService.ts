@@ -367,6 +367,7 @@ export type SettleDebtByCounterpartyResult =
         | 'INVALID_AMOUNT'
         | 'NOT_FOUND'
         | 'WRONG_DIRECTION'
+        | 'AMBIGUOUS_TARGET'
         | 'EXCEEDS_REMAINING';
       message: string;
       remainingAvailable?: number;
@@ -511,6 +512,39 @@ export async function settleDebtByCounterparty(
       message: activeSummary
         ? `Tidak ditemukan ${dirText} aktif atas nama "${input.counterpartyQuery}". Daftar aktif saat ini: ${activeSummary}.`
         : `Belum ada catatan ${dirText} aktif saat ini, Bos.`,
+    };
+  }
+
+  // Detect ambiguity when query matches multiple distinct counterparties or both directions
+  const distinctTargets = new Map<
+    string,
+    { counterpartyName: string; direction: DebtDirection; totalRemaining: number }
+  >();
+  for (const d of matched) {
+    const key = `${d.direction}::${normalizeCounterpartyName(d.counterpartyName)}`;
+    const existing = distinctTargets.get(key);
+    if (existing) {
+      existing.totalRemaining += d.remainingAmount;
+    } else {
+      distinctTargets.set(key, {
+        counterpartyName: d.counterpartyName,
+        direction: d.direction,
+        totalRemaining: d.remainingAmount,
+      });
+    }
+  }
+
+  if (distinctTargets.size > 1) {
+    const optionsText = Array.from(distinctTargets.values())
+      .map(
+        (t) =>
+          `${t.counterpartyName} (${t.direction === 'receivable' ? 'Dipinjam Teman' : 'Utangku'} ${formatRupiahSimple(t.totalRemaining)})`
+      )
+      .join(', ');
+    return {
+      ok: false,
+      code: 'AMBIGUOUS_TARGET',
+      message: `Ditemukan beberapa catatan pinjaman yang cocok dengan "${input.counterpartyQuery}": ${optionsText}. Sebutkan nama & jenis (utang/piutang) yang lebih spesifik ya, Bos.`,
     };
   }
 

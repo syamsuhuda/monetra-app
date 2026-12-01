@@ -385,12 +385,20 @@ export async function confirmBalanceAdjustment(params: {
       idempotencyKey,
     });
     const updatedName = recRes.accountName || ch.walletName;
+    const prevBalance =
+      typeof recRes.recordedBalance === 'number'
+        ? recRes.recordedBalance
+        : ch.previousBalance;
     const updatedBalance = recRes.actualBalance ?? ch.targetBalance;
+    const appliedDelta =
+      typeof recRes.delta === 'number'
+        ? recRes.delta
+        : updatedBalance - prevBalance;
     appliedLines.push(
-      `• ${updatedName}: ${formatRupiah(ch.previousBalance)} → ${formatRupiah(updatedBalance)} (${formatSignedDelta(ch.delta)})`
+      `• ${updatedName}: ${formatRupiah(prevBalance)} → ${formatRupiah(updatedBalance)} (${formatSignedDelta(appliedDelta)})`
     );
     appliedHtmlLines.push(
-      `• <b>${escapeHtmlBasic(updatedName)}</b>: ${escapeHtmlBasic(formatRupiah(ch.previousBalance))} → <b>${escapeHtmlBasic(formatRupiah(updatedBalance))}</b> (<code>${escapeHtmlBasic(formatSignedDelta(ch.delta))}</code>)`
+      `• <b>${escapeHtmlBasic(updatedName)}</b>: ${escapeHtmlBasic(formatRupiah(prevBalance))} → <b>${escapeHtmlBasic(formatRupiah(updatedBalance))}</b> (<code>${escapeHtmlBasic(formatSignedDelta(appliedDelta))}</code>)`
     );
   }
 

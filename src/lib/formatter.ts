@@ -48,7 +48,8 @@ export function formatDateWIB(
 }
 
 /**
- * Computes UTC ISO boundaries for 'today' or 'month' in Asia/Jakarta (UTC+7).
+ * Computes half-open UTC ISO boundaries [startIso, endIso) for 'today' or 'month'
+ * in Asia/Jakarta (UTC+7), matching getWibDayRange/getWibMonthRange & get_period_summary (< p_end_ts).
  */
 export function getWibPeriodRange(
   period: 'today' | 'month',
@@ -62,9 +63,13 @@ export function getWibPeriodRange(
   const day = period === 'month' ? 1 : wibNow.getUTCDate();
 
   const startUtcMs = Date.UTC(year, month, day, 0, 0, 0, 0) - WIB_OFFSET_MS;
+  const endExclusiveUtcMs =
+    period === 'month'
+      ? Date.UTC(year, month + 1, 1, 0, 0, 0, 0) - WIB_OFFSET_MS
+      : Date.UTC(year, month, day + 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
 
   return {
     startIso: new Date(startUtcMs).toISOString(),
-    endIso: now.toISOString(),
+    endIso: new Date(endExclusiveUtcMs).toISOString(),
   };
 }

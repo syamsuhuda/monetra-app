@@ -432,7 +432,7 @@ async function handleWaReceiptImage(params: {
   caption?: string;
   externalId: string;
   timeZone: string;
-}): Promise<{ duplicate: boolean; reply: string | null }> {
+}): Promise<{ duplicate: boolean; reply: string | null; transientUnavailable?: boolean }> {
   const {
     env,
     user,
@@ -469,6 +469,7 @@ async function handleWaReceiptImage(params: {
     return {
       duplicate: false,
       reply: formatReplyForWhatsApp(analysis.userMessage),
+      ...(analysis.isTransientUnavailable ? { transientUnavailable: true } : {}),
     };
   }
 
@@ -489,7 +490,7 @@ async function handleWaReceiptImage(params: {
     categories,
   });
 
-  const items: PendingReceiptItem[] = ocr.items.slice(0, 8).map((it) => {
+  const items: PendingReceiptItem[] = ocr.items.slice(0, 20).map((it) => {
     const qty = it.qty || 1;
     const unitPrice =
       it.unit_price && it.unit_price > 0
@@ -507,6 +508,7 @@ async function handleWaReceiptImage(params: {
   const extraVal = subtotalVal ? ocr.total_amount - subtotalVal : 0;
 
   let splitResult = null;
+  let splitClarificationNote = '';
   let initialStatus: PendingReceiptRecord['status'] = 'pending';
   if (caption && hasSplitCaptionIntent(caption)) {
     const mapped = await mapSplitInstructions(
@@ -516,21 +518,27 @@ async function handleWaReceiptImage(params: {
       caption
     );
     if (mapped.ok) {
-      splitResult = calculateSplitBill({
-        merchant: ocr.merchant.trim() || 'Struk Belanja',
-        items: items.map((it) => ({
-          name: it.name,
-          qty: it.qty,
-          unit_price:
-            it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
-          subtotal: it.subtotal,
-        })),
-        grand_total: ocr.total_amount,
-        mode: mapped.mapping.mode,
-        equal_count: mapped.mapping.equal_count,
-        people: mapped.mapping.people,
-      });
-      initialStatus = 'split_ready';
+      try {
+        splitResult = calculateSplitBill({
+          merchant: ocr.merchant.trim() || 'Struk Belanja',
+          items: items.map((it) => ({
+            name: it.name,
+            qty: it.qty,
+            unit_price:
+              it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
+            subtotal: it.subtotal,
+          })),
+          grand_total: ocr.total_amount,
+          mode: mapped.mapping.mode,
+          equal_count: mapped.mapping.equal_count,
+          people: mapped.mapping.people,
+        });
+        initialStatus = 'split_ready';
+      } catch (splitErr) {
+        splitClarificationNote =
+          splitErr instanceof Error ? `\n\n⚠️ ${splitErr.message}` : '';
+        initialStatus = 'awaiting_split';
+      }
     }
   }
 
@@ -593,6 +601,7 @@ async function handleWaReceiptImage(params: {
   const fullReply = [
     formattedPreview,
     ...warningLines,
+    ...(splitClarificationNote ? [splitClarificationNote.trim()] : []),
     '',
     WA_TEXT_CONFIRM_PROMPT,
   ].join('\n');
@@ -713,15 +722,22 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
       namespacedId.length <= 128
         ? namespacedId
         : `wa_gw_${(await computeSha256Hex(namespacedId)).slice(0, 122)}`;
-    const requestHash = await computeSha256Hex(namespacedId);
+    const requestHash = await computeSha256Hex(
+      JSON.stringify({
+        id: namespacedId,
+        type: payload.type,
+        text: payload.text ?? null,
+      })
+    );
     const timeZone = c.env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
 
     const idemRes = await executeIdempotent({
       supabase,
       userId: user.id,
-      key: namespacedId,
+      key: dbExternalId,
       endpoint: 'POST /api/v1/webhooks/wa-gateway',
       requestHash,
+      staleSeconds: 120,
       execute: async () => {
         if (payload.type === 'image') {
           const ocrRes = await handleWaReceiptImage({
@@ -739,6 +755,19 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
             return {
               status: 200,
               body: { ok: true, ignored: false, duplicate: true, reply: null },
+            };
+          }
+
+          if (ocrRes.transientUnavailable) {
+            return {
+              status: 503,
+              body: {
+                ok: false,
+                ignored: false,
+                duplicate: false,
+                retryable: true,
+                reply: ocrRes.reply,
+              },
             };
           }
 
@@ -835,6 +864,19 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
           replyText = `${replyText}\n\n${WA_TEXT_CONFIRM_PROMPT}`;
         }
 
+        if (result.aiUnavailable) {
+          return {
+            status: 503,
+            body: {
+              ok: false,
+              ignored: false,
+              duplicate: false,
+              retryable: true,
+              reply: replyText,
+            },
+          };
+        }
+
         return {
           status: 200,
           body: {
@@ -855,6 +897,8 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
       );
     }
 
+    const outStatus =
+      idemRes.status === 409 ? 409 : idemRes.status === 503 ? 503 : 200;
     return jsonNoStore(
       c,
       (idemRes.body as Record<string, unknown>) ?? {
@@ -863,7 +907,7 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
         duplicate: false,
         reply: null,
       },
-      idemRes.status === 409 ? 409 : 200
+      outStatus
     );
   } catch (err) {
     const safeCode = err instanceof Error ? err.name : 'Error';

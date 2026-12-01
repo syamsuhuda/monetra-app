@@ -70,7 +70,8 @@ export function formatReconcileReply(result: ReconcileBalanceRpcResult): string 
 
 export function formatTransferReply(
   result: TransferRpcResult,
-  timeZone: string
+  timeZone: string,
+  occurredAt: Date = new Date()
 ): string {
   const lines = [
     '🔄 *Transfer Antar-Dompet Berhasil*',
@@ -85,7 +86,7 @@ export function formatTransferReply(
 
   lines.push(
     `• Total Uang di Dompet: *${formatRupiah(result.total_balance ?? 0)}*`,
-    `• Waktu: ${formatDateTimeWIB(new Date(), timeZone)}`
+    `• Waktu: ${formatDateTimeWIB(occurredAt, timeZone)}`
   );
 
   return lines.join('\n');

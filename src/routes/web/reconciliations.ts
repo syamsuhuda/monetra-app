@@ -1,9 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  InsufficientBalanceError,
   NegativeTargetBalanceError,
   WalletArchivedError,
+  toInsufficientBalanceHttpPayload,
 } from '../../lib/insufficientBalance';
+import { validateIdempotencyKeyHeader } from '../../services/idempotencyService';
 import {
   executeAccountReconciliation,
   getLedgerHealthAndAuditQueue,
@@ -80,7 +83,11 @@ webReconciliationRoutes.post('/reconciliations', async (c) => {
   if (!resolvedCtx.ok) return resolvedCtx.response;
   const { supabase, user } = resolvedCtx.ctx;
 
-  const headerIdempKey = c.req.header('Idempotency-Key')?.trim() || null;
+  const headerCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!headerCheck.valid) {
+    return c.json({ error: headerCheck.error, code: 'INVALID_IDEMPOTENCY_KEY' }, 400);
+  }
+  const headerIdempKey = headerCheck.key;
 
   try {
     const result = await executeAccountReconciliation(supabase, user.id, {
@@ -89,6 +96,9 @@ webReconciliationRoutes.post('/reconciliations', async (c) => {
     });
     return c.json(result, 200);
   } catch (err) {
+    if (err instanceof InsufficientBalanceError) {
+      return c.json(toInsufficientBalanceHttpPayload(err), 422);
+    }
     if (err instanceof NegativeTargetBalanceError || err instanceof WalletArchivedError) {
       return c.json({ error: err.message, code: err.code }, 400);
     }
@@ -96,8 +106,19 @@ webReconciliationRoutes.post('/reconciliations', async (c) => {
     if (msg === 'WALLET_NOT_FOUND') {
       return c.json({ error: 'Dompet tidak ditemukan atau sudah diarsipkan.' }, 404);
     }
-    if (/Nominal saldo|INVALID_|ACCOUNT_ID_REQUIRED/i.test(msg)) {
-      return c.json({ error: msg }, 400);
+    if (/IDEMPOTENCY_KEY_CONFLICT/i.test(msg)) {
+      return c.json(
+        { error: 'Kunci permintaan sudah dipakai untuk rekonsiliasi berbeda.', code: 'IDEMPOTENCY_KEY_CONFLICT' },
+        409
+      );
+    }
+    if (
+      msg === 'ACCOUNT_ID_REQUIRED' ||
+      msg === 'INVALID_ACTUAL_BALANCE' ||
+      msg === 'INVALID_RESOLUTION_TYPE' ||
+      /^Nominal saldo/i.test(msg)
+    ) {
+      return c.json({ error: /^Nominal saldo/i.test(msg) ? msg : 'Input rekonsiliasi tidak valid.' }, 400);
     }
     console.error('[reconciliations] POST /reconciliations failed:', err);
     return c.json(
@@ -190,6 +211,9 @@ webReconciliationRoutes.post('/audit/ledger-health/repair', async (c) => {
     );
     return c.json(repaired, 200);
   } catch (err) {
+    if (err instanceof InsufficientBalanceError) {
+      return c.json(toInsufficientBalanceHttpPayload(err), 422);
+    }
     if (err instanceof NegativeTargetBalanceError || err instanceof WalletArchivedError) {
       return c.json({ error: err.message, code: err.code }, 400);
     }

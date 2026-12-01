@@ -9,7 +9,7 @@ type ToolExecutionOutcome = Awaited<ReturnType<typeof executeAgentTool>>;
 export const OPENAI_FALLBACK_CHAT_TIMEOUT_MS = 15_000;
 export const OPENAI_FALLBACK_VISION_TIMEOUT_MS = 18_000;
 export const OPENAI_FALLBACK_VISION_MAX_TOKENS = 4096;
-export const OPENAI_FALLBACK_MAX_TOOL_ITERATIONS = 4;
+export const OPENAI_FALLBACK_MAX_TOOL_ITERATIONS = 3;
 
 export const OPENAI_FALLBACK_VISION_STRICT_SYSTEM_PREFIX =
   'You are a strict receipt OCR JSON extractor. Output ONLY one valid raw JSON object matching the requested schema. No analysis, no explanation, no markdown prose.';
@@ -353,6 +353,15 @@ function extractMessageTextContent(content: unknown): string {
   return '';
 }
 
+function sanitizeFallbackLogBody(raw: string): string {
+  return raw
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
+    .replace(/([?&](?:key|token|apikey|secret)=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(0, 300);
+}
+
 function convertGeminiContentsToOpenAiMessages(
   systemInstructionText: string,
   contents: Array<{ role: string; parts: AiMessagePart[] }>
@@ -361,16 +370,73 @@ function convertGeminiContentsToOpenAiMessages(
     { role: 'system', content: systemInstructionText },
   ];
 
+  let syntheticCallCounter = 0;
+  const pendingCallIdsByName = new Map<string, string[]>();
+
   for (const turn of contents) {
+    const fcParts = turn.parts.filter(
+      (p): p is { functionCall: { name: string; args?: Record<string, unknown> } } =>
+        Boolean(p && typeof p === 'object' && 'functionCall' in p)
+    );
+    const frParts = turn.parts.filter(
+      (p): p is { functionResponse: { name: string; response?: { result?: unknown } } } =>
+        Boolean(p && typeof p === 'object' && 'functionResponse' in p)
+    );
     const text = turn.parts
       .map((p) =>
-        p && typeof p === 'object' && 'text' in p && typeof (p as { text?: unknown }).text === 'string'
+        p &&
+        typeof p === 'object' &&
+        'text' in p &&
+        !(p as { thought?: boolean }).thought &&
+        typeof (p as { text?: unknown }).text === 'string'
           ? (p as { text: string }).text
           : ''
       )
       .filter(Boolean)
       .join('\n')
       .trim();
+
+    if (fcParts.length > 0) {
+      const openAiCalls: OpenAiToolCall[] = fcParts.map((fc) => {
+        syntheticCallCounter += 1;
+        const callId = `gemini_fc_${syntheticCallCounter}_${fc.functionCall.name}`;
+        const queue = pendingCallIdsByName.get(fc.functionCall.name) ?? [];
+        queue.push(callId);
+        pendingCallIdsByName.set(fc.functionCall.name, queue);
+        return {
+          id: callId,
+          type: 'function',
+          function: {
+            name: fc.functionCall.name,
+            arguments: JSON.stringify(fc.functionCall.args ?? {}),
+          },
+        };
+      });
+      messages.push({
+        role: 'assistant',
+        content: text || null,
+        tool_calls: openAiCalls,
+      });
+      continue;
+    }
+
+    if (frParts.length > 0) {
+      for (const fr of frParts) {
+        const queue = pendingCallIdsByName.get(fr.functionResponse.name);
+        const callId =
+          queue && queue.length > 0
+            ? queue.shift()!
+            : `gemini_fr_${++syntheticCallCounter}_${fr.functionResponse.name}`;
+        messages.push({
+          role: 'tool',
+          tool_call_id: callId,
+          content: JSON.stringify(
+            fr.functionResponse.response?.result ?? fr.functionResponse.response ?? {}
+          ),
+        });
+      }
+      continue;
+    }
 
     if (!text) continue;
     messages.push({
@@ -406,6 +472,7 @@ export type OpenAiCompatibleChatResult =
       shortCircuit?: NonNullable<ToolExecutionOutcome['shortCircuit']>;
       toolCalls: string[];
       mutatingToolCalls?: string[];
+      toolPayloads?: unknown[];
       providerName: string;
       model: string;
     }
@@ -423,8 +490,11 @@ export async function runOpenAiCompatibleChat(params: {
   contents: Array<{ role: string; parts: AiMessagePart[] }>;
   executeTool: (
     fnName: string,
-    fnArgs: Record<string, unknown>
+    fnArgs: Record<string, unknown>,
+    isLastIteration?: boolean
   ) => Promise<ToolExecutionOutcome>;
+  didMutateTool?: (fnName: string, outcome: ToolExecutionOutcome) => boolean;
+  onMutation?: () => Promise<string | void>;
   tools?: OpenAiFunctionTool[];
   maxIterations?: number;
   timeoutMs?: number;
@@ -434,6 +504,8 @@ export async function runOpenAiCompatibleChat(params: {
     systemInstructionText,
     contents,
     executeTool,
+    didMutateTool,
+    onMutation,
     tools = convertGeminiToolsToOpenAi(AI_AGENT_TOOLS),
     maxIterations = OPENAI_FALLBACK_MAX_TOOL_ITERATIONS,
     timeoutMs = OPENAI_FALLBACK_CHAT_TIMEOUT_MS,
@@ -452,6 +524,7 @@ export async function runOpenAiCompatibleChat(params: {
   );
   const executedTools: string[] = [];
   const mutatingTools: string[] = [];
+  const toolPayloads: unknown[] = [];
   let useOpenRouterReasoningParam = config.isOpenRouter;
 
   for (let iter = 0; iter < maxIterations; iter++) {
@@ -538,7 +611,7 @@ export async function runOpenAiCompatibleChat(params: {
         model: config.model,
         status,
         elapsedMs: Date.now() - startMs,
-        bodySnippet: lastErrorBody.slice(0, 500),
+        bodySnippet: sanitizeFallbackLogBody(lastErrorBody),
       });
       return {
         ok: false,
@@ -606,6 +679,11 @@ export async function runOpenAiCompatibleChat(params: {
         tool_calls: toolCalls,
       });
 
+      let pendingShortCircuit:
+        | NonNullable<ToolExecutionOutcome['shortCircuit']>
+        | undefined;
+      const isLastIter = iter === maxIterations - 1;
+
       for (const tc of toolCalls) {
         const fnName = tc.function.name;
         const rawArgs = tc.function.arguments ?? '{}';
@@ -637,33 +715,50 @@ export async function runOpenAiCompatibleChat(params: {
         }
 
         executedTools.push(fnName);
-        const toolOutcome = await executeTool(fnName, parsedArgs);
-        if (toolOutcome.mutated) {
+        const toolOutcome = await executeTool(fnName, parsedArgs, isLastIter);
+        if (toolOutcome.responsePayload !== undefined) {
+          toolPayloads.push(toolOutcome.responsePayload);
+        }
+        const mutated = didMutateTool
+          ? didMutateTool(fnName, toolOutcome)
+          : Boolean(toolOutcome.mutated);
+        if (mutated) {
           mutatingTools.push(fnName);
+          if (onMutation) {
+            const refreshedSystemPrompt = await onMutation();
+            if (typeof refreshedSystemPrompt === 'string' && messages[0]?.role === 'system') {
+              messages[0] = { role: 'system', content: refreshedSystemPrompt };
+            }
+          }
         }
 
-        if (toolOutcome.shortCircuit) {
-          console.log('[ai-fallback] succeeded', {
-            stage: 'chat',
-            provider: config.providerName,
-            model: config.model,
-            elapsedMs: Date.now() - startMs,
-          });
-          return {
-            ok: true,
-            shortCircuit: toolOutcome.shortCircuit,
-            toolCalls: executedTools,
-            mutatingToolCalls: mutatingTools,
-            providerName: config.providerName,
-            model: config.model,
-          };
+        if (toolOutcome.shortCircuit && (!pendingShortCircuit || mutated)) {
+          pendingShortCircuit = toolOutcome.shortCircuit;
         }
 
         messages.push({
           role: 'tool',
           tool_call_id: tc.id || `call_${iter}_${fnName}`,
-          content: JSON.stringify(toolOutcome.responsePayload),
+          content: JSON.stringify(toolOutcome.responsePayload ?? {}),
         });
+      }
+
+      if (pendingShortCircuit) {
+        console.log('[ai-fallback] succeeded', {
+          stage: 'chat',
+          provider: config.providerName,
+          model: config.model,
+          elapsedMs: Date.now() - startMs,
+        });
+        return {
+          ok: true,
+          shortCircuit: pendingShortCircuit,
+          toolCalls: executedTools,
+          mutatingToolCalls: mutatingTools,
+          toolPayloads,
+          providerName: config.providerName,
+          model: config.model,
+        };
       }
 
       continue;
@@ -686,6 +781,7 @@ export async function runOpenAiCompatibleChat(params: {
       replyText: cleanedText,
       toolCalls: executedTools,
       mutatingToolCalls: mutatingTools,
+      toolPayloads,
       providerName: config.providerName,
       model: config.model,
     };
