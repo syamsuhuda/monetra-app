@@ -391,7 +391,7 @@ export async function buildFinancialReportSnapshot(
       supabase
         .from('debts')
         .select(
-          'id, direction, counterparty_name, total_amount, paid_amount, due_date, note, status, affects_wallet, created_at'
+          'id, direction, counterparty_name, total_amount, paid_amount, due_date, note, status, affects_wallet, source_wallet_id, created_at'
         )
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
@@ -650,6 +650,41 @@ export async function buildFinancialReportSnapshot(
   if (bounds.scope === 'all' && transactions.length > 0) {
     periodStartWib = transactions[0].dateWib || periodStartWib;
     periodEndWib = transactions[transactions.length - 1].dateWib || periodEndWib;
+  }
+
+  // Fold wallet-affecting debt principals and debt payments into periodNetMutation
+  // so export wallet mutations match compute_wallet_ledger_net (initial + netMutation = currentBalance).
+  const debtDirectionById = new Map<string, 'payable' | 'receivable'>();
+  const startMs = bounds.startIso ? Date.parse(bounds.startIso) : Number.NaN;
+  const endMs = bounds.endExclusiveIso ? Date.parse(bounds.endExclusiveIso) : Number.NaN;
+  const hasPeriodWindow = Number.isFinite(startMs) && Number.isFinite(endMs);
+
+  for (const d of debtsRes.data) {
+    const id = String(d.id);
+    const direction: 'payable' | 'receivable' =
+      String(d.direction) === 'payable' ? 'payable' : 'receivable';
+    debtDirectionById.set(id, direction);
+
+    if (Boolean(d.affects_wallet) && d.source_wallet_id) {
+      const createdMs = d.created_at ? Date.parse(String(d.created_at)) : Number.NaN;
+      const inPeriod =
+        !hasPeriodWindow ||
+        (Number.isFinite(createdMs) && createdMs >= startMs && createdMs < endMs);
+      if (inPeriod) {
+        const principal = Math.abs(Number(d.total_amount ?? 0));
+        addWalletMutation(
+          String(d.source_wallet_id),
+          direction === 'payable' ? principal : -principal
+        );
+      }
+    }
+  }
+
+  for (const p of debtPaymentsRes.data) {
+    if (!p.wallet_id) continue;
+    const amt = Math.abs(Number(p.amount ?? 0));
+    const dir = debtDirectionById.get(String(p.debt_id ?? '')) ?? 'receivable';
+    addWalletMutation(String(p.wallet_id), dir === 'payable' ? -amt : amt);
   }
 
   // Build wallets array (active first, archived second)

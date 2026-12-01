@@ -261,14 +261,29 @@ describe('3-Step Email OTP Flow (Request -> Verify -> Confirm)', () => {
           }),
         }),
         update: (patch: { attempts?: number; verified_at?: string }) => ({
-          eq: async () => {
+          eq: (_col?: string, _val?: unknown) => {
             if (typeof patch.attempts === 'number') {
-              currentAttempts = patch.attempts;
+              return {
+                eq: (_col2?: string, expectedAttempts?: number) => ({
+                  select: () => ({
+                    maybeSingle: async () => {
+                      if (
+                        typeof expectedAttempts === 'number' &&
+                        expectedAttempts !== currentAttempts
+                      ) {
+                        return { data: null, error: null };
+                      }
+                      currentAttempts = patch.attempts!;
+                      return { data: { id: 'otp-active' }, error: null };
+                    },
+                  }),
+                }),
+              };
             }
             if (patch.verified_at) {
               verifiedAt = patch.verified_at;
             }
-            return { error: null };
+            return Promise.resolve({ error: null });
           },
         }),
       })),
@@ -634,15 +649,51 @@ describe('Security Status & 2-Stage Change Recovery Email', () => {
             update: (patch: { consumed_at?: string; attempts?: number }) => ({
               eq: (_col: string, val?: string) => {
                 if (val === 'otp-old-1' && patch.consumed_at) {
-                  oldConsumedAt = patch.consumed_at;
-                  return Promise.resolve({ error: null });
+                  return {
+                    is: () => ({
+                      select: () => ({
+                        maybeSingle: async () => {
+                          if (oldConsumedAt !== null) return { data: null, error: null };
+                          oldConsumedAt = patch.consumed_at!;
+                          return { data: { id: 'otp-old-1' }, error: null };
+                        },
+                      }),
+                    }),
+                  };
                 }
                 if (val === 'otp-new-1') {
                   if (patch.consumed_at && newOtpRecord) {
-                    newOtpRecord.consumed_at = patch.consumed_at;
+                    return {
+                      is: () => ({
+                        select: () => ({
+                          maybeSingle: async () => {
+                            if (newOtpRecord?.consumed_at !== null) {
+                              return { data: null, error: null };
+                            }
+                            newOtpRecord.consumed_at = patch.consumed_at!;
+                            return { data: { id: 'otp-new-1' }, error: null };
+                          },
+                        }),
+                      }),
+                    };
                   }
                   if (typeof patch.attempts === 'number' && newOtpRecord) {
-                    newOtpRecord.attempts = patch.attempts;
+                    return {
+                      eq: (_col2?: string, expectedAttempts?: number) => ({
+                        select: () => ({
+                          maybeSingle: async () => {
+                            if (
+                              typeof expectedAttempts === 'number' &&
+                              expectedAttempts !== newOtpRecord!.attempts
+                            ) {
+                              return { data: null, error: null };
+                            }
+                            newOtpRecord!.attempts = patch.attempts!;
+                            return { data: { id: 'otp-new-1' }, error: null };
+                          },
+                        }),
+                      }),
+                    };
                   }
                   return Promise.resolve({ error: null });
                 }

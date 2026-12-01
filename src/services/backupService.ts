@@ -639,6 +639,27 @@ export async function fetchCurrentBackupCounts(
       .eq('user_id', userId),
   ]);
 
+  const failedQuery = [
+    ['wallets', walletsRes.error],
+    ['categories', categoriesRes.error],
+    ['users', userRes.error],
+    ['savings_goals', goalsRes.error],
+    ['category_budgets', budgetsRes.error],
+    ['receivables', receivablesRes.error],
+    ['debts', debtsRes.error],
+    ['transactions', txRes.error],
+    ['debt_payments', debtPaymentsRes.error],
+    ['wallet_reconciliations', reconsRes.error],
+  ].find(([, err]) => Boolean(err));
+
+  if (failedQuery) {
+    const [tableName, err] = failedQuery as [string, { code?: string; message?: string }];
+    console.error(`[backup] fetchCurrentBackupCounts failed on ${tableName}:`, err);
+    throw new Error(
+      `Gagal membaca ringkasan data saat ini (${tableName}: ${err?.code ?? 'DB_ERROR'}).`
+    );
+  }
+
   const paymentAccountsRaw = userRes.data?.payment_accounts;
   const paymentAccountsCount = Array.isArray(paymentAccountsRaw)
     ? paymentAccountsRaw.length

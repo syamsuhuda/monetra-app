@@ -623,7 +623,8 @@ export function HistoryTab({
         <>
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-4 pb-24 pt-4">
-        {/* Active Summary Card */}
+        {/* Active Summary Card (hidden on initial load error to avoid false Rp0) */}
+        {!(errorMsg && transactions.length === 0 && summary.count === 0) && (
         <div className="mb-4 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -663,6 +664,7 @@ export function HistoryTab({
             </div>
           </div>
         </div>
+        )}
 
         {/* Error State */}
         {errorMsg && (
@@ -691,7 +693,7 @@ export function HistoryTab({
               />
             ))}
           </div>
-        ) : transactions.length === 0 ? (
+        ) : transactions.length === 0 && !errorMsg ? (
           <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-6 text-center shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
               <ReceiptText className="h-6 w-6" aria-hidden="true" />

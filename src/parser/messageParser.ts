@@ -1358,6 +1358,7 @@ const BALANCE_STOPWORDS = new Set([
   'seharusnya',
   'kok',
   'bukannya',
+  'kan',
   'memang',
   'emang',
   'rp',
@@ -1447,7 +1448,7 @@ export function parseNaturalBalanceQuery(
       /(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?(?=$|[\s?!.,])/i
     );
     if (amountMatch) {
-      const claimedAmount = convertIndonesianAmount(amountMatch[1], amountMatch[2]);
+      const claimedAmount = convertIndonesianAmount(amountMatch[1], amountMatch[2], true);
       if (claimedAmount !== null && claimedAmount >= 0) {
         const withoutAmount = trimmed.replace(amountMatch[0], ' ');
         const walletQuery = extractWalletQueryFromBalanceText(withoutAmount);

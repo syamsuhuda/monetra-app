@@ -93,7 +93,7 @@ function triggerFileDownload(content: string, fileName: string): void {
     link.click();
     document.body.removeChild(link);
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
   }
 }
 

@@ -120,6 +120,10 @@ export function QuickEditTransactionSheet({
       setFormError("Pilih dompet terlebih dahulu.");
       return;
     }
+    if (!dateYmd) {
+      setFormError("Tanggal transaksi wajib diisi.");
+      return;
+    }
 
     const isTransfer = txType === "transfer";
     const transactionDate = preserveWibTimeIso(txMeta.transactionDate, dateYmd);

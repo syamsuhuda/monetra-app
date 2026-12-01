@@ -25,6 +25,8 @@ const POSITIVE_MUTATION_CLAIM_REGEX = new RegExp(
     `\\b(?:tercatat|tersimpan|terhapus|terpotong|terupdate|terbayar|terlunasi|tertransfer|terkoreksi|terbatalkan)\\b`,
     `\\b(?:sudah|udah|telah)\\s+(?:masuk|lunas|berubah|bertambah|berkurang)\\b`,
     `\\b(?:saldo|budget|anggaran|transaksi|utang|hutang|piutang)\\s+(?:[a-z0-9._-]+\\s+){0,3}(?:berhasil\\s+|sudah\\s+|udah\\s+|telah\\s+)?(?:diperbarui|disesuaikan|diubah|dicatat|dihapus|dibatalkan|dilunasi|ditransfer|dipotong|ditambahkan|dikurangi|lunas)\\b`,
+    `\\b(?:siap|oke|ok|beres|done)[,!\\s]+(?:(?:bos|kak)[,!\\s]+)?(?:saya\\s+|aku\\s+|monetra\\s+)?(?:sudah\\s+|udah\\s+)?(?:catat|simpan|hapus|ubah|lunasi|transfer|potong)\\b`,
+    `\\b(?:beres|done)[,!\\s]+(?:utang|hutang|piutang)\\s+\\S+\\s+lunas\\b`,
   ].join('|'),
   'gi'
 );
@@ -32,36 +34,80 @@ const POSITIVE_MUTATION_CLAIM_REGEX = new RegExp(
 const LOCAL_NEGATION_BEFORE_CLAIM_REGEX =
   /(?:^|[\n.!?;,])\s*(?:[^.!?;,\n]{0,45})?\b(?:belum|tidak|gagal|tak|bukan|jangan|dilarang|tanpa|tidak\s+ada|belum\s+ada|tidak\s+jadi|batal)\b(?:\s+\w+){0,5}\s*$/i;
 
+const CONTRASTIVE_CONJUNCTION_REGEX =
+  /\b(?:tapi|tetapi|namun|jadi|sehingga|malah|melainkan)\b/gi;
+
 const QUESTION_OR_OFFER_BEFORE_CLAIM_REGEX =
   /(?:apakah|mau|ingin|perlu|boleh|kalau|jika|bila|sebelum|akan|nanti|untuk)\s+(?:\w+\s+){0,5}$/i;
 
+const READONLY_OR_DUPLICATE_TERCATAT_PREFIX_REGEX =
+  /\b(?:baru\s+saja|saat\s+ini|sebelumnya|yang|pengeluaran|pemasukan|total|saldo\s+[a-z0-9._-]+(?:\s+saat\s+ini)?)\s*$/i;
+
+const REJECTION_DIBATALKAN_SUFFIX_REGEX =
+  /^\s*(?:karena|—|-|:)\s*(?:saldo|dompet|nominal|akan\s+membuat)/i;
+
 /**
  * Per-match anti-action-hallucination detector.
- * Checks local negation/question context strictly before EACH positive mutation claim
- * (eliminating global negation bypasses such as "Transaksi lama tidak dihapus, tapi transaksi baru sudah dicatat").
+ * Strips inline Markdown emphasis before matching (defeating "**dicatat**" splits),
+ * checks local negation strictly after contrastive conjunctions ("tapi"/"jadi"),
+ * restricts question context to the same sentence, and permits read-only/duplicate/rejection phrasing.
  */
 export function detectHallucinatedMutationClaim(replyText: string): boolean {
   if (!replyText || !replyText.trim()) return false;
 
+  const normalized = replyText.replace(/\*\*|__|`/g, '');
+
   POSITIVE_MUTATION_CLAIM_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = POSITIVE_MUTATION_CLAIM_REGEX.exec(replyText)) !== null) {
+  while ((match = POSITIVE_MUTATION_CLAIM_REGEX.exec(normalized)) !== null) {
+    const matchedText = match[0];
     if (
-      /\b(?:belum|tidak|gagal|tak|bukan|jangan|tanpa)\b/i.test(match[0])
+      /\b(?:belum|tidak|gagal|tak|bukan|jangan|tanpa)\b/i.test(matchedText)
     ) {
       continue;
     }
     const startIdx = match.index;
-    const matchEnd = startIdx + match[0].length;
-    const prefixWindow = replyText.slice(Math.max(0, startIdx - 50), startIdx);
-    const tailSnippet = replyText.slice(matchEnd, Math.min(replyText.length, matchEnd + 3));
+    const matchEnd = startIdx + matchedText.length;
+    const rawPrefixWindow = normalized.slice(Math.max(0, startIdx - 50), startIdx);
+    const tailSnippet = normalized.slice(matchEnd, Math.min(normalized.length, matchEnd + 50));
 
-    if (LOCAL_NEGATION_BEFORE_CLAIM_REGEX.test(prefixWindow)) {
+    // Permit legitimate read-only reporting or duplicate warnings ("baru saja tercatat", "pengeluaran tercatat", "saat ini tercatat")
+    if (
+      /^(?:tercatat|tersimpan)$/i.test(matchedText) &&
+      READONLY_OR_DUPLICATE_TERCATAT_PREFIX_REGEX.test(rawPrefixWindow)
+    ) {
       continue;
     }
+
+    // Permit rejection phrasing ("Transaksi dibatalkan karena saldo dompet BCA belum cukup")
     if (
-      QUESTION_OR_OFFER_BEFORE_CLAIM_REGEX.test(prefixWindow) &&
-      replyText.slice(startIdx, Math.min(replyText.length, matchEnd + 60)).includes('?')
+      /\bdibatalkan\b/i.test(matchedText) &&
+      REJECTION_DIBATALKAN_SUFFIX_REGEX.test(tailSnippet)
+    ) {
+      continue;
+    }
+
+    // Slice prefix after last contrastive conjunction so "Bukan pakai GoPay tapi sudah dicatat" is NOT negated
+    let localPrefix = rawPrefixWindow;
+    CONTRASTIVE_CONJUNCTION_REGEX.lastIndex = 0;
+    let lastContrastEnd = -1;
+    let cMatch: RegExpExecArray | null;
+    while ((cMatch = CONTRASTIVE_CONJUNCTION_REGEX.exec(rawPrefixWindow)) !== null) {
+      lastContrastEnd = cMatch.index + cMatch[0].length;
+    }
+    if (lastContrastEnd >= 0) {
+      localPrefix = rawPrefixWindow.slice(lastContrastEnd);
+    }
+
+    if (LOCAL_NEGATION_BEFORE_CLAIM_REGEX.test(localPrefix)) {
+      continue;
+    }
+
+    // Check question/offer ONLY within the current sentence (stop at . ! or newline)
+    const sameSentenceTail = normalized.slice(startIdx).split(/[.!\n]/)[0] ?? '';
+    if (
+      QUESTION_OR_OFFER_BEFORE_CLAIM_REGEX.test(localPrefix) &&
+      sameSentenceTail.includes('?')
     ) {
       continue;
     }
@@ -75,31 +121,61 @@ export function detectHallucinatedMutationClaim(replyText: string): boolean {
   return false;
 }
 
+const RUPIAH_DECIMAL_UNIT_REGEX =
+  /\b(?:rp\.?|idr)\s*(\d+(?:[.,]\d{1,2}))\s*(rb|ribu|k|jt|juta|m|miliar|milyar)\b/gi;
+
 const RUPIAH_IN_REPLY_REGEX =
-  /\brp\.?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(rb|ribu|k|jt|juta|m|miliar|milyar|perak)?\b/gi;
+  /\b(?:rp\.?|idr)\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(rb|ribu|k|jt|juta|m|miliar|milyar|perak)?\b/gi;
+
+const NON_RP_UNIT_AMOUNT_REGEX =
+  /(?<![a-z0-9.,])(\d+(?:[.,]\d{1,2})?)\s*(rb|ribu|k|jt|juta|miliar|milyar|perak)\b/gi;
+
+const NON_RP_GROUPED_OR_LARGE_INT_REGEX =
+  /(?<![a-z0-9.,])(\d{1,3}(?:\.\d{3})+|\d{5,})(?![a-z0-9])(?![.,]\d)/g;
+
+function parseUnitMultiplier(unit: string): number {
+  const u = unit.toLowerCase();
+  if (u === 'rb' || u === 'ribu' || u === 'k') return 1_000;
+  if (u === 'jt' || u === 'juta') return 1_000_000;
+  if (u === 'm' || u === 'miliar' || u === 'milyar') return 1_000_000_000;
+  return 1;
+}
+
+function stripDatesAndTimesForGrounding(text: string): string {
+  return text
+    .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[tT ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g, ' ')
+    .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:wib|wita|wit)?\b/gi, ' ');
+}
 
 /**
- * Extracts all explicit Rupiah currency values mentioned in an assistant reply.
+ * Extracts all explicit Rupiah currency values mentioned in an assistant reply,
+ * supporting both comma and dot decimal shorthands (e.g. "Rp1,5jt", "Rp1.5jt", "IDR 50.000").
  */
 export function extractRupiahAmountsFromReply(replyText: string): number[] {
   if (!replyText) return [];
   const results: number[] = [];
-  RUPIAH_IN_REPLY_REGEX.lastIndex = 0;
 
+  // Pass 1: Explicit decimal + multiplier unit ("Rp1.5jt", "Rp2,5rb") so "Rp1.5jt" never parses as 1
+  const masked = replyText.replace(
+    RUPIAH_DECIMAL_UNIT_REGEX,
+    (_full, rawNum: string, rawUnit: string) => {
+      const base = Number.parseFloat(rawNum.replace(',', '.'));
+      const num = Math.round(base * parseUnitMultiplier(rawUnit));
+      if (Number.isFinite(num) && num >= 0) {
+        results.push(num);
+      }
+      return ' ';
+    }
+  );
+
+  // Pass 2: Standard Rp/IDR amounts ("Rp50.000", "Rp 15000", "Rp200rb", "Rp50.000,00")
+  RUPIAH_IN_REPLY_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = RUPIAH_IN_REPLY_REGEX.exec(replyText)) !== null) {
+  while ((match = RUPIAH_IN_REPLY_REGEX.exec(masked)) !== null) {
     const rawInt = match[1];
     const rawDec = match[2];
-    const rawUnit = (match[3] || '').toLowerCase();
-
-    let multiplier = 1;
-    if (rawUnit === 'rb' || rawUnit === 'ribu' || rawUnit === 'k') {
-      multiplier = 1_000;
-    } else if (rawUnit === 'jt' || rawUnit === 'juta') {
-      multiplier = 1_000_000;
-    } else if (rawUnit === 'm' || rawUnit === 'miliar' || rawUnit === 'milyar') {
-      multiplier = 1_000_000_000;
-    }
+    const multiplier = parseUnitMultiplier(match[3] || '');
 
     let num: number;
     if (rawDec && multiplier > 1) {
@@ -114,6 +190,45 @@ export function extractRupiahAmountsFromReply(replyText: string): number[] {
     }
 
     if (Number.isFinite(num) && num >= 0) {
+      results.push(num);
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Extracts BOTH Rp/IDR-prefixed figures AND unprefixed Indonesian monetary figures
+ * (e.g. "50rb", "1,5jt", "200k", "50.000", "125000") so LLMs cannot bypass grounding by dropping "Rp".
+ */
+function extractAllMonetaryAmountsFromReply(replyText: string): number[] {
+  if (!replyText) return [];
+  const results = extractRupiahAmountsFromReply(replyText);
+
+  // Remove already-extracted Rp/IDR spans + dates/times before scanning bare monetary amounts
+  const stripped = stripDatesAndTimesForGrounding(
+    replyText
+      .replace(RUPIAH_DECIMAL_UNIT_REGEX, ' ')
+      .replace(RUPIAH_IN_REPLY_REGEX, ' ')
+  );
+
+  const afterUnits = stripped.replace(
+    NON_RP_UNIT_AMOUNT_REGEX,
+    (_full, rawNum: string, rawUnit: string) => {
+      const base = Number.parseFloat(rawNum.replace(',', '.'));
+      const num = Math.round(base * parseUnitMultiplier(rawUnit));
+      if (Number.isFinite(num) && num > 0) {
+        results.push(num);
+      }
+      return ' ';
+    }
+  );
+
+  NON_RP_GROUPED_OR_LARGE_INT_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = NON_RP_GROUPED_OR_LARGE_INT_REGEX.exec(afterUnits)) !== null) {
+    const num = Number.parseInt(match[1].replace(/\./g, ''), 10);
+    if (Number.isFinite(num) && num >= 1000) {
       results.push(num);
     }
   }
@@ -153,7 +268,7 @@ function collectNumbersRecursively(
 }
 
 const HISTORICAL_OR_AGGREGATE_QUERY_REGEX =
-  /\b(?:total\s+(?:pengeluaran|pemasukan|belanja|jajan|transaksi)|pengeluaran\s+(?:minggu|bulan|hari|kemarin|tahun|kategori|makan|transport|belanja|tagihan)|pemasukan\s+(?:minggu|bulan|hari|kemarin|tahun)|paling\s+boros|terbesar|rekap|ringkasan\s+(?:minggu|bulan|hari)|sisa\s+(?:budget|anggaran)|status\s+(?:budget|anggaran)|budget\s+(?:bulan|makan|transport|belanja|hiburan|kesehatan|tagihan)|riwayat\s+transaksi|berapa\s+(?:habis|keluar|pengeluaran|pemasukan|total\s+jajan|total\s+belanja))\b/i;
+  /\b(?:total\s+(?:pengeluaran|pemasukan|belanja|jajan|transaksi)|(?:pengeluaran|jajan|belanja)\s+(?:minggu|bulan|hari|kemarin|tahun|kategori|makan|transport|belanja|tagihan)|pemasukan\s+(?:minggu|bulan|hari|kemarin|tahun)|(?:minggu|bulan|tahun)\s+(?:ini|lalu|kemarin)\s+(?:habis|keluar|pengeluaran|pemasukan|jajan|belanja)|paling\s+boros|terbesar|rekap|ringkasan\s+(?:minggu|bulan|hari)|sisa\s+(?:budget|anggaran)|status\s+(?:budget|anggaran)|budget\s+(?:bulan|makan|transport|belanja|hiburan|kesehatan|tagihan)|riwayat\s+transaksi|berapa\s+(?:habis|keluar|pengeluaran|pemasukan|total\s+jajan|total\s+belanja))\b/i;
 
 const READ_TOOLS_FOR_AGGREGATE = new Set([
   'query_financial_data',
@@ -212,7 +327,7 @@ export interface GroundingVerificationResult {
 export function verifyNumericGrounding(
   params: GroundingVerificationParams
 ): GroundingVerificationResult {
-  const mentionedRp = extractRupiahAmountsFromReply(params.replyText);
+  const mentionedRp = extractAllMonetaryAmountsFromReply(params.replyText);
   if (mentionedRp.length === 0) {
     return { ok: true };
   }
@@ -315,28 +430,44 @@ export function verifyNumericGrounding(
     HISTORICAL_OR_AGGREGATE_QUERY_REGEX.test(params.userText) &&
     !calledReadTool
   ) {
-    const unverifiedAggregateAmounts = mentionedRp.filter(
-      (amt) => amt > 0 && !isAmountNearAny(amt, dbGrounded)
-    );
-    if (unverifiedAggregateAmounts.length > 0) {
-      return {
-        ok: false,
-        reason: 'UNGROUNDED_AGGREGATE_NO_READ_TOOL',
-        ungroundedAmounts: unverifiedAggregateAmounts,
-      };
-    }
+    // Reject any monetary aggregate claim (including Rp0 or coincidental wallet balance) when no read tool was invoked
+    return {
+      ok: false,
+      reason: 'UNGROUNDED_AGGREGATE_NO_READ_TOOL',
+      ungroundedAmounts: mentionedRp,
+    };
   }
 
-  // 6. Also allow numbers explicitly mentioned by the user (or in replied message + sums) + simple derived differences
+  // 6. Also allow numbers explicitly mentioned by the user (or in replied message + sums) + simple derived differences,
+  // EXCEPT when query_financial_data returned empty (0 rows) and the reply does not negate/refute the user's premise.
   const fullAllowed = new Set<number>(dbGrounded);
-  const userDerived = extractNumericCandidatesFromText(params.userText);
-  for (const n of userDerived.validDerivedAmounts) {
-    fullAllowed.add(Math.abs(Math.round(n)));
-    // Allow difference between user-quoted figure and live wallet/debt figures (for anti-sycophancy corrections like "selisih RpX")
-    for (const b of walletBalances) {
-      fullAllowed.add(Math.abs(b - Math.round(n)));
+  const queryPayloads = params.toolPayloads.filter(
+    (p): p is { is_empty?: boolean; tx_count?: number } =>
+      typeof p === 'object' &&
+      p !== null &&
+      ('is_empty' in p || 'tx_count' in p)
+  );
+  const allQueriesReturnedEmpty =
+    params.executedTools.includes('query_financial_data') &&
+    queryPayloads.length > 0 &&
+    queryPayloads.every((p) => p.is_empty === true || p.tx_count === 0);
+  const replyRefutesEmptyClaim =
+    /\b(?:belum\s+ada|tidak\s+ada|kosong|0\s+transaksi|tidak\s+ditemukan|bukan)\b/i.test(
+      params.replyText
+    );
+  const allowUserMentionedNumbers =
+    !allQueriesReturnedEmpty || replyRefutesEmptyClaim;
+
+  if (allowUserMentionedNumbers) {
+    const userDerived = extractNumericCandidatesFromText(params.userText);
+    for (const n of userDerived.validDerivedAmounts) {
+      fullAllowed.add(Math.abs(Math.round(n)));
+      // Allow difference between user-quoted figure and live wallet/debt figures (for anti-sycophancy corrections like "selisih RpX")
+      for (const b of walletBalances) {
+        fullAllowed.add(Math.abs(b - Math.round(n)));
+      }
+      fullAllowed.add(Math.abs(totalLiquid - Math.round(n)));
     }
-    fullAllowed.add(Math.abs(totalLiquid - Math.round(n)));
   }
   const addReplyTextAmounts = (replyStr: string | null | undefined) => {
     if (!replyStr) return;
@@ -362,7 +493,7 @@ export function verifyNumericGrounding(
   addReplyTextAmounts(params.replyTargetContent);
   addReplyTextAmounts(params.replyTargetPairedContent);
 
-  // Check B: Every Rupiah amount in reply must be grounded
+  // Check B: Every monetary amount in reply must be grounded
   const ungrounded = mentionedRp.filter((amt) => !isAmountNearAny(amt, fullAllowed));
   if (ungrounded.length > 0) {
     return {
@@ -377,7 +508,9 @@ export function verifyNumericGrounding(
 
 function isAmountNearAny(amount: number, allowed: Set<number>): boolean {
   if (allowed.has(amount)) return true;
-  if (allowed.has(amount - 1) || allowed.has(amount + 1)) return true;
+  if (amount > 10 && (allowed.has(amount - 1) || allowed.has(amount + 1))) {
+    return true;
+  }
   return false;
 }
 

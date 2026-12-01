@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   const tokenRegex =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<!\w)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\w))/g;
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<!\w)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\w)|(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -31,7 +31,10 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
           {token.slice(2, -2)}
         </strong>,
       );
-    } else if (token.startsWith("*") && token.endsWith("*")) {
+    } else if (
+      (token.startsWith("*") && token.endsWith("*")) ||
+      (token.startsWith("_") && token.endsWith("_"))
+    ) {
       nodes.push(
         <em key={key} className="italic">
           {token.slice(1, -1)}
@@ -52,7 +55,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 }
 
 export function MarkdownLite({ text }: { text: string }) {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const lines = text.replace(/\r\n/g, "\n").trimEnd().split("\n");
   const blocks: ReactNode[] = [];
   let listItems: string[] = [];
 

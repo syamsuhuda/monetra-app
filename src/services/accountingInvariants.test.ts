@@ -241,6 +241,17 @@ function createAccountingLedgerMock() {
           }),
         };
       }
+      if (table === 'receivables') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }),
+        };
+      }
       throw new Error(`Unexpected table: ${table}`);
     }),
   };
