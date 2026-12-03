@@ -9,7 +9,7 @@ import {
 } from './securityAlertService';
 import { escapeHtml } from './telegramService';
 
-export const WA_WATCHDOG_SERVICE_NAME = 'tanda-wa-gateway';
+export const WA_WATCHDOG_SERVICE_NAME = 'wa-gateway';
 export const WA_WATCHDOG_CRON_EXPRESSION = '*/15 * * * *';
 
 const DEFAULT_FAIL_THRESHOLD = 2;
@@ -305,7 +305,7 @@ export function buildOutageAlertMessages(params: {
   const advice =
     params.classification === 'terminal_auth_down'
       ? 'Sesi WhatsApp terputus/logout. Hapus sesi atau panggil POST /reset-session lalu POST /pair ulang.'
-      : 'Cek VPS via SSH: pm2 status && pm2 logs tanda-wa-gateway --lines 30 --nostream';
+      : 'Cek VPS via SSH: pm2 status && pm2 logs wa-gateway --lines 30 --nostream';
 
   const telegramLines = [
     `${params.isReminder ? '🔁' : '🚨'} <b>${escapeHtml(title)}</b>`,

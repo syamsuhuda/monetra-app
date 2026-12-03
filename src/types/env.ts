@@ -10,7 +10,7 @@ export interface Env {
   META_APP_SECRET?: string;
   ALLOWED_WA_NUMBERS?: string;
 
-  // Self-hosted WA Gateway (Baileys v7 / tanda-wa-gateway)
+  // Self-hosted WA Gateway (Baileys v7 / wa-gateway)
   WA_GATEWAY_WEBHOOK_SECRET?: string;
   ALLOWED_WA_PHONES?: string;
   WA_GATEWAY_HEALTH_URL?: string;

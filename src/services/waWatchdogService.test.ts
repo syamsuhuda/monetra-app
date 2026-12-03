@@ -270,10 +270,10 @@ describe('WA Gateway Health Watchdog (waWatchdogService.ts)', () => {
       dispatchResult: { telegramSent: true, emailSent: true },
     });
     expect(sentTelegramTexts).toHaveLength(1);
-    expect(sentTelegramTexts[0]).toContain('[ALERT] Bot WhatsApp (tanda-wa-gateway) Terputus');
+    expect(sentTelegramTexts[0]).toContain('[ALERT] Bot WhatsApp (wa-gateway) Terputus');
     expect(sentTelegramTexts[0]).toContain('pm2 status');
     expect(sentEmailPayloads[0]?.subject).toBe(
-      '[ALERT] Bot WhatsApp (tanda-wa-gateway) Terputus'
+      '[ALERT] Bot WhatsApp (wa-gateway) Terputus'
     );
 
     // Check 3 (T+30m, within 180m cooldown): still down -> 0 additional alerts
@@ -302,7 +302,7 @@ describe('WA Gateway Health Watchdog (waWatchdogService.ts)', () => {
     });
     expect(sentTelegramTexts).toHaveLength(2);
     expect(sentTelegramTexts[1]).toContain(
-      '[REMINDER] Bot WhatsApp (tanda-wa-gateway) Terputus'
+      '[REMINDER] Bot WhatsApp (wa-gateway) Terputus'
     );
     expect(sentTelegramTexts[1]).toContain('Durasi Down');
     expect(getStoredRow()?.last_alerted_at).toBe('2026-12-01T04:15:00.000Z');
@@ -426,12 +426,12 @@ describe('WA Gateway Health Watchdog (waWatchdogService.ts)', () => {
       dispatchResult: { telegramSent: true, emailSent: true },
     });
     expect(sentTelegramTexts[0]).toContain(
-      '[PULIH] Bot WhatsApp (tanda-wa-gateway) Kembali Online'
+      '[PULIH] Bot WhatsApp (wa-gateway) Kembali Online'
     );
     expect(sentTelegramTexts[0]).toContain('2 jam 15 menit');
     expect(sentTelegramTexts[0]).toContain('121.0 MB');
     expect(sentSubjects[0]).toBe(
-      '[PULIH] Bot WhatsApp (tanda-wa-gateway) Kembali Online'
+      '[PULIH] Bot WhatsApp (wa-gateway) Kembali Online'
     );
     expect(getStoredRow()).toMatchObject({
       status: 'healthy',

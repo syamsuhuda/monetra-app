@@ -1,6 +1,6 @@
 # monetra-app
 
-Aplikasi pencatatan keuangan pribadi yang berjalan di Cloudflare Workers dengan database Supabase (PostgreSQL) dan antarmuka Web PWA (React + Vite). Selain lewat web, transaksi dan cek saldo bisa dilakukan langsung dari WhatsApp (`tanda-wa-gateway` atau Meta Cloud API) maupun Telegram.
+Aplikasi pencatatan keuangan pribadi yang berjalan di Cloudflare Workers dengan database Supabase (PostgreSQL) dan antarmuka Web PWA (React + Vite). Selain lewat web, transaksi dan cek saldo bisa dilakukan langsung dari WhatsApp (`wa-gateway` atau Meta Cloud API) maupun Telegram.
 
 ```
 [Web PWA (React + Vite)] ──┐
@@ -46,7 +46,7 @@ Fitur backup menghasilkan file `.monetra-backup` yang dienkripsi langsung di bro
 
 Akses Web PWA dilindungi PIN dengan mekanisme escalating lockout, session cookie bertanda tangan HMAC, dukungan Passkey/WebAuthn (`@simplewebauthn`), serta reset PIN atau ganti email lewat OTP yang dikirim via Resend. Endpoint webhook WhatsApp dan Telegram memverifikasi secret token, header HMAC (untuk Meta), whitelist pengirim, serta idempotency key agar request duplikat tidak tercatat dua kali.
 
-Untuk keandalan bot WhatsApp eksternal, Cloudflare Cron Trigger menjalankan health watchdog setiap 15 menit (`*/15 * * * *`) untuk mengecek status `tanda-wa-gateway`. Jika gateway putus, sesi logout, atau gagal merespons melewati ambang batas, sistem mengirim alert ke Telegram dan Email (dengan cooldown anti-spam), lalu mengirim kabar pemulihan saat gateway kembali online. Cron terpisah (`0 3 */3 * *`) menjaga Supabase tetap aktif dan membersihkan idempotency key yang sudah kedaluwarsa.
+Untuk keandalan bot WhatsApp eksternal, Cloudflare Cron Trigger menjalankan health watchdog setiap 15 menit (`*/15 * * * *`) untuk mengecek status `wa-gateway`. Jika gateway putus, sesi logout, atau gagal merespons melewati ambang batas, sistem mengirim alert ke Telegram dan Email (dengan cooldown anti-spam), lalu mengirim kabar pemulihan saat gateway kembali online. Cron terpisah (`0 3 */3 * *`) menjaga Supabase tetap aktif dan membersihkan idempotency key yang sudah kedaluwarsa.
 
 ---
 
@@ -59,7 +59,7 @@ Semua route backend di-mount di bawah prefix `/api/v1` oleh Hono (`src/app.ts`).
 | `GET /api/v1/health` | Publik | Cek status worker, timezone, dan timestamp |
 | `/api/v1/auth/*` | Publik / Cookie | Status auth, login PIN, Passkey WebAuthn, OTP reset PIN & ganti email |
 | `/api/v1/web/*` | Session Cookie (`requireWebAuth`) | Endpoint PWA: wallets, transactions, debts, budgets, reconciliations, payment accounts, chat, dashboard, export, backup |
-| `POST /api/v1/webhooks/wa-gateway` | `WA_GATEWAY_WEBHOOK_SECRET` + whitelist nomor | Webhook 2-arah untuk `tanda-wa-gateway` |
+| `POST /api/v1/webhooks/wa-gateway` | `WA_GATEWAY_WEBHOOK_SECRET` + whitelist nomor | Webhook 2-arah untuk `wa-gateway` |
 | `POST /api/v1/webhook/telegram` | `TELEGRAM_WEBHOOK_SECRET` + whitelist ID | Webhook bot Telegram |
 | `GET/POST /api/v1/webhook/whatsapp` | Verify token + `X-Hub-Signature-256` | Webhook Meta WhatsApp Cloud API (opsional) |
 
@@ -125,9 +125,9 @@ Variabel non-rahasia sudah didefinisikan di `[vars]` pada `wrangler.toml`. Untuk
 | `FALLBACK_AI_TEXT_MODEL` | Opsional | Secret / Vars | Nama model teks pada endpoint cadangan |
 | `FALLBACK_AI_VISION_MODEL` | Opsional | Secret / Vars | Nama model vision pada endpoint cadangan |
 | `FALLBACK_AI_PROVIDER_NAME` | Opsional | Secret / Vars | Label provider cadangan di log |
-| `WA_GATEWAY_WEBHOOK_SECRET` | Opsional | Secret | Secret header webhook `tanda-wa-gateway` |
+| `WA_GATEWAY_WEBHOOK_SECRET` | Opsional | Secret | Secret header webhook `wa-gateway` |
 | `ALLOWED_WA_PHONES` | Opsional | Secret / Vars | Whitelist nomor WhatsApp yang diizinkan |
-| `WA_GATEWAY_HEALTH_URL` | Opsional | Secret / Vars | URL health endpoint `tanda-wa-gateway` untuk cron watchdog |
+| `WA_GATEWAY_HEALTH_URL` | Opsional | Secret / Vars | URL health endpoint `wa-gateway` untuk cron watchdog |
 | `WA_WATCHDOG_FAIL_THRESHOLD` | Opsional | Vars | Jumlah kegagalan beruntun sebelum kirim alert |
 | `WA_WATCHDOG_ALERT_COOLDOWN_MINUTES` | Opsional | Vars | Jeda minimal antar-alert gangguan |
 | `WA_WATCHDOG_TIMEOUT_MS` | Opsional | Vars | Timeout HTTP check watchdog dalam milidetik |
