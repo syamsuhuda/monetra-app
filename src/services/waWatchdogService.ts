@@ -10,11 +10,20 @@ import {
 import { escapeHtml } from './telegramService';
 
 export const WA_WATCHDOG_SERVICE_NAME = 'wa-gateway';
+export const SPOTIFY_WATCHDOG_SERVICE_NAME = 'spotify-vps-player';
+export const TANDA_WATCHDOG_SERVICE_NAME = 'tanda-pengingat-dashboard';
 export const WA_WATCHDOG_CRON_EXPRESSION = '*/15 * * * *';
 
 const DEFAULT_FAIL_THRESHOLD = 2;
 const DEFAULT_COOLDOWN_MINUTES = 180;
 const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_SECONDARY_TIMEOUT_MS = 8_000;
+
+export const WATCHDOG_SERVICE_LABELS: Record<string, string> = {
+  [WA_WATCHDOG_SERVICE_NAME]: 'WA Gateway',
+  [SPOTIFY_WATCHDOG_SERVICE_NAME]: 'Spotify VPS Player',
+  [TANDA_WATCHDOG_SERVICE_NAME]: 'Tanda Pengingat Dashboard',
+};
 
 export type ServiceHealthStatus = 'healthy' | 'degraded' | 'down';
 
@@ -76,6 +85,34 @@ export interface WaWatchdogRunResult {
   dispatchResult?: AlertDispatchResult;
 }
 
+export type GenericProbeClassification =
+  | 'healthy'
+  | 'down'
+  | 'offline_scheduled';
+
+export interface ServiceWatchdogRunResult {
+  service: string;
+  skipped: boolean;
+  reason?: string;
+  classification?: GenericProbeClassification;
+  previousStatus?: ServiceHealthStatus;
+  currentStatus?: ServiceHealthStatus;
+  consecutiveFailures?: number;
+  alertSent?: 'outage' | 'reminder' | 'recovery' | null;
+  dispatchResult?: AlertDispatchResult;
+}
+
+export interface EcosystemWatchdogRunResult {
+  waGateway: WaWatchdogRunResult;
+  spotifyVpsPlayer: ServiceWatchdogRunResult;
+  tandaDashboard: ServiceWatchdogRunResult;
+}
+
+export interface WatchdogRunOptions {
+  supabaseOverride?: SupabaseClient | null;
+  now?: Date;
+}
+
 const TERMINAL_STATUS_SET = new Set([
   'waiting_pair',
   'logged_out',
@@ -131,6 +168,94 @@ export function resolveWatchdogConfig(env: Env): {
 function sanitizeGatewayError(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   return sanitizeHeaderField(value, 200);
+}
+
+const INLINE_CREDENTIAL_PATTERNS: RegExp[] = [
+  /(x-api-key\s*[:=]\s*)([^\s,;]+)/gi,
+  /(x-health-token\s*[:=]\s*)([^\s,;]+)/gi,
+  /(authorization\s*[:=]\s*bearer\s+)([^\s,;]+)/gi,
+  /(api[_-]?key\s*[:=]\s*)([^\s,;]+)/gi,
+  /(token\s*[:=]\s*)([^\s,;]+)/gi,
+];
+
+/**
+ * Strips known env secrets and inline credential patterns before logging, storing, or alerting.
+ */
+export function scrubSensitiveValues(
+  raw: string | null | undefined,
+  env: Env
+): string | null {
+  if (!raw) return null;
+  let cleaned = raw;
+
+  const secretCandidates = [
+    env.WA_GATEWAY_API_KEY,
+    env.TANDA_HEALTH_TOKEN,
+    env.WA_GATEWAY_WEBHOOK_SECRET,
+    env.TELEGRAM_BOT_TOKEN,
+    env.RESEND_API_KEY,
+    env.SUPABASE_SERVICE_ROLE_KEY,
+    env.APP_AUTH_SECRET,
+    env.APP_ACCESS_PIN,
+  ];
+
+  for (const candidate of secretCandidates) {
+    const trimmed = candidate?.trim();
+    if (trimmed && trimmed.length >= 4 && cleaned.includes(trimmed)) {
+      cleaned = cleaned.split(trimmed).join('[REDACTED]');
+    }
+  }
+
+  for (const pattern of INLINE_CREDENTIAL_PATTERNS) {
+    cleaned = cleaned.replace(pattern, '$1[REDACTED]');
+  }
+
+  return sanitizeHeaderField(cleaned, 200);
+}
+
+/**
+ * Safely derives the internal `/health/internal` URL from `WA_GATEWAY_INTERNAL_HEALTH_URL`
+ * or by rewriting the path of `WA_GATEWAY_HEALTH_URL`.
+ */
+export function deriveWaGatewayInternalHealthUrl(
+  healthUrl: string | null | undefined,
+  explicitInternalUrl?: string | null
+): string | null {
+  const explicit = explicitInternalUrl?.trim();
+  if (explicit) {
+    try {
+      const parsed = new URL(explicit);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+      }
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  const base = healthUrl?.trim();
+  if (!base) return null;
+
+  try {
+    const parsed = new URL(base);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    if (/\/health\/internal$/i.test(cleanPath)) {
+      parsed.pathname = cleanPath;
+    } else if (/\/health$/i.test(cleanPath)) {
+      parsed.pathname = cleanPath.replace(/\/health$/i, '/health/internal');
+    } else {
+      parsed.pathname = `${cleanPath}/health/internal`;
+    }
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function isTerminalAuthCondition(
@@ -488,38 +613,25 @@ async function probeWaGatewayHealth(
   }
 }
 
-/**
- * Executes one stateless-safe cron cycle of the external WA Gateway Health Watchdog.
- * Completely opt-in: skips silently when `WA_GATEWAY_HEALTH_URL` is unset/empty.
- */
-export async function runWaGatewayWatchdog(
+function resolveSupabaseClient(
   env: Env,
-  options?: {
-    supabaseOverride?: SupabaseClient | null;
-    now?: Date;
-  }
-): Promise<WaWatchdogRunResult> {
-  const cfg = resolveWatchdogConfig(env);
-  if (!cfg.healthUrl) {
-    return { skipped: true, reason: 'WA_GATEWAY_HEALTH_URL not configured' };
-  }
-
-  const now = options?.now ?? new Date();
-  const nowIso = now.toISOString();
-  const nowMs = now.getTime();
-  const cooldownMs = cfg.cooldownMinutes * 60_000;
-
-  let supabase: SupabaseClient | null = null;
+  options?: WatchdogRunOptions
+): SupabaseClient | null {
   if (options?.supabaseOverride !== undefined) {
-    supabase = options.supabaseOverride;
-  } else if (env.SUPABASE_URL?.trim() && env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
-    supabase = createSupabaseAdmin(env);
+    return options.supabaseOverride;
   }
+  if (env.SUPABASE_URL?.trim() && env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+    return createSupabaseAdmin(env);
+  }
+  return null;
+}
 
-  const probe = await probeWaGatewayHealth(cfg.healthUrl, cfg.timeoutMs);
-
-  let prevState: ServiceHealthStateRow = {
-    service_name: WA_WATCHDOG_SERVICE_NAME,
+function makeDefaultHealthyRow(
+  serviceName: string,
+  nowIso: string
+): ServiceHealthStateRow {
+  return {
+    service_name: serviceName,
     status: 'healthy',
     consecutive_failures: 0,
     last_reported_gateway_status: null,
@@ -530,62 +642,441 @@ export async function runWaGatewayWatchdog(
     last_alerted_at: null,
     updated_at: nowIso,
   };
+}
 
-  let stateReadFailed = false;
-
-  if (supabase && typeof supabase.from === 'function') {
-    try {
-      const { data, error } = await supabase
-        .from('service_health_state')
-        .select('*')
-        .eq('service_name', WA_WATCHDOG_SERVICE_NAME)
-        .maybeSingle();
-
-      if (error) {
-        stateReadFailed = true;
-        console.warn(
-          '[watchdog:wa-gateway] Failed reading service_health_state:',
-          error.message ?? error.code ?? 'DB error'
-        );
-      } else if (data) {
-        const row = data as Partial<ServiceHealthStateRow>;
-        prevState = {
-          service_name: WA_WATCHDOG_SERVICE_NAME,
-          status:
-            row.status === 'degraded' || row.status === 'down'
-              ? row.status
-              : 'healthy',
-          consecutive_failures: Math.max(0, Number(row.consecutive_failures ?? 0)),
-          last_reported_gateway_status: row.last_reported_gateway_status ?? null,
-          last_error: row.last_error ?? null,
-          last_memory_mb:
-            row.last_memory_mb !== null && row.last_memory_mb !== undefined
-              ? Number(row.last_memory_mb)
-              : null,
-          down_since: row.down_since ?? null,
-          last_checked_at: row.last_checked_at ?? nowIso,
-          last_alerted_at: row.last_alerted_at ?? null,
-          updated_at: row.updated_at ?? nowIso,
-        };
-      }
-    } catch (err) {
-      stateReadFailed = true;
-      console.warn(
-        '[watchdog:wa-gateway] Failed reading service_health_state:',
-        err instanceof Error ? err.message : 'Unknown error'
-      );
-    }
+async function readServiceHealthState(
+  supabase: SupabaseClient | null,
+  serviceName: string,
+  nowIso: string,
+  env: Env
+): Promise<{ ok: true; row: ServiceHealthStateRow } | { ok: false }> {
+  const defaultRow = makeDefaultHealthyRow(serviceName, nowIso);
+  if (!supabase || typeof supabase.from !== 'function') {
+    return { ok: true, row: defaultRow };
   }
 
-  if (stateReadFailed) {
+  try {
+    const { data, error } = await supabase
+      .from('service_health_state')
+      .select('*')
+      .eq('service_name', serviceName)
+      .maybeSingle();
+
+    if (error) {
+      console.warn(
+        `[watchdog:${serviceName}] Failed reading service_health_state:`,
+        scrubSensitiveValues(error.message ?? error.code ?? 'DB error', env) ?? 'DB error'
+      );
+      return { ok: false };
+    }
+
+    if (!data) {
+      return { ok: true, row: defaultRow };
+    }
+
+    const row = data as Partial<ServiceHealthStateRow>;
     return {
+      ok: true,
+      row: {
+        service_name: serviceName,
+        status:
+          row.status === 'degraded' || row.status === 'down'
+            ? row.status
+            : 'healthy',
+        consecutive_failures: Math.max(0, Number(row.consecutive_failures ?? 0)),
+        last_reported_gateway_status: row.last_reported_gateway_status ?? null,
+        last_error: row.last_error ?? null,
+        last_memory_mb:
+          row.last_memory_mb !== null && row.last_memory_mb !== undefined
+            ? Number(row.last_memory_mb)
+            : null,
+        down_since: row.down_since ?? null,
+        last_checked_at: row.last_checked_at ?? nowIso,
+        last_alerted_at: row.last_alerted_at ?? null,
+        updated_at: row.updated_at ?? nowIso,
+      },
+    };
+  } catch (err) {
+    console.warn(
+      `[watchdog:${serviceName}] Failed reading service_health_state:`,
+      scrubSensitiveValues(err instanceof Error ? err.message : 'Unknown error', env) ??
+        'Unknown error'
+    );
+    return { ok: false };
+  }
+}
+
+async function writeServiceHealthState(
+  supabase: SupabaseClient | null,
+  serviceName: string,
+  nextRow: ServiceHealthStateRow,
+  env: Env
+): Promise<boolean> {
+  if (!supabase || typeof supabase.from !== 'function') {
+    return true;
+  }
+
+  try {
+    const { error } = await supabase
+      .from('service_health_state')
+      .upsert(nextRow, { onConflict: 'service_name' });
+    if (error) {
+      console.warn(
+        `[watchdog:${serviceName}] Failed persisting service_health_state:`,
+        scrubSensitiveValues(error.message ?? error.code ?? 'DB error', env) ?? 'DB error'
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(
+      `[watchdog:${serviceName}] State upsert exception:`,
+      scrubSensitiveValues(err instanceof Error ? err.message : 'Unknown error', env) ??
+        'Unknown error'
+    );
+    return false;
+  }
+}
+
+export function buildServiceAlertMessages(params: {
+  serviceName: string;
+  kind: 'outage' | 'reminder' | 'recovery';
+  detail: string;
+  checkedAtIso: string;
+  downSinceIso?: string | null;
+  consecutiveFailures?: number;
+}): {
+  telegramHtml: string;
+  emailSubject: string;
+  emailHtml: string;
+} {
+  const displayName =
+    WATCHDOG_SERVICE_LABELS[params.serviceName] ?? params.serviceName;
+  const wibTime = formatSecurityTimestampWib(params.checkedAtIso);
+  const isRecovery = params.kind === 'recovery';
+  const isReminder = params.kind === 'reminder';
+
+  const emailSubject = isRecovery
+    ? `[PULIH] ${displayName} Kembali Normal`
+    : `[DOWN] ${displayName} Bermasalah`;
+
+  const statusLabel = isRecovery
+    ? 'PULIH'
+    : isReminder
+      ? 'DOWN (Pengingat)'
+      : 'DOWN';
+  const downtime = formatDowntimeBetweenIso(
+    params.downSinceIso,
+    params.checkedAtIso
+  );
+
+  const telegramLines = [
+    `${isRecovery ? '✅' : isReminder ? '🔁' : '🚨'} <b>${escapeHtml(emailSubject)}</b>`,
+    '',
+    `• <b>Layanan:</b> ${escapeHtml(displayName)}`,
+    `• <b>Status:</b> ${escapeHtml(statusLabel)}`,
+    `• <b>Detail:</b> <code>${escapeHtml(params.detail)}</code>`,
+    `• <b>Waktu Cek (WIB):</b> ${escapeHtml(wibTime)}`,
+  ];
+
+  if (isRecovery || isReminder) {
+    telegramLines.push(`• <b>Durasi Down:</b> ${escapeHtml(downtime)}`);
+  }
+  if (!isRecovery && typeof params.consecutiveFailures === 'number') {
+    telegramLines.push(`• <b>Gagal Beruntun:</b> ${params.consecutiveFailures}x`);
+  }
+
+  const accentBorder = isRecovery ? '#A7F3D0' : '#FECACA';
+  const badgeBg = isRecovery ? '#ECFDF5' : '#FEF2F2';
+  const badgeColor = isRecovery ? '#059669' : '#DC2626';
+  const detailColor = isRecovery ? '#059669' : '#DC2626';
+
+  const emailRows = [
+    `<tr><td style="padding:6px 0;color:#64748B;">Layanan</td><td style="padding:6px 0;font-weight:600;color:#0F172A;">${escapeHtml(displayName)}</td></tr>`,
+    `<tr><td style="padding:6px 0;color:#64748B;">Status</td><td style="padding:6px 0;font-weight:600;color:${detailColor};">${escapeHtml(statusLabel)}</td></tr>`,
+    `<tr><td style="padding:6px 0;color:#64748B;">Detail</td><td style="padding:6px 0;color:#0F172A;">${escapeHtml(params.detail)}</td></tr>`,
+    `<tr><td style="padding:6px 0;color:#64748B;">Waktu Cek (WIB)</td><td style="padding:6px 0;font-weight:600;color:#0F172A;">${escapeHtml(wibTime)}</td></tr>`,
+  ];
+
+  if (isRecovery || isReminder) {
+    emailRows.push(
+      `<tr><td style="padding:6px 0;color:#64748B;">Durasi Down</td><td style="padding:6px 0;font-weight:600;color:${detailColor};">${escapeHtml(downtime)}</td></tr>`
+    );
+  }
+  if (!isRecovery && typeof params.consecutiveFailures === 'number') {
+    emailRows.push(
+      `<tr><td style="padding:6px 0;color:#64748B;">Gagal Beruntun</td><td style="padding:6px 0;color:#0F172A;">${params.consecutiveFailures}x</td></tr>`
+    );
+  }
+
+  const emailHtml = `
+<!DOCTYPE html>
+<html lang="id">
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0F172A;">
+  <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid ${accentBorder};border-radius:16px;padding:24px;">
+    <div style="display:inline-block;padding:5px 12px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:12px;font-weight:700;">
+      Monetra Health Watchdog
+    </div>
+    <h1 style="margin:14px 0 8px;font-size:18px;font-weight:700;color:#0F172A;">${escapeHtml(emailSubject)}</h1>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;margin:12px 0;">
+      ${emailRows.join('\n      ')}
+    </table>
+  </div>
+</body>
+</html>`.trim();
+
+  return {
+    telegramHtml: telegramLines.join('\n'),
+    emailSubject,
+    emailHtml,
+  };
+}
+
+async function evaluateBinaryServiceState(params: {
+  env: Env;
+  supabase: SupabaseClient | null;
+  serviceName: string;
+  classification: GenericProbeClassification;
+  reportedStatus: string | null;
+  detail: string;
+  cooldownMinutes: number;
+  now: Date;
+}): Promise<ServiceWatchdogRunResult> {
+  const {
+    env,
+    supabase,
+    serviceName,
+    classification,
+    reportedStatus,
+    cooldownMinutes,
+    now,
+  } = params;
+  const nowIso = now.toISOString();
+  const nowMs = now.getTime();
+  const cooldownMs = cooldownMinutes * 60_000;
+  const safeDetail = scrubSensitiveValues(params.detail, env) ?? 'Gangguan terdeteksi';
+
+  const readRes = await readServiceHealthState(supabase, serviceName, nowIso, env);
+  if (!readRes.ok) {
+    return {
+      service: serviceName,
       skipped: true,
       reason: 'state_read_failed',
-      classification: probe.classification,
+      classification,
       alertSent: null,
     };
   }
 
+  const prevState = readRes.row;
+  const previousStatus = prevState.status;
+
+  if (classification === 'offline_scheduled') {
+    const preservedStatus: ServiceHealthStatus =
+      previousStatus === 'down' ? 'down' : 'healthy';
+    const nextRow: ServiceHealthStateRow =
+      preservedStatus === 'down'
+        ? {
+            ...prevState,
+            service_name: serviceName,
+            status: 'down',
+            last_reported_gateway_status: reportedStatus ?? 'offline_scheduled',
+            last_checked_at: nowIso,
+            updated_at: nowIso,
+          }
+        : {
+            service_name: serviceName,
+            status: 'healthy',
+            consecutive_failures: 0,
+            last_reported_gateway_status: reportedStatus ?? 'offline_scheduled',
+            last_error: null,
+            last_memory_mb: prevState.last_memory_mb,
+            down_since: null,
+            last_checked_at: nowIso,
+            last_alerted_at: prevState.last_alerted_at,
+            updated_at: nowIso,
+          };
+
+    const persisted = await writeServiceHealthState(supabase, serviceName, nextRow, env);
+    if (!persisted) {
+      return {
+        service: serviceName,
+        skipped: true,
+        reason: 'state_write_failed',
+        classification,
+        previousStatus,
+        alertSent: null,
+      };
+    }
+
+    console.log(`[watchdog:${serviceName}]`, {
+      classification,
+      previousStatus,
+      currentStatus: preservedStatus,
+      consecutiveFailures: nextRow.consecutive_failures,
+      alertSent: null,
+    });
+
+    return {
+      service: serviceName,
+      skipped: false,
+      classification,
+      previousStatus,
+      currentStatus: preservedStatus,
+      consecutiveFailures: nextRow.consecutive_failures,
+      alertSent: null,
+    };
+  }
+
+  let nextStatus: ServiceHealthStatus = 'healthy';
+  let nextConsecutive = 0;
+  let nextDownSince: string | null = null;
+  let nextLastAlertedAt: string | null = prevState.last_alerted_at;
+  let alertToSend: 'outage' | 'reminder' | 'recovery' | null = null;
+
+  if (classification === 'healthy') {
+    nextStatus = 'healthy';
+    nextConsecutive = 0;
+    nextDownSince = null;
+    if (previousStatus === 'down') {
+      alertToSend = 'recovery';
+    }
+  } else {
+    nextStatus = 'down';
+    nextConsecutive = prevState.consecutive_failures + 1;
+    nextDownSince = prevState.down_since ?? nowIso;
+
+    if (previousStatus !== 'down') {
+      alertToSend = 'outage';
+      nextLastAlertedAt = nowIso;
+    } else {
+      const lastAlertMs = prevState.last_alerted_at
+        ? Date.parse(prevState.last_alerted_at)
+        : Number.NaN;
+      if (Number.isNaN(lastAlertMs) || nowMs - lastAlertMs >= cooldownMs) {
+        alertToSend = 'reminder';
+        nextLastAlertedAt = nowIso;
+      }
+    }
+  }
+
+  const nextRow: ServiceHealthStateRow = {
+    service_name: serviceName,
+    status: nextStatus,
+    consecutive_failures: nextConsecutive,
+    last_reported_gateway_status: reportedStatus,
+    last_error: classification === 'healthy' ? null : safeDetail,
+    last_memory_mb: prevState.last_memory_mb,
+    down_since: nextDownSince,
+    last_checked_at: nowIso,
+    last_alerted_at: nextLastAlertedAt,
+    updated_at: nowIso,
+  };
+
+  const persisted = await writeServiceHealthState(supabase, serviceName, nextRow, env);
+  if (!persisted) {
+    return {
+      service: serviceName,
+      skipped: true,
+      reason: 'state_write_failed',
+      classification,
+      previousStatus,
+      alertSent: null,
+    };
+  }
+
+  let dispatchResult: AlertDispatchResult | undefined;
+  const ownerUserId = env.APP_USER_ID?.trim() || 'monetra-owner';
+
+  if (alertToSend) {
+    const alertMsg = buildServiceAlertMessages({
+      serviceName,
+      kind: alertToSend,
+      detail:
+        alertToSend === 'recovery'
+          ? 'Layanan kembali merespons normal'
+          : safeDetail,
+      checkedAtIso: nowIso,
+      downSinceIso:
+        alertToSend === 'recovery'
+          ? prevState.down_since ?? prevState.last_alerted_at
+          : nextDownSince ?? nowIso,
+      consecutiveFailures: nextConsecutive,
+    });
+    dispatchResult = await dispatchMultiChannelAlert({
+      supabase,
+      env,
+      userId: ownerUserId,
+      telegramHtml: alertMsg.telegramHtml,
+      emailSubject: alertMsg.emailSubject,
+      emailHtml: alertMsg.emailHtml,
+      tag: `${serviceName}-${alertToSend}`,
+    });
+  }
+
+  console.log(`[watchdog:${serviceName}]`, {
+    classification,
+    previousStatus,
+    currentStatus: nextStatus,
+    consecutiveFailures: nextConsecutive,
+    alertSent: alertToSend,
+  });
+
+  return {
+    service: serviceName,
+    skipped: false,
+    classification,
+    previousStatus,
+    currentStatus: nextStatus,
+    consecutiveFailures: nextConsecutive,
+    alertSent: alertToSend,
+    ...(dispatchResult ? { dispatchResult } : {}),
+  };
+}
+
+async function evaluateWaGatewayWatchdog(
+  env: Env,
+  options?: WatchdogRunOptions
+): Promise<{ result: WaWatchdogRunResult; httpReachable: boolean }> {
+  const cfg = resolveWatchdogConfig(env);
+  if (!cfg.healthUrl) {
+    return {
+      result: { skipped: true, reason: 'WA_GATEWAY_HEALTH_URL not configured' },
+      httpReachable: true,
+    };
+  }
+
+  const now = options?.now ?? new Date();
+  const nowIso = now.toISOString();
+  const nowMs = now.getTime();
+  const cooldownMs = cfg.cooldownMinutes * 60_000;
+  const supabase = resolveSupabaseClient(env, options);
+
+  const probe = await probeWaGatewayHealth(cfg.healthUrl, cfg.timeoutMs);
+  const httpReachable = probe.httpStatus === 200;
+  const scrubbedLastError = scrubSensitiveValues(probe.lastError, env);
+  const scrubbedReasonSummary =
+    scrubSensitiveValues(probe.reasonSummary, env) ?? 'Gangguan WA Gateway';
+
+  const readRes = await readServiceHealthState(
+    supabase,
+    WA_WATCHDOG_SERVICE_NAME,
+    nowIso,
+    env
+  );
+  if (!readRes.ok) {
+    return {
+      result: {
+        skipped: true,
+        reason: 'state_read_failed',
+        classification: probe.classification,
+        alertSent: null,
+      },
+      httpReachable,
+    };
+  }
+
+  const prevState = readRes.row;
   const previousStatus = prevState.status;
   let nextStatus: ServiceHealthStatus = 'healthy';
   let nextConsecutive = 0;
@@ -651,7 +1142,7 @@ export async function runWaGatewayWatchdog(
     status: nextStatus,
     consecutive_failures: nextConsecutive,
     last_reported_gateway_status: probe.gatewayStatus,
-    last_error: probe.classification === 'healthy' ? null : probe.lastError,
+    last_error: probe.classification === 'healthy' ? null : scrubbedLastError,
     last_memory_mb: probe.memoryMb ?? prevState.last_memory_mb,
     down_since: nextDownSince,
     last_checked_at: nowIso,
@@ -659,20 +1150,23 @@ export async function runWaGatewayWatchdog(
     updated_at: nowIso,
   };
 
-  if (supabase && typeof supabase.from === 'function') {
-    try {
-      const { error } = await supabase
-        .from('service_health_state')
-        .upsert(nextRow, { onConflict: 'service_name' });
-      if (error) {
-        console.warn('[watchdog:wa-gateway] Failed persisting state:', error.message);
-      }
-    } catch (err) {
-      console.warn(
-        '[watchdog:wa-gateway] State upsert exception:',
-        err instanceof Error ? err.message : 'Unknown error'
-      );
-    }
+  const persisted = await writeServiceHealthState(
+    supabase,
+    WA_WATCHDOG_SERVICE_NAME,
+    nextRow,
+    env
+  );
+  if (!persisted) {
+    return {
+      result: {
+        skipped: true,
+        reason: 'state_write_failed',
+        classification: probe.classification,
+        previousStatus,
+        alertSent: null,
+      },
+      httpReachable,
+    };
   }
 
   let dispatchResult: AlertDispatchResult | undefined;
@@ -702,8 +1196,8 @@ export async function runWaGatewayWatchdog(
     const outageMsg = buildOutageAlertMessages({
       isReminder: alertToSend === 'reminder',
       classification: probe.classification,
-      reasonSummary: probe.reasonSummary,
-      lastError: probe.lastError,
+      reasonSummary: scrubbedReasonSummary,
+      lastError: scrubbedLastError,
       consecutiveFailures: nextConsecutive,
       memoryMb: probe.memoryMb ?? prevState.last_memory_mb,
       downSinceIso: nextDownSince ?? nowIso,
@@ -729,12 +1223,433 @@ export async function runWaGatewayWatchdog(
   });
 
   return {
-    skipped: false,
-    classification: probe.classification,
-    previousStatus,
-    currentStatus: nextStatus,
-    consecutiveFailures: nextConsecutive,
-    alertSent: alertToSend,
-    ...(dispatchResult ? { dispatchResult } : {}),
+    result: {
+      skipped: false,
+      classification: probe.classification,
+      previousStatus,
+      currentStatus: nextStatus,
+      consecutiveFailures: nextConsecutive,
+      alertSent: alertToSend,
+      ...(dispatchResult ? { dispatchResult } : {}),
+    },
+    httpReachable,
+  };
+}
+
+/**
+ * Executes one stateless-safe cron cycle of the external WA Gateway Health Watchdog.
+ * Completely opt-in: skips silently when `WA_GATEWAY_HEALTH_URL` is unset/empty.
+ */
+export async function runWaGatewayWatchdog(
+  env: Env,
+  options?: WatchdogRunOptions
+): Promise<WaWatchdogRunResult> {
+  const { result } = await evaluateWaGatewayWatchdog(env, options);
+  return result;
+}
+
+interface InternalSpotifyPayload {
+  spotify?: {
+    status?: unknown;
+    reason?: unknown;
+    lastError?: unknown;
+    message?: unknown;
+  } | null;
+}
+
+/**
+ * Monitors `spotify-vps-player` via wa-gateway's private `GET /health/internal` endpoint.
+ * Applies cascade suppression when `waGatewayHttpReachable === false` to prevent duplicate outage alerts.
+ */
+export async function runSpotifyVpsWatchdog(
+  env: Env,
+  options?: WatchdogRunOptions & { waGatewayHttpReachable?: boolean }
+): Promise<ServiceWatchdogRunResult> {
+  const apiKey = env.WA_GATEWAY_API_KEY?.trim();
+  const internalUrl = deriveWaGatewayInternalHealthUrl(
+    env.WA_GATEWAY_HEALTH_URL,
+    env.WA_GATEWAY_INTERNAL_HEALTH_URL
+  );
+  if (!apiKey || !internalUrl) {
+    return {
+      service: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'WA_GATEWAY_API_KEY or internal health URL not configured',
+      alertSent: null,
+    };
+  }
+
+  if (options?.waGatewayHttpReachable === false) {
+    return {
+      service: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'cascade_suppressed_wa_gateway_unreachable',
+      alertSent: null,
+    };
+  }
+
+  const cfg = resolveWatchdogConfig(env);
+  const timeoutMs = Math.min(cfg.timeoutMs, MAX_SECONDARY_TIMEOUT_MS);
+  const now = options?.now ?? new Date();
+  const supabase = resolveSupabaseClient(env, options);
+
+  let response: Response;
+  try {
+    response = await fetch(internalUrl, {
+      method: 'GET',
+      headers: {
+        'Cache-Control': 'no-cache',
+        Accept: 'application/json',
+        'x-api-key': apiKey,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return {
+      service: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'gateway_internal_unreachable',
+      alertSent: null,
+    };
+  }
+
+  if (response.status >= 500) {
+    return {
+      service: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'gateway_internal_unreachable',
+      alertSent: null,
+    };
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      classification: 'down',
+      reportedStatus: `http_${response.status}`,
+      detail: 'Auth API key ke /health/internal ditolak (HTTP 401/403)',
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  if (response.status !== 200) {
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      classification: 'down',
+      reportedStatus: `http_${response.status}`,
+      detail: `Endpoint /health/internal mengembalikan HTTP ${response.status}`,
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  const rawText = await response.text().catch(() => '');
+  let parsed: InternalSpotifyPayload | null = null;
+  if (rawText.trim()) {
+    try {
+      const json = JSON.parse(rawText) as unknown;
+      if (json && typeof json === 'object') {
+        parsed = json as InternalSpotifyPayload;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const spotify = parsed?.spotify;
+  const spotifyStatus =
+    typeof spotify?.status === 'string'
+      ? spotify.status.trim().toLowerCase()
+      : null;
+
+  if (spotifyStatus === 'disabled') {
+    return {
+      service: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'spotify_disabled',
+      alertSent: null,
+    };
+  }
+
+  if (spotifyStatus === 'ok') {
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      classification: 'healthy',
+      reportedStatus: 'ok',
+      detail: 'Layanan kembali merespons normal',
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  if (spotifyStatus === 'offline_scheduled') {
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      classification: 'offline_scheduled',
+      reportedStatus: 'offline_scheduled',
+      detail: 'Di luar jam aktif terjadwal',
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  if (spotifyStatus === 'down') {
+    const rawReason =
+      (typeof spotify?.reason === 'string' && spotify.reason.trim()) ||
+      (typeof spotify?.lastError === 'string' && spotify.lastError.trim()) ||
+      (typeof spotify?.message === 'string' && spotify.message.trim()) ||
+      'Spotify VPS Player tidak merespons di jam aktif';
+
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      classification: 'down',
+      reportedStatus: 'down',
+      detail: rawReason,
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  return evaluateBinaryServiceState({
+    env,
+    supabase,
+    serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+    classification: 'down',
+    reportedStatus: spotifyStatus ?? 'invalid_payload',
+    detail: 'Payload /health/internal tidak memuat status Spotify yang valid',
+    cooldownMinutes: cfg.cooldownMinutes,
+    now,
+  });
+}
+
+interface TandaHealthPayload {
+  ok?: unknown;
+  status?: unknown;
+  error?: unknown;
+  reason?: unknown;
+  message?: unknown;
+  redis?: unknown;
+  checks?: Record<string, unknown> | null;
+}
+
+/**
+ * Monitors `tanda-pengingat-dashboard` via its private Vercel `GET /api/health` endpoint.
+ */
+export async function runTandaDashboardWatchdog(
+  env: Env,
+  options?: WatchdogRunOptions
+): Promise<ServiceWatchdogRunResult> {
+  const healthUrl = env.TANDA_HEALTH_URL?.trim();
+  if (!healthUrl) {
+    return {
+      service: TANDA_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'TANDA_HEALTH_URL not configured',
+      alertSent: null,
+    };
+  }
+
+  const cfg = resolveWatchdogConfig(env);
+  const timeoutMs = Math.min(cfg.timeoutMs, MAX_SECONDARY_TIMEOUT_MS);
+  const now = options?.now ?? new Date();
+  const supabase = resolveSupabaseClient(env, options);
+  const healthToken = env.TANDA_HEALTH_TOKEN?.trim();
+
+  const headers: Record<string, string> = {
+    'Cache-Control': 'no-cache',
+    Accept: 'application/json',
+  };
+  if (healthToken) {
+    headers['x-health-token'] = healthToken;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(healthUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    const detail =
+      err instanceof Error
+        ? err.name === 'TimeoutError' || err.name === 'AbortError'
+          ? `Timeout (${timeoutMs}ms)`
+          : err.message || 'Network error'
+        : 'Network error';
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: TANDA_WATCHDOG_SERVICE_NAME,
+      classification: 'down',
+      reportedStatus: 'network_error',
+      detail,
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  const rawText = await response.text().catch(() => '');
+  let parsed: TandaHealthPayload | null = null;
+  let malformedJson = false;
+  if (rawText.trim()) {
+    try {
+      const json = JSON.parse(rawText) as unknown;
+      if (json && typeof json === 'object') {
+        parsed = json as TandaHealthPayload;
+      } else {
+        malformedJson = true;
+      }
+    } catch {
+      malformedJson = true;
+    }
+  }
+
+  if (response.status === 200 && parsed?.ok === true) {
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: TANDA_WATCHDOG_SERVICE_NAME,
+      classification: 'healthy',
+      reportedStatus: 'ok',
+      detail: 'Layanan kembali merespons normal',
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  const rawPayloadDetail =
+    (typeof parsed?.reason === 'string' && parsed.reason.trim()) ||
+    (typeof parsed?.error === 'string' && parsed.error.trim()) ||
+    (typeof parsed?.message === 'string' && parsed.message.trim()) ||
+    (typeof parsed?.status === 'string' && parsed.status.trim()) ||
+    null;
+
+  let detail: string;
+  let reportedStatus = `http_${response.status}`;
+
+  if (response.status === 401 || response.status === 403) {
+    detail = `Token health Tanda ditolak (HTTP ${response.status})`;
+    reportedStatus = 'auth_rejected';
+  } else if (response.status === 503) {
+    const checksRedis =
+      parsed?.checks && typeof parsed.checks === 'object'
+        ? parsed.checks.redis
+        : undefined;
+    const mentionsRedis =
+      (rawPayloadDetail && /redis/i.test(rawPayloadDetail)) ||
+      (typeof parsed?.redis === 'string' && /down|error|fail|unreach/i.test(parsed.redis)) ||
+      parsed?.redis === false ||
+      checksRedis === false ||
+      (typeof checksRedis === 'string' && /down|error|fail|unreach/i.test(checksRedis));
+    detail = mentionsRedis
+      ? 'Redis tidak terjangkau (HTTP 503)'
+      : rawPayloadDetail
+        ? `${rawPayloadDetail} (HTTP 503)`
+        : 'Layanan tidak tersedia (HTTP 503)';
+    reportedStatus = rawPayloadDetail ?? 'http_503';
+  } else if (response.status !== 200) {
+    detail = rawPayloadDetail
+      ? `${rawPayloadDetail} (HTTP ${response.status})`
+      : `Endpoint /api/health mengembalikan HTTP ${response.status}`;
+  } else if (malformedJson || !parsed) {
+    detail = 'Response JSON /api/health tidak valid';
+    reportedStatus = 'invalid_json';
+  } else {
+    detail = rawPayloadDetail || 'Endpoint /api/health mengembalikan ok=false';
+    reportedStatus = rawPayloadDetail ?? 'not_ok';
+  }
+
+  return evaluateBinaryServiceState({
+    env,
+    supabase,
+    serviceName: TANDA_WATCHDOG_SERVICE_NAME,
+    classification: 'down',
+    reportedStatus,
+    detail,
+    cooldownMinutes: cfg.cooldownMinutes,
+    now,
+  });
+}
+
+/**
+ * Orchestrates independent health checks for all ecosystem services on the 15-minute cron.
+ * Errors or missing config in any single service never block or crash the remaining services.
+ */
+export async function runEcosystemWatchdog(
+  env: Env,
+  options?: WatchdogRunOptions
+): Promise<EcosystemWatchdogRunResult> {
+  const tandaPromise = runTandaDashboardWatchdog(env, options).catch((err) => {
+    console.warn(
+      `[watchdog:${TANDA_WATCHDOG_SERVICE_NAME}] Unexpected error:`,
+      scrubSensitiveValues(err instanceof Error ? err.message : 'Unknown error', env) ??
+        'Unknown error'
+    );
+    return {
+      service: TANDA_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'unexpected_error',
+      alertSent: null,
+    } satisfies ServiceWatchdogRunResult;
+  });
+
+  let waGatewayResult: WaWatchdogRunResult;
+  let waGatewayHttpReachable = false;
+  try {
+    const evaluated = await evaluateWaGatewayWatchdog(env, options);
+    waGatewayResult = evaluated.result;
+    waGatewayHttpReachable = evaluated.httpReachable;
+  } catch (err) {
+    console.warn(
+      `[watchdog:${WA_WATCHDOG_SERVICE_NAME}] Unexpected error:`,
+      scrubSensitiveValues(err instanceof Error ? err.message : 'Unknown error', env) ??
+        'Unknown error'
+    );
+    waGatewayResult = {
+      skipped: true,
+      reason: 'unexpected_error',
+      alertSent: null,
+    };
+    waGatewayHttpReachable = false;
+  }
+
+  const spotifyPromise = runSpotifyVpsWatchdog(env, {
+    ...options,
+    waGatewayHttpReachable,
+  }).catch((err) => {
+    console.warn(
+      `[watchdog:${SPOTIFY_WATCHDOG_SERVICE_NAME}] Unexpected error:`,
+      scrubSensitiveValues(err instanceof Error ? err.message : 'Unknown error', env) ??
+        'Unknown error'
+    );
+    return {
+      service: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      skipped: true,
+      reason: 'unexpected_error',
+      alertSent: null,
+    } satisfies ServiceWatchdogRunResult;
+  });
+
+  const [spotifyVpsPlayer, tandaDashboard] = await Promise.all([
+    spotifyPromise,
+    tandaPromise,
+  ]);
+
+  return {
+    waGateway: waGatewayResult,
+    spotifyVpsPlayer,
+    tandaDashboard,
   };
 }

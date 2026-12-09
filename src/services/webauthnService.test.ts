@@ -60,6 +60,14 @@ describe('webauthnService & /api/v1/auth/webauthn/*', () => {
       rpID: 'monetra-app.example.workers.dev',
       expectedOrigin: 'https://monetra-app.example.workers.dev',
     });
+
+    const customDomainReq = new Request('https://monetra.msh.my.id/api/v1/auth/webauthn/login/options', {
+      headers: { Origin: 'https://monetra.msh.my.id' },
+    });
+    expect(resolveWebAuthnRpAndOrigin(customDomainReq)).toEqual({
+      rpID: 'monetra.msh.my.id',
+      expectedOrigin: 'https://monetra.msh.my.id',
+    });
   });
 
   it('rejects protected WebAuthn register/delete endpoints without Bearer token (401)', async () => {

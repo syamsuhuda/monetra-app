@@ -14,8 +14,12 @@ ALLOWED_WA_NUMBERS=6281234567890
 # --- Self-Hosted WA Gateway (wa-gateway / Baileys v7) ---
 WA_GATEWAY_WEBHOOK_SECRET=your-random-hex-secret-at-least-32-chars
 ALLOWED_WA_PHONES=6281234567890
-# Watchdog Cron (opsional / opt-in: kosongkan untuk menonaktifkan)
+# Watchdog Cron (opsional / opt-in: kosongkan untuk menonaktifkan per layanan)
 WA_GATEWAY_HEALTH_URL=
+WA_GATEWAY_API_KEY=
+WA_GATEWAY_INTERNAL_HEALTH_URL=
+TANDA_HEALTH_URL=
+TANDA_HEALTH_TOKEN=
 WA_WATCHDOG_FAIL_THRESHOLD=2
 WA_WATCHDOG_ALERT_COOLDOWN_MINUTES=180
 WA_WATCHDOG_TIMEOUT_MS=10000

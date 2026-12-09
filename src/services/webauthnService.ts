@@ -54,6 +54,7 @@ export function resolveWebAuthnUserId(env: Pick<Env, 'APP_USER_ID'>): string {
 }
 
 const TRUSTED_WEBAUTHN_ORIGINS = new Set<string>([
+  'https://monetra.msh.my.id',
   'https://app.monetra-fin.workers.dev',
   'http://localhost:5173',
   'http://127.0.0.1:5173',

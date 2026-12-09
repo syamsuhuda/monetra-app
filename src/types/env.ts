@@ -10,10 +10,14 @@ export interface Env {
   META_APP_SECRET?: string;
   ALLOWED_WA_NUMBERS?: string;
 
-  // Self-hosted WA Gateway (Baileys v7 / wa-gateway)
+  // Self-hosted WA Gateway (Baileys v7 / wa-gateway) & Ecosystem Watchdog
   WA_GATEWAY_WEBHOOK_SECRET?: string;
   ALLOWED_WA_PHONES?: string;
   WA_GATEWAY_HEALTH_URL?: string;
+  WA_GATEWAY_API_KEY?: string;
+  WA_GATEWAY_INTERNAL_HEALTH_URL?: string;
+  TANDA_HEALTH_URL?: string;
+  TANDA_HEALTH_TOKEN?: string;
   WA_WATCHDOG_FAIL_THRESHOLD?: string;
   WA_WATCHDOG_ALERT_COOLDOWN_MINUTES?: string;
   WA_WATCHDOG_TIMEOUT_MS?: string;

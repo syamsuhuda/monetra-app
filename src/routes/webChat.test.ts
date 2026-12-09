@@ -113,6 +113,23 @@ describe('Monetra Web Chat API (/api/v1/web/*) & CORS', () => {
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');
   });
 
+  it('allows CORS for custom domain https://monetra.msh.my.id and rejects untrusted origins', async () => {
+    const allowedReq = new Request('https://monetra.msh.my.id/api/v1/health', {
+      method: 'GET',
+      headers: { Origin: 'https://monetra.msh.my.id' },
+    });
+    const allowedRes = await app.fetch(allowedReq, WEB_ENV);
+    expect(allowedRes.status).toBe(200);
+    expect(allowedRes.headers.get('Access-Control-Allow-Origin')).toBe('https://monetra.msh.my.id');
+
+    const blockedReq = new Request('https://monetra.msh.my.id/api/v1/health', {
+      method: 'GET',
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    const blockedRes = await app.fetch(blockedReq, WEB_ENV);
+    expect(blockedRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
   it('GET /api/v1/web/history returns normalized WebChatMessage list', async () => {
     const { token } = await signAuthToken(WEB_ENV.APP_AUTH_SECRET!, MOCK_USER.id);
 
