@@ -24,6 +24,7 @@ export function createApp(): Hono<{ Bindings: Env }> {
       origin: (origin) => {
         if (!origin) return '*';
         if (
+          origin === 'https://monetra.msh.my.id' ||
           origin === 'https://app.monetra-fin.workers.dev' ||
           origin === 'http://localhost:5173' ||
           origin === 'http://127.0.0.1:5173' ||

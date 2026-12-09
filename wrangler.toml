@@ -2,6 +2,10 @@ name = "app"
 main = "src/index.ts"
 compatibility_date = "2025-02-24"
 
+routes = [
+  { pattern = "monetra.msh.my.id", custom_domain = true }
+]
+
 [assets]
 directory = "./web/dist"
 binding = "ASSETS"

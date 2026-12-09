@@ -4,7 +4,7 @@ import { pruneExpiredIdempotencyKeys } from './services/idempotencyService';
 import { runSupabaseKeepAlive } from './services/keepAliveService';
 import {
   WA_WATCHDOG_CRON_EXPRESSION,
-  runWaGatewayWatchdog,
+  runEcosystemWatchdog,
 } from './services/waWatchdogService';
 import type { Env } from './types/env';
 
@@ -29,7 +29,7 @@ export default {
     ctx: ExecutionContext
   ): Promise<void> {
     if (controller?.cron === WA_WATCHDOG_CRON_EXPRESSION) {
-      ctx.waitUntil(runWaGatewayWatchdog(env));
+      ctx.waitUntil(runEcosystemWatchdog(env));
       return;
     }
 
