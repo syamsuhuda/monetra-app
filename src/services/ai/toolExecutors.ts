@@ -32,6 +32,7 @@ import {
   buildWalletClarificationPrompt,
   detectTransactionCorrectionIntent,
   extractExplicitWalletMentions,
+  extractNumericCandidatesFromText,
   findCorrectionCandidateTransactions,
   matchWalletStrictly,
   resolveRecurringBillTargetForPayment,
@@ -148,6 +149,60 @@ function buildInsufficientBalanceOutcome(
 const DEBT_CORRECTION_CUE_REGEX =
   /\b(?:ralat|koreksi|maksudnya|maksudku|saya\s+tf|aku\s+tf|gue\s+tf|tf\s+(?:melalui|lewat|via|dari|pakai|pake)|transfer\s+(?:melalui|lewat|via|dari|pakai|pake)|masuk\s+ke|pakai\s+dompet|pake\s+dompet|bukan|lewat\s+(?:bca|bni|bri|mandiri|seabank|jago|dana|gopay|ovo|shopeepay|cash|tunai))\b/i;
 
+const DELETE_ACTION_INTENT_REGEX =
+  /\b(?:hapus|hapusin|batal|batalin|batalkan|cancel|undo|buang|remove|delete|hilangkan|bersihkan|dobel|double|ganda)\b/i;
+
+const UPDATE_DEBT_ACTION_INTENT_REGEX =
+  /\b(?:ubah|ganti|edit|ralat|koreksi|revisi|update|perbarui|jatuh\s+tempo|nominal|jadi|pakai|pake|via|lewat|dari|ke|tf|transfer|non-kas|tanpa\s+potong|potong\s+saldo|catatan|note)\b/i;
+
+const COUNTERPARTY_MATCH_STOPWORDS = new Set([
+  'hutang',
+  'utang',
+  'pinjaman',
+  'piutang',
+  'talangan',
+  'bayar',
+  'lunas',
+  'lunasi',
+  'lunasin',
+  'cicil',
+  'nyicil',
+  'ya',
+  'iya',
+  'dong',
+  'bos',
+  'kak',
+  'semua',
+  'tagihan',
+  'sudah',
+  'udah',
+  'oke',
+  'ok',
+]);
+
+function matchesCounterpartyInContext(
+  counterpartyName: string,
+  rawUserText: string,
+  replyTargetContent?: string | null
+): boolean {
+  const nameTokens = normalizeCounterpartyName(counterpartyName)
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !COUNTERPARTY_MATCH_STOPWORDS.has(t));
+  if (nameTokens.length === 0) return false;
+
+  const combinedContext = `${rawUserText} ${replyTargetContent ?? ''}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ');
+  const contextTokens = combinedContext.split(/\s+/).filter((t) => t.length >= 2);
+  if (contextTokens.length === 0) return false;
+
+  return nameTokens.some((nt) =>
+    contextTokens.some(
+      (ct) => ct === nt || (nt.length >= 3 && ct.startsWith(nt)) || (ct.length >= 3 && nt.startsWith(ct))
+    )
+  );
+}
+
 const RECENT_DEBT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 
 function buildDebtCancelKeyboard(debtId: string): TelegramReplyMarkup {
@@ -205,6 +260,8 @@ export async function executeAgentTool(params: {
   recentTransactions?: RecentContextTransactionItem[];
   activeRecurringBills?: RecurringBillItem[];
   replyTargetContent?: string | null;
+  replyTargetCreatedAt?: string | null;
+  replyTargetTxId?: string | null;
   source?: 'whatsapp' | 'telegram' | 'web';
   now?: Date;
 }): Promise<ToolExecutionOutcome> {
@@ -225,6 +282,8 @@ export async function executeAgentTool(params: {
     recentTransactions,
     activeRecurringBills,
     replyTargetContent = null,
+    replyTargetCreatedAt = null,
+    replyTargetTxId = null,
     source = 'web',
     now = new Date(),
   } = params;
@@ -355,7 +414,7 @@ export async function executeAgentTool(params: {
         const amountCheck = validateAmountAgainstRawText(
           effectiveAmountText,
           validatedAmount,
-          { hasReplyOrReceiptContext }
+          { hasReplyOrReceiptContext, requireNumericInRawText: true }
         );
         if (!amountCheck.ok) {
           return { responsePayload: amountCheck };
@@ -704,6 +763,7 @@ export async function executeAgentTool(params: {
         }
         const amountCheck = validateAmountAgainstRawText(effectiveAmountText, validatedAmt, {
           hasReplyOrReceiptContext,
+          requireNumericInRawText: true,
         });
         if (!amountCheck.ok) {
           return { mutated: false, responsePayload: amountCheck };
@@ -722,6 +782,7 @@ export async function executeAgentTool(params: {
           llmWalletName: item.wallet_name,
           wallets,
           defaultWallet,
+          isBatchItem: true,
           contextualWalletText,
         });
         if (!walletCheck.ok) {
@@ -1157,6 +1218,8 @@ export async function executeAgentTool(params: {
               item_index: number;
               qty?: number;
               share_ratio?: number;
+              share_numerator?: number;
+              share_denominator?: number;
             }>;
           }>)
         : [];
@@ -1171,6 +1234,12 @@ export async function executeAgentTool(params: {
               item_index: it.item_index - 1,
               qty: it.qty ?? 1,
               share_ratio: it.share_ratio ?? 1,
+              ...(typeof it.share_numerator === 'number'
+                ? { share_numerator: it.share_numerator }
+                : {}),
+              ...(typeof it.share_denominator === 'number'
+                ? { share_denominator: it.share_denominator }
+                : {}),
             }))
             .filter((it) => it.item_index >= 0 && it.item_index < items.length),
         };
@@ -1462,24 +1531,31 @@ export async function executeAgentTool(params: {
     }
 
     case 'settle_receivable': {
+      const debtorNameArg = String(fnArgs.debtor_name || '').trim();
+      if (!debtorNameArg || !matchesCounterpartyInContext(debtorNameArg, rawUserText, replyTargetContent)) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'COUNTERPARTY_NOT_IN_MESSAGE',
+            error: `Nama pihak "${debtorNameArg || '(kosong)'}" tidak ditemukan secara eksplisit di pesan user. Tanyakan nama teman yang melunasi piutang sebelum mencatat pelunasan.`,
+          },
+        };
+      }
+
       const rawWalletArg =
         typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
-      let wallet: WalletRecord | null = null;
-      if (rawWalletArg) {
-        const walletCheck = validateWalletSelection({
-          rawUserText,
-          llmWalletName: rawWalletArg,
-          wallets,
-          defaultWallet,
-          contextualWalletText,
-        });
-        if (!walletCheck.ok) {
-          return { mutated: false, responsePayload: walletCheck };
-        }
-        wallet = walletCheck.wallet;
-      } else {
-        wallet = defaultWallet;
+      const walletCheck = validateWalletSelection({
+        rawUserText,
+        llmWalletName: rawWalletArg,
+        wallets,
+        defaultWallet,
+        contextualWalletText,
+      });
+      if (!walletCheck.ok) {
+        return { mutated: false, responsePayload: walletCheck };
       }
+      const wallet = walletCheck.wallet;
 
       let rawAmount: number | null = null;
       if (fnArgs.amount !== undefined && fnArgs.amount !== null && fnArgs.amount !== '') {
@@ -2110,6 +2186,40 @@ export async function executeAgentTool(params: {
           ? fnArgs.debtId.trim()
           : null;
       const debtIdArg = rawDebtId && isUuidLike(rawDebtId) ? rawDebtId : null;
+
+      if (
+        !DEBT_CORRECTION_CUE_REGEX.test(rawUserText) &&
+        !UPDATE_DEBT_ACTION_INTENT_REGEX.test(rawUserText)
+      ) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'UNCONFIRMED_MUTATION_INTENT',
+            error:
+              'Pesan user tidak memuat niat eksplisit untuk mengubah catatan utang/piutang. Tanyakan konfirmasi ke user terlebih dahulu.',
+          },
+        };
+      }
+
+      const hasPronounRef = /\b(?:dia|itu|tadi|barusan|pinjamannya|utangnya|hutangnya|piutangnya)\b/i.test(
+        rawUserText
+      );
+      if (
+        personName &&
+        !debtIdArg &&
+        !hasPronounRef &&
+        !matchesCounterpartyInContext(personName, rawUserText, replyTargetContent)
+      ) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'COUNTERPARTY_NOT_IN_MESSAGE',
+            error: `Nama pihak "${personName}" tidak disebut secara eksplisit di pesan user. Konfirmasi dulu catatan utang/piutang siapa yang ingin diubah.`,
+          },
+        };
+      }
       const rawWalletArg = String(
         fnArgs.walletName ?? fnArgs.wallet ?? ''
       ).trim();
@@ -2282,29 +2392,47 @@ export async function executeAgentTool(params: {
         }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
+          const errText = `Dompet pinjaman ${target.counterpartyName} tidak bisa diubah karena sudah memiliki pembayaran/cicilan (${formatRupiah(target.paidAmount)} dari ${formatRupiah(target.totalAmount)}).`;
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               code: 'DEBT_HAS_PAYMENTS',
-              error: `Dompet pinjaman ${target.counterpartyName} tidak bisa diubah karena sudah memiliki pembayaran/cicilan (${formatRupiah(target.paidAmount)} dari ${formatRupiah(target.totalAmount)}).`,
+              error: errText,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(errText)}`,
+              plainText: `⚠️ ${errText}`,
             },
           };
         }
         if (msg === 'TOTAL_BELOW_PAID') {
+          const errText = `Nominal baru tidak boleh lebih kecil dari jumlah yang sudah dibayar (${formatRupiah(target.paidAmount)}).`;
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               code: 'TOTAL_BELOW_PAID',
-              error: `Nominal baru tidak boleh lebih kecil dari jumlah yang sudah dibayar (${formatRupiah(target.paidAmount)}).`,
+              error: errText,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(errText)}`,
+              plainText: `⚠️ ${errText}`,
             },
           };
         }
         if (msg === 'SPLIT_BILL_WALLET_LOCKED') {
+          const errText = `Piutang split-bill ${target.counterpartyName} sudah terpotong di transaksi talangan awal sehingga dompetnya tidak bisa diaktifkan ganda.`;
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               code: 'SPLIT_BILL_WALLET_LOCKED',
-              error: `Piutang split-bill ${target.counterpartyName} sudah terpotong di transaksi talangan awal sehingga dompetnya tidak bisa diaktifkan ganda.`,
+              error: errText,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(errText)}`,
+              plainText: `⚠️ ${errText}`,
             },
           };
         }
@@ -2327,9 +2455,37 @@ export async function executeAgentTool(params: {
 
       if (!personName && !debtIdArg) {
         return {
+          mutated: false,
           responsePayload: {
             ok: false,
             error: 'Sebutkan nama pihak (personName) atau debtId yang ingin dihapus.',
+          },
+        };
+      }
+
+      if (!DELETE_ACTION_INTENT_REGEX.test(rawUserText)) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'UNCONFIRMED_DELETE_INTENT',
+            error:
+              'Pesan user tidak memuat perintah eksplisit untuk menghapus/membatalkan catatan pinjaman. Jangan hapus tanpa konfirmasi langsung dari user.',
+          },
+        };
+      }
+
+      if (
+        personName &&
+        !debtIdArg &&
+        !matchesCounterpartyInContext(personName, rawUserText, replyTargetContent)
+      ) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'COUNTERPARTY_NOT_IN_MESSAGE',
+            error: `Nama pihak "${personName}" tidak ditemukan di pesan user. Tanyakan nama catatan pinjaman yang ingin dihapus.`,
           },
         };
       }
@@ -2432,20 +2588,32 @@ export async function executeAgentTool(params: {
         }
         const msg = err instanceof Error ? err.message : '';
         if (msg === 'DEBT_HAS_PAYMENTS') {
+          const errText = `Pinjaman ${target.counterpartyName} (${formatRupiah(target.totalAmount)}) sudah memiliki cicilan/pembayaran sebesar ${formatRupiah(target.paidAmount)} sehingga tidak dapat dihapus langsung. Sisa saat ini ${formatRupiah(target.remainingAmount)}.`;
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               code: 'DEBT_HAS_PAYMENTS',
-              error: `Pinjaman ${target.counterpartyName} (${formatRupiah(target.totalAmount)}) sudah memiliki cicilan/pembayaran sebesar ${formatRupiah(target.paidAmount)} sehingga tidak dapat dihapus langsung. Sisa saat ini ${formatRupiah(target.remainingAmount)}.`,
+              error: errText,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(errText)}`,
+              plainText: `⚠️ ${errText}`,
             },
           };
         }
         if (msg === 'TALANGAN_DELETE_UNSUPPORTED') {
+          const errText = `Tagihan talangan/split bill untuk ${target.counterpartyName} (${formatRupiah(target.totalAmount)}) tidak dapat dihapus langsung karena dananya sudah keluar dari dompet. Tandai lunas saat dana sudah dikembalikan.`;
           return {
+            mutated: false,
             responsePayload: {
               ok: false,
               code: 'TALANGAN_DELETE_UNSUPPORTED',
-              error: `Tagihan talangan/split bill untuk ${target.counterpartyName} (${formatRupiah(target.totalAmount)}) tidak dapat dihapus langsung karena dananya sudah keluar dari dompet. Tandai lunas saat dana sudah dikembalikan.`,
+              error: errText,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(errText)}`,
+              plainText: `⚠️ ${errText}`,
             },
           };
         }
@@ -2455,6 +2623,20 @@ export async function executeAgentTool(params: {
 
     case 'pay_debt': {
       const counterpartyName = String(fnArgs.counterparty_name ?? '').trim();
+      if (
+        !counterpartyName ||
+        !matchesCounterpartyInContext(counterpartyName, rawUserText, replyTargetContent)
+      ) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'COUNTERPARTY_NOT_IN_MESSAGE',
+            error: `Nama pihak "${counterpartyName || '(kosong)'}" tidak disebut secara eksplisit di pesan user. Tanyakan nama orang dan nominal pembayaran terlebih dahulu.`,
+          },
+        };
+      }
+
       const dirFilter =
         fnArgs.direction === 'payable' || fnArgs.direction === 'receivable'
           ? fnArgs.direction
@@ -2462,30 +2644,17 @@ export async function executeAgentTool(params: {
 
       const rawWalletArg =
         typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
-      let wallet: WalletRecord | null = null;
-      if (rawWalletArg) {
-        const walletCheck = validateWalletSelection({
-          rawUserText,
-          llmWalletName: rawWalletArg,
-          wallets,
-          defaultWallet,
-          contextualWalletText,
-        });
-        if (!walletCheck.ok) {
-          return { mutated: false, responsePayload: walletCheck };
-        }
-        wallet = walletCheck.wallet;
-      } else {
-        wallet = defaultWallet;
+      const walletCheck = validateWalletSelection({
+        rawUserText,
+        llmWalletName: rawWalletArg,
+        wallets,
+        defaultWallet,
+        contextualWalletText,
+      });
+      if (!walletCheck.ok) {
+        return { mutated: false, responsePayload: walletCheck };
       }
-      if (!wallet) {
-        return {
-          mutated: false,
-          responsePayload: {
-            error: 'Belum ada dompet aktif untuk mencatat pembayaran.',
-          },
-        };
-      }
+      const wallet = walletCheck.wallet;
 
       let requestedAmount: number | null = null;
       if (fnArgs.amount !== undefined && fnArgs.amount !== null && fnArgs.amount !== '') {
@@ -2804,9 +2973,25 @@ export async function executeAgentTool(params: {
       let existing: Awaited<ReturnType<TransactionService['getTransactionDetail']>> =
         null;
 
-      if (rawTxId && (isUuidLike(rawTxId) || recentPool.some((r) => r.id === rawTxId))) {
+      if (replyTargetTxId && (!rawTxId || rawTxId === replyTargetTxId)) {
+        try {
+          existing = await txService.getTransactionDetail(user.id, replyTargetTxId);
+        } catch {
+          existing = null;
+        }
+      }
+
+      if (!existing && rawTxId && (isUuidLike(rawTxId) || recentPool.some((r) => r.id === rawTxId))) {
         try {
           existing = await txService.getTransactionDetail(user.id, rawTxId);
+        } catch {
+          existing = null;
+        }
+      }
+
+      if (!existing && replyTargetTxId) {
+        try {
+          existing = await txService.getTransactionDetail(user.id, replyTargetTxId);
         } catch {
           existing = null;
         }
@@ -2929,10 +3114,16 @@ export async function executeAgentTool(params: {
           };
         }
         if (validatedAmt !== nextAmount) {
+          const hasExplicitRawNumbers =
+            extractNumericCandidatesFromText(rawUserText).extractedNumbers.length > 0;
           const amtCheck = validateAmountAgainstRawText(
             rawUserText,
             validatedAmt,
-            { hasReplyOrReceiptContext }
+            {
+              hasReplyOrReceiptContext: hasExplicitRawNumbers
+                ? false
+                : hasReplyOrReceiptContext,
+            }
           );
           if (!amtCheck.ok) {
             return { responsePayload: amtCheck };
@@ -3194,6 +3385,18 @@ export async function executeAgentTool(params: {
     }
 
     case 'delete_transaction': {
+      if (!DELETE_ACTION_INTENT_REGEX.test(rawUserText)) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'UNCONFIRMED_DELETE_INTENT',
+            error:
+              'Pesan user tidak memuat perintah eksplisit untuk menghapus/membatalkan transaksi. Jangan hapus transaksi tanpa permintaan langsung dari user.',
+          },
+        };
+      }
+
       const targetTxId =
         typeof fnArgs.transaction_id === 'string'
           ? fnArgs.transaction_id.trim()
@@ -3415,7 +3618,9 @@ export async function executeAgentTool(params: {
       const targetRes = resolveRecurringBillTargetForPayment({
         rawUserText,
         replyTargetContent,
+        replyTargetCreatedAt,
         activeBills,
+        now,
       });
 
       if (targetRes.status !== 'resolved') {
@@ -3446,22 +3651,61 @@ export async function executeAgentTool(params: {
       const activeWallets = wallets.filter((w) => !w.is_archived);
       const rawWalletArg =
         typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
-      const explicitWalletRes = extractExplicitWalletMentions(
+      const rawWalletMentions = extractExplicitWalletMentions(
         rawUserText,
         activeWallets
       );
+      const contextWalletMentions =
+        contextualWalletText && contextualWalletText.trim()
+          ? extractExplicitWalletMentions(contextualWalletText, activeWallets)
+          : { matchedWallets: [] as WalletRecord[], explicitUnknownHint: null };
+
+      const explicitUnknownHint =
+        rawWalletMentions.explicitUnknownHint ??
+        contextWalletMentions.explicitUnknownHint;
+      if (explicitUnknownHint && rawWalletMentions.matchedWallets.length === 0) {
+        const validList = activeWallets.map((w) => w.name).join(', ');
+        const msg = `Dompet "${explicitUnknownHint}" tidak ditemukan di daftar dompet aktif Anda.\n\n**Dompet aktif:**\n${validList}`;
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'UNKNOWN_WALLET',
+            expectedWallet: explicitUnknownHint,
+            validWallets: activeWallets.map((w) => w.name),
+            message: msg,
+          },
+          shortCircuit: {
+            htmlText: escapeHtml(msg).replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>'),
+            plainText: msg,
+          },
+        };
+      }
+
+      const validatedExplicitWallets =
+        rawWalletMentions.matchedWallets.length > 0
+          ? rawWalletMentions.matchedWallets
+          : contextWalletMentions.matchedWallets.length === 1
+            ? contextWalletMentions.matchedWallets
+            : [];
 
       let chosenWallet: WalletRecord | null = null;
-      if (explicitWalletRes.matchedWallets.length === 1) {
-        chosenWallet = explicitWalletRes.matchedWallets[0];
+      if (validatedExplicitWallets.length === 1) {
+        chosenWallet = validatedExplicitWallets[0];
+      } else if (validatedExplicitWallets.length > 1) {
+        chosenWallet = null;
       } else if (rawWalletArg) {
-        chosenWallet = matchWalletStrictly(rawWalletArg, activeWallets);
+        // Reject unverified LLM wallet guesses unless they match bill's own configured defaultWallet
+        const matchedLlm = matchWalletStrictly(rawWalletArg, activeWallets);
+        if (matchedLlm && targetBill.defaultWalletId && matchedLlm.id === targetBill.defaultWalletId) {
+          chosenWallet = matchedLlm;
+        }
       }
-      if (!chosenWallet && targetBill.defaultWalletId) {
+      if (!chosenWallet && validatedExplicitWallets.length === 0 && targetBill.defaultWalletId) {
         chosenWallet =
           activeWallets.find((w) => w.id === targetBill.defaultWalletId) ?? null;
       }
-      if (!chosenWallet && activeWallets.length === 1) {
+      if (!chosenWallet && validatedExplicitWallets.length === 0 && activeWallets.length === 1) {
         chosenWallet = activeWallets[0];
       }
 
@@ -3490,21 +3734,48 @@ export async function executeAgentTool(params: {
         };
       }
 
-      // Optional actual amount override (only if user explicitly mentioned a numeric amount)
+      // Optional actual amount override: strictly validate against rawUserText (never silently ignore mismatch)
       let actualAmount: number | null = null;
-      if (fnArgs.actual_amount !== undefined && fnArgs.actual_amount !== null) {
+      if (
+        fnArgs.actual_amount !== undefined &&
+        fnArgs.actual_amount !== null &&
+        fnArgs.actual_amount !== ''
+      ) {
         const validatedAmt = validatePositiveRupiahAmount(fnArgs.actual_amount);
-        if (validatedAmt !== null) {
+        if (validatedAmt === null) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: 'AMOUNT_MISMATCH',
+              error: 'Nominal pembayaran tagihan harus berupa bilangan bulat positif.',
+            },
+          };
+        }
+        const extractedInText = extractNumericCandidatesFromText(rawUserText).extractedNumbers;
+        if (extractedInText.length > 0) {
           const amtCheck = validateAmountAgainstRawText(
             rawUserText,
             validatedAmt,
             { hasReplyOrReceiptContext: false }
           );
-          if (amtCheck.ok) {
-            actualAmount = validatedAmt;
-          } else if (validatedAmt === targetBill.amount) {
-            actualAmount = targetBill.amount;
+          if (!amtCheck.ok) {
+            return { mutated: false, responsePayload: amtCheck };
           }
+          actualAmount = reconcileAmountWithUserText(validatedAmt, rawUserText);
+        } else if (validatedAmt === targetBill.amount) {
+          actualAmount = targetBill.amount;
+        } else {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              code: 'AMOUNT_MISMATCH',
+              extractedNumbers: [],
+              llmAmount: validatedAmt,
+              message: `Nominal ${formatRupiah(validatedAmt)} tidak ditemukan pada pesan user dan berbeda dari estimasi tagihan ${targetBill.name} (${formatRupiah(targetBill.amount)}).`,
+            },
+          };
         }
       }
 

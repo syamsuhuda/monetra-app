@@ -287,7 +287,7 @@ export async function getWebDashboard(
   } else {
     expenseChangePercent =
       Math.round(
-        ((totalExpense - previousMonthExpense) / previousMonthExpense) * 1000
+        ((totalExpense - previousMonthExpense) * 1000) / previousMonthExpense
       ) / 10;
   }
 
@@ -300,7 +300,7 @@ export async function getWebDashboard(
       amount,
       percentage:
         totalExpense > 0
-          ? Math.round((amount / totalExpense) * 1000) / 10
+          ? Math.round((amount * 1000) / totalExpense) / 10
           : 0,
     }))
     .sort((a, b) => b.amount - a.amount);

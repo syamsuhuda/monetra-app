@@ -182,9 +182,11 @@ const MONTH_SHORT_ID = [
 
 const DAY_SHORT_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'] as const;
 
-function round1(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.round(value * 10) / 10;
+function roundPercent1(numerator: number, denominator: number): number {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) {
+    return 0;
+  }
+  return Math.round((numerator * 1000) / denominator) / 10;
 }
 
 function shiftWibMonth(month: string, delta: number): string {
@@ -650,21 +652,17 @@ export function computeDashboardAnalytics(params: {
   const netCashflow = monthlyIncome - monthlyExpense;
   const savingsRatePercent =
     monthlyIncome > 0
-      ? round1(((monthlyIncome - monthlyExpense) / monthlyIncome) * 100)
+      ? roundPercent1(monthlyIncome - monthlyExpense, monthlyIncome)
       : null;
 
   const expenseMomDeltaPercent =
     previousMonthExpense > 0
-      ? round1(
-          ((monthlyExpense - previousMonthExpense) / previousMonthExpense) * 100
-        )
+      ? roundPercent1(monthlyExpense - previousMonthExpense, previousMonthExpense)
       : null;
 
   const incomeMomDeltaPercent =
     previousMonthIncome > 0
-      ? round1(
-          ((monthlyIncome - previousMonthIncome) / previousMonthIncome) * 100
-        )
+      ? roundPercent1(monthlyIncome - previousMonthIncome, previousMonthIncome)
       : null;
 
   const dailyBurnRate = Math.round(burnRateExpense / elapsedDays);
@@ -694,7 +692,7 @@ export function computeDashboardAnalytics(params: {
       balance: w.balance,
       percent:
         totalPositiveBalance > 0
-          ? round1((w.balance / totalPositiveBalance) * 100)
+          ? roundPercent1(w.balance, totalPositiveBalance)
           : 0,
     }));
 
@@ -731,7 +729,7 @@ export function computeDashboardAnalytics(params: {
       const categoryName = normalizeExpenseCategory(String(b.category));
       const limit = Math.max(0, Number(b.monthly_limit ?? 0));
       const spent = expenseCategoryAgg.get(categoryName)?.amount ?? 0;
-      const usagePercent = limit > 0 ? round1((spent / limit) * 100) : 0;
+      const usagePercent = limit > 0 ? roundPercent1(spent, limit) : 0;
       const status: BudgetAlertStatus =
         usagePercent >= 100
           ? 'over'
@@ -784,7 +782,7 @@ export function computeDashboardAnalytics(params: {
       categoryName: entry.categoryName,
       amount: entry.amount,
       percent:
-        monthlyExpense > 0 ? round1((entry.amount / monthlyExpense) * 100) : 0,
+        monthlyExpense > 0 ? roundPercent1(entry.amount, monthlyExpense) : 0,
       transactionCount: entry.count,
     }));
 
@@ -934,25 +932,46 @@ export async function getDashboardAnalytics(
   const earliest7dYmd = shiftYmdDate(anchor7dYmd, -6);
   const earliest7dRange = getWibDayRange(earliest7dYmd);
 
-  const candidateStarts = [
-    earliest7dRange.startIso,
-    earliestSixMonthRange.startIso,
-    earliestRunwayRange.startIso,
-  ];
-  const queryStartIso = candidateStarts.reduce((minIso, iso) =>
-    Date.parse(iso) < Date.parse(minIso) ? iso : minIso
-  );
+  const selectedWindowStartIso =
+    Date.parse(earliest7dRange.startIso) < Date.parse(earliestSixMonthRange.startIso)
+      ? earliest7dRange.startIso
+      : earliestSixMonthRange.startIso;
+  const selectedWindowEndIso = selectedRange.endExclusiveIso;
+  const runwayWindowStartIso = earliestRunwayRange.startIso;
+  const runwayWindowEndIso = currentMonthRange.endExclusiveIso;
+
+  // AUD-H3: Split 6-month selectedMonth query vs 6-month currentMonth runway query
+  // when windows are disjoint (viewing an older/future month) so the 15k row cap never truncates either window.
+  const windowsAreDisjoint =
+    Date.parse(selectedWindowEndIso) <= Date.parse(runwayWindowStartIso) ||
+    Date.parse(runwayWindowEndIso) <= Date.parse(selectedWindowStartIso);
+
+  const queryStartIso =
+    Date.parse(selectedWindowStartIso) < Date.parse(runwayWindowStartIso)
+      ? selectedWindowStartIso
+      : runwayWindowStartIso;
 
   const queryEndExclusiveIso =
-    Date.parse(currentMonthRange.endExclusiveIso) >
-    Date.parse(selectedRange.endExclusiveIso)
-      ? currentMonthRange.endExclusiveIso
-      : selectedRange.endExclusiveIso;
+    Date.parse(runwayWindowEndIso) > Date.parse(selectedWindowEndIso)
+      ? runwayWindowEndIso
+      : selectedWindowEndIso;
 
   const daysInCurrentMonth = getTotalDaysInMonth(currentWibMonth);
   const endOfCurrentMonthWib = `${currentWibMonth}-${String(daysInCurrentMonth).padStart(2, '0')}`;
 
-  const [walletsRes, txRes, budgetsRes, debtsRes, recurringBillsRes, userPrefRes] =
+  const fetchTxWindow = (startIso: string, endExclusiveIso: string) =>
+    fetchAllPaginatedRows<DashboardAnalyticsTransactionRow>(() =>
+      supabase
+        .from('transactions')
+        .select('type, amount, transaction_date, category_id, categories(id, name)')
+        .eq('user_id', userId)
+        .in('type', ['income', 'expense'])
+        .is('deleted_at', null)
+        .gte('transaction_date', startIso)
+        .lt('transaction_date', endExclusiveIso)
+    );
+
+  const [walletsRes, txRes, runwayTxRes, budgetsRes, debtsRes, recurringBillsRes, userPrefRes] =
     await Promise.all([
       supabase
         .from('wallets')
@@ -960,16 +979,12 @@ export async function getDashboardAnalytics(
         .eq('user_id', userId)
         .eq('is_archived', false)
         .order('created_at', { ascending: true }),
-      fetchAllPaginatedRows<DashboardAnalyticsTransactionRow>(() =>
-        supabase
-          .from('transactions')
-          .select('type, amount, transaction_date, category_id, categories(id, name)')
-          .eq('user_id', userId)
-          .in('type', ['income', 'expense'])
-          .is('deleted_at', null)
-          .gte('transaction_date', queryStartIso)
-          .lt('transaction_date', queryEndExclusiveIso)
-      ),
+      windowsAreDisjoint
+        ? fetchTxWindow(selectedWindowStartIso, selectedWindowEndIso)
+        : fetchTxWindow(queryStartIso, queryEndExclusiveIso),
+      windowsAreDisjoint
+        ? fetchTxWindow(runwayWindowStartIso, runwayWindowEndIso)
+        : Promise.resolve({ data: [] as DashboardAnalyticsTransactionRow[], error: null }),
       supabase
         .from('category_budgets')
         .select('id, category, monthly_limit')
@@ -1003,6 +1018,14 @@ export async function getDashboardAnalytics(
       `Supabase dashboard analytics transactions failed: ${txRes.error.code ?? 'ERR'}`
     );
   }
+  if (runwayTxRes.error) {
+    throw new Error(
+      `Supabase dashboard analytics runway transactions failed: ${runwayTxRes.error.code ?? 'ERR'}`
+    );
+  }
+  const combinedTransactions = windowsAreDisjoint
+    ? [...(txRes.data ?? []), ...(runwayTxRes.data ?? [])]
+    : (txRes.data ?? []);
   if (budgetsRes.error) {
     throw new Error(
       `Supabase dashboard analytics budgets failed: ${budgetsRes.error.code ?? 'ERR'}`
@@ -1037,7 +1060,7 @@ export async function getDashboardAnalytics(
     month,
     trendMode,
     wallets: (walletsRes.data ?? []) as DashboardAnalyticsWalletRow[],
-    transactions: txRes.data ?? [],
+    transactions: combinedTransactions,
     budgets: (budgetsRes.data ?? []) as DashboardAnalyticsBudgetRow[],
     debts: (debtsRes.data ?? []) as DashboardAnalyticsDebtRow[],
     recurringBills: recurringBillsRes.error

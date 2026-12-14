@@ -146,10 +146,14 @@ export function DashboardTab({
   const [defaultWalletId, setDefaultWalletId] = useState<string | null>(null);
   const [showAllBudgets, setShowAllBudgets] = useState<boolean>(false);
 
-  const [data, setData] = useState<WebDashboardResponse | null>(null);
-  const [analytics, setAnalytics] = useState<DashboardAnalyticsResponse | null>(
-    null,
-  );
+  const [dataState, setDataState] = useState<{
+    requestedMonth: string;
+    value: WebDashboardResponse;
+  } | null>(null);
+  const [analyticsState, setAnalyticsState] = useState<{
+    requestedMonth: string;
+    value: DashboardAnalyticsResponse;
+  } | null>(null);
   const [isLoadingDashboard, setIsLoadingDashboard] = useState<boolean>(true);
   const [isLoadingAnalytics, setIsLoadingAnalytics] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -170,17 +174,18 @@ export function DashboardTab({
     dashboardAbortRef.current = controller;
 
     const seq = ++dashboardSeqRef.current;
+    const requestedMonth = month;
     setIsLoadingDashboard(true);
     setErrorMsg(null);
     try {
       const res = await fetchDashboard(
         token,
-        month,
+        requestedMonth,
         onUnauthorized,
         controller.signal,
       );
       if (seq !== dashboardSeqRef.current) return;
-      setData(res);
+      setDataState({ requestedMonth, value: res });
     } catch (err) {
       if (seq !== dashboardSeqRef.current || isAbortError(err)) return;
       if (err instanceof ApiError && err.status === 401) return;
@@ -200,16 +205,17 @@ export function DashboardTab({
     analyticsAbortRef.current = controller;
 
     const seq = ++analyticsSeqRef.current;
+    const requestedMonth = month;
     setIsLoadingAnalytics(true);
     try {
       const res = await fetchDashboardAnalytics(
         token,
-        { month, trendMode },
+        { month: requestedMonth, trendMode },
         onUnauthorized,
         controller.signal,
       );
       if (seq !== analyticsSeqRef.current) return;
-      setAnalytics(res);
+      setAnalyticsState({ requestedMonth, value: res });
     } catch (err) {
       if (seq !== analyticsSeqRef.current || isAbortError(err)) return;
       if (err instanceof ApiError && err.status === 401) return;
@@ -259,7 +265,19 @@ export function DashboardTab({
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
-  const canGoNextMonth = month < currentWibMonth;
+  // Only consume responses belonging to the currently selected month to prevent cross-month stale mixing
+  const data = dataState?.requestedMonth === month ? dataState.value : null;
+  const analytics =
+    analyticsState?.requestedMonth === month ? analyticsState.value : null;
+
+  // Prefer server WIB today when available so client clock drift cannot lock or unlock future months
+  const serverTodayWib = analyticsState?.value.safeToSpend?.todayWib;
+  const effectiveCurrentWibMonth =
+    serverTodayWib && /^\d{4}-\d{2}-\d{2}$/.test(serverTodayWib)
+      ? serverTodayWib.slice(0, 7)
+      : currentWibMonth;
+
+  const canGoNextMonth = month < effectiveCurrentWibMonth;
   const mask = (value: string) => (isBalanceHidden ? "•••••••" : value);
 
   const kpis = analytics?.kpis ?? null;
@@ -836,14 +854,24 @@ export function DashboardTab({
                 ) : (
                   <div className="mt-3 space-y-2.5">
                     {visibleBudgets.map((b) => {
-                      const isOver = b.percentage >= 100 || b.status === "exceeded";
-                      const isWarn = !isOver && (b.percentage >= 75 || b.status === "warning");
+                      const isOver =
+                        b.status === "exceeded" ||
+                        b.remaining < 0 ||
+                        (b.percentage >= 100 && b.remaining <= 0);
+                      const isWarn =
+                        !isOver &&
+                        (b.percentage >= 80 || b.status === "warning");
                       const barColor = isOver
                         ? "bg-rose-500"
                         : isWarn
                           ? "bg-amber-500"
                           : "bg-emerald-500";
                       const barWidth = `${Math.min(Math.max(b.percentage, 0), 100)}%`;
+                      const displayPercent = !Number.isFinite(b.percentage)
+                        ? "0"
+                        : b.remaining > 0 && Math.round(b.percentage) >= 100
+                          ? "99"
+                          : b.percentage.toFixed(0);
 
                       return (
                         <button
@@ -875,7 +903,7 @@ export function DashboardTab({
                                 </span>
                               )}
                               <span className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
-                                {Number.isFinite(b.percentage) ? b.percentage.toFixed(0) : "0"}%
+                                {displayPercent}%
                               </span>
                             </div>
                           </div>

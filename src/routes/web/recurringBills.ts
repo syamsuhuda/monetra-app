@@ -15,8 +15,19 @@ import {
   payRecurringBill,
   updateRecurringBill,
 } from '../../services/recurringBillService';
+import {
+  computeSha256Hex,
+  executeIdempotent,
+  validateIdempotencyKeyHeader,
+} from '../../services/idempotencyService';
 import type { Env } from '../../types/env';
-import { isValidUuid, parseJsonBody, resolveWebContext } from './helpers';
+import {
+  isValidUuid,
+  parseJsonBody,
+  resolveWebContext,
+  scheduleBackgroundTask,
+  sendIdempotentResponse,
+} from './helpers';
 
 export const webRecurringBillRoutes = new Hono<{ Bindings: Env }>();
 
@@ -34,6 +45,7 @@ const CreateRecurringBillSchema = z.object({
   name: z.string().trim().min(1, 'Nama tagihan wajib diisi.').max(120),
   amount: z
     .number()
+    .int('Nominal tagihan harus bilangan bulat.')
     .finite('Nominal harus berupa angka.')
     .positive('Nominal tagihan harus lebih dari Rp0.')
     .max(MAX_RECURRING_BILL_AMOUNT),
@@ -52,6 +64,7 @@ const UpdateRecurringBillSchema = z
     name: z.string().trim().min(1, 'Nama tagihan tidak boleh kosong.').max(120).optional(),
     amount: z
       .number()
+      .int('Nominal tagihan harus bilangan bulat.')
       .finite()
       .positive('Nominal tagihan harus lebih dari Rp0.')
       .max(MAX_RECURRING_BILL_AMOUNT)
@@ -64,21 +77,28 @@ const UpdateRecurringBillSchema = z
     reminderDaysBefore: ReminderDaysSchema.optional(),
     isActive: z.boolean().optional(),
     notes: z.string().max(500).nullable().optional(),
+    expectedUpdatedAt: z.string().trim().min(1).optional(),
   })
-  .refine((data) => Object.keys(data).length > 0, {
-    message: 'Minimal satu field harus diisi untuk diperbarui.',
-  });
+  .refine(
+    (data) =>
+      Object.keys(data).some((k) => k !== 'expectedUpdatedAt' && data[k as keyof typeof data] !== undefined),
+    {
+      message: 'Minimal satu field harus diisi untuk diperbarui.',
+    }
+  );
 
 const PayRecurringBillSchema = z.object({
   walletId: z.string().uuid('Dompet pembayaran wajib dipilih.'),
   actualAmount: z
     .number()
+    .int('Nominal bayar aktual harus bilangan bulat.')
     .finite()
     .positive('Nominal bayar aktual harus lebih dari Rp0.')
     .max(MAX_RECURRING_BILL_AMOUNT)
     .nullable()
     .optional(),
   paidDate: YmdSchema.nullable().optional(),
+  expectedCycleDueDate: YmdSchema.nullable().optional(),
 });
 
 function handleBillError(c: Parameters<typeof resolveWebContext>[0], err: unknown) {
@@ -114,6 +134,11 @@ webRecurringBillRoutes.get('/recurring-bills', async (c) => {
 });
 
 webRecurringBillRoutes.post('/recurring-bills', async (c) => {
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ ok: false, error: idempCheck.error }, 400);
+  }
+
   const ctxRes = await resolveWebContext(c);
   if (!ctxRes.ok) return ctxRes.response;
 
@@ -124,16 +149,41 @@ webRecurringBillRoutes.post('/recurring-bills', async (c) => {
   );
   if (!parsed.ok) return parsed.response;
 
-  try {
-    const bill = await createRecurringBill(
-      ctxRes.ctx.supabase,
-      ctxRes.ctx.user.id,
-      parsed.data
-    );
-    return c.json({ ok: true, bill }, 201);
-  } catch (err) {
-    return handleBillError(c, err);
-  }
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(JSON.stringify(parsed.data))
+    : '';
+
+  const idemRes = await executeIdempotent({
+    supabase: ctxRes.ctx.supabase,
+    userId: ctxRes.ctx.user.id,
+    key: idempCheck.key,
+    endpoint: 'POST /api/v1/web/recurring-bills',
+    requestHash,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: async () => {
+      try {
+        const bill = await createRecurringBill(
+          ctxRes.ctx.supabase,
+          ctxRes.ctx.user.id,
+          parsed.data
+        );
+        return { status: 201, body: { ok: true, bill } };
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+        }
+        if (err instanceof WalletArchivedError) {
+          return { status: 400, body: { ok: false, code: err.code, error: err.message } };
+        }
+        if (err instanceof RecurringBillServiceError) {
+          return { status: err.status, body: { ok: false, code: err.code, error: err.message } };
+        }
+        throw err;
+      }
+    },
+  });
+
+  return sendIdempotentResponse(c, idemRes);
 });
 
 webRecurringBillRoutes.patch('/recurring-bills/:id', async (c) => {
@@ -192,6 +242,11 @@ webRecurringBillRoutes.post('/recurring-bills/:id/pay', async (c) => {
     return c.json({ error: 'ID tagihan tidak valid.' }, 400);
   }
 
+  const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
+  if (!idempCheck.valid) {
+    return c.json({ ok: false, error: idempCheck.error }, 400);
+  }
+
   const ctxRes = await resolveWebContext(c);
   if (!ctxRes.ok) return ctxRes.response;
 
@@ -202,19 +257,43 @@ webRecurringBillRoutes.post('/recurring-bills/:id/pay', async (c) => {
   );
   if (!parsed.ok) return parsed.response;
 
-  const idempotencyHeader = c.req.header('Idempotency-Key')?.trim() || null;
+  const requestHash = idempCheck.key
+    ? await computeSha256Hex(JSON.stringify({ billId, ...parsed.data }))
+    : '';
 
-  try {
-    const payment = await payRecurringBill(ctxRes.ctx.supabase, ctxRes.ctx.user.id, {
-      billId,
-      walletId: parsed.data.walletId,
-      actualAmount: parsed.data.actualAmount ?? null,
-      paidDate: parsed.data.paidDate ?? null,
-      source: 'web',
-      externalMessageId: idempotencyHeader ? `web_bill_${idempotencyHeader}` : null,
-    });
-    return c.json({ ok: true, payment }, 200);
-  } catch (err) {
-    return handleBillError(c, err);
-  }
+  const idemRes = await executeIdempotent({
+    supabase: ctxRes.ctx.supabase,
+    userId: ctxRes.ctx.user.id,
+    key: idempCheck.key,
+    endpoint: `POST /api/v1/web/recurring-bills/${billId}/pay`,
+    requestHash,
+    scheduleBackground: (task) => scheduleBackgroundTask(c, task),
+    execute: async () => {
+      try {
+        const payment = await payRecurringBill(ctxRes.ctx.supabase, ctxRes.ctx.user.id, {
+          billId,
+          walletId: parsed.data.walletId,
+          actualAmount: parsed.data.actualAmount ?? null,
+          paidDate: parsed.data.paidDate ?? null,
+          expectedCycleDueDate: parsed.data.expectedCycleDueDate ?? null,
+          source: 'web',
+          externalMessageId: idempCheck.key ? `web_bill_${idempCheck.key}` : null,
+        });
+        return { status: 200, body: { ok: true, payment } };
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return { status: 422, body: toInsufficientBalanceHttpPayload(err) };
+        }
+        if (err instanceof WalletArchivedError) {
+          return { status: 400, body: { ok: false, code: err.code, error: err.message } };
+        }
+        if (err instanceof RecurringBillServiceError) {
+          return { status: err.status, body: { ok: false, code: err.code, error: err.message } };
+        }
+        throw err;
+      }
+    },
+  });
+
+  return sendIdempotentResponse(c, idemRes);
 });

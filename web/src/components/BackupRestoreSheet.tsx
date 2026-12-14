@@ -13,6 +13,7 @@ import {
   Loader2,
   Lock,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Upload,
   X,
@@ -82,19 +83,54 @@ function formatWibDateTime(iso: string): string {
   }
 }
 
-function triggerFileDownload(content: string, fileName: string): void {
-  const blob = new Blob([content], { type: "application/json" });
+const BACKUP_REVOKE_DELAY_MS = 60_000;
+
+function triggerFileDownload(
+  content: string,
+  fileName: string,
+  onScheduledRevoke?: (entry: { url: string; timerId: number }) => void,
+): void {
+  const blob = new Blob([content], { type: "application/octet-stream" });
   const objectUrl = URL.createObjectURL(blob);
-  try {
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  const timerId = window.setTimeout(() => {
+    URL.revokeObjectURL(objectUrl);
+  }, BACKUP_REVOKE_DELAY_MS);
+  onScheduledRevoke?.({ url: objectUrl, timerId });
+}
+
+function getLegacyBackupCompatibilityNotes(
+  snapshot: BackupSnapshot | null,
+): string[] {
+  if (!snapshot) return [];
+  const notes: string[] = [];
+  const hasRecurringField =
+    Array.isArray(snapshot.data?.recurringBills) &&
+    Array.isArray(snapshot.data?.recurringBillPayments);
+  if (!hasRecurringField) {
+    notes.push(
+      "File backup ini dibuat sebelum fitur Tagihan Rutin (pre-040): semua jadwal tagihan rutin saat ini akan terhapus setelah pemulihan.",
+    );
   }
+  const hasEmergencyPref =
+    typeof snapshot.userPreferences?.emergencyFundTargetMonths === "number";
+  const hasEmergencyWalletFlag =
+    Array.isArray(snapshot.data?.wallets) &&
+    snapshot.data.wallets.some(
+      (w) => typeof w.is_emergency_fund === "boolean",
+    );
+  if (!hasEmergencyPref && !hasEmergencyWalletFlag) {
+    notes.push(
+      "File backup ini belum menyimpan pengaturan Dana Darurat (pre-041): tanda dompet Dana Darurat dan target bulan ketahanan akan kembali ke bawaan.",
+    );
+  }
+  return notes;
 }
 
 function formatStepUpErrorMessage(err: unknown): string {
@@ -139,6 +175,10 @@ const COMPARISON_ROWS: Array<{ key: keyof BackupCounts; label: string }> = [
   { key: "debts", label: "Utang & Piutang" },
   { key: "debtPayments", label: "Cicilan Utang" },
   { key: "budgets", label: "Anggaran" },
+  { key: "recurringBills", label: "Tagihan Rutin" },
+  { key: "recurringBillPayments", label: "Riwayat Bayar Tagihan" },
+  { key: "categories", label: "Kategori Kustom" },
+  { key: "receivables", label: "Piutang Talangan" },
   { key: "paymentAccounts", label: "Rekening Tagihan" },
   { key: "savingsGoals", label: "Target Tabungan" },
   { key: "walletReconciliations", label: "Riwayat Cek Saldo" },
@@ -153,6 +193,18 @@ export function BackupRestoreSheet({
 }: BackupRestoreSheetProps) {
   const { notifyDataChanged } = useFinancialData();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingRevokesRef = useRef<Array<{ url: string; timerId: number }>>([]);
+
+  useEffect(() => {
+    const revokes = pendingRevokesRef.current;
+    return () => {
+      for (const entry of revokes) {
+        window.clearTimeout(entry.timerId);
+        URL.revokeObjectURL(entry.url);
+      }
+      revokes.length = 0;
+    };
+  }, []);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("backup");
 
@@ -169,6 +221,7 @@ export function BackupRestoreSheet({
   const [backupError, setBackupError] = useState<string | null>(null);
   const [backupSuccess, setBackupSuccess] = useState<{
     fileName: string;
+    content: string;
     createdAt: string;
     walletCount: number;
     transactionCount: number;
@@ -267,7 +320,9 @@ export function BackupRestoreSheet({
   const strength = evaluatePassphraseStrength(passphrase);
   const isPassphraseReady =
     keyMode === "passphrase"
-      ? passphrase.length >= MIN_PASSPHRASE_LENGTH && passphrase === confirmPassphrase
+      ? passphrase.length >= MIN_PASSPHRASE_LENGTH &&
+        passphrase.trim().length > 0 &&
+        passphrase === confirmPassphrase
       : recoveryKey.length === 64 && savedRecoveryKeyAck;
   const isBackupPinValid = /^\d{6}$/.test(backupPin.trim());
   const canSubmitBackup =
@@ -300,13 +355,17 @@ export function BackupRestoreSheet({
       );
       const encrypted = await encryptBackupSnapshot(snapshot, secret);
       const fileName = formatBackupFileName(new Date());
-      triggerFileDownload(JSON.stringify(encrypted, null, 2), fileName);
+      const serialized = JSON.stringify(encrypted, null, 2);
+      triggerFileDownload(serialized, fileName, (entry) => {
+        pendingRevokesRef.current.push(entry);
+      });
 
       saveLastBackupTimestamp(encrypted.createdAt);
       onBackupCompleted?.(encrypted.createdAt);
 
       setBackupSuccess({
         fileName,
+        content: serialized,
         createdAt: encrypted.createdAt,
         walletCount: encrypted.summaryHint.walletCount,
         transactionCount: encrypted.summaryHint.transactionCount,
@@ -338,6 +397,7 @@ export function BackupRestoreSheet({
     }
 
     if (file.size > MAX_BACKUP_FILE_BYTES) {
+      e.target.value = "";
       setSelectedFileName(null);
       setRestoreError("Ukuran file backup terlalu besar (maksimal 5 MB).");
       return;
@@ -349,6 +409,7 @@ export function BackupRestoreSheet({
       setSelectedFileName(file.name);
       setParsedEnvelope(envelope);
     } catch (err) {
+      e.target.value = "";
       setSelectedFileName(null);
       if (err instanceof BackupCryptoError) {
         setRestoreError(err.message);
@@ -766,6 +827,63 @@ export function BackupRestoreSheet({
                   Isi: {backupSuccess.walletCount} dompet • {backupSuccess.transactionCount}{" "}
                   transaksi • {backupSuccess.debtCount} utang/piutang.
                 </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerFileDownload(
+                        backupSuccess.content,
+                        backupSuccess.fileName,
+                        (entry) => {
+                          pendingRevokesRef.current.push(entry);
+                        },
+                      )
+                    }
+                    className="inline-flex min-h-[36px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Unduh Ulang</span>
+                  </button>
+                  {typeof navigator !== "undefined" &&
+                    typeof navigator.share === "function" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const file = new File(
+                            [backupSuccess.content],
+                            backupSuccess.fileName,
+                            { type: "application/octet-stream" },
+                          );
+                          const canShareFiles =
+                            typeof navigator.canShare === "function"
+                              ? navigator.canShare({ files: [file] })
+                              : true;
+                          if (!canShareFiles) {
+                            triggerFileDownload(
+                              backupSuccess.content,
+                              backupSuccess.fileName,
+                              (entry) => {
+                                pendingRevokesRef.current.push(entry);
+                              },
+                            );
+                            return;
+                          }
+                          void navigator
+                            .share({
+                              title: backupSuccess.fileName,
+                              files: [file],
+                            })
+                            .catch(() => {
+                              // User cancelled share sheet
+                            });
+                        }}
+                        className="inline-flex min-h-[36px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                      >
+                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Bagikan File</span>
+                      </button>
+                    )}
+                </div>
               </div>
             )}
 
@@ -945,8 +1063,8 @@ export function BackupRestoreSheet({
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {COMPARISON_ROWS.map((row) => {
-                          const curr = validationResult.currentCounts[row.key];
-                          const next = validationResult.backupCounts[row.key];
+                          const curr = validationResult.currentCounts[row.key] ?? 0;
+                          const next = validationResult.backupCounts[row.key] ?? 0;
                           const changed = curr !== next;
                           return (
                             <tr key={row.key}>
@@ -973,13 +1091,23 @@ export function BackupRestoreSheet({
                   </div>
                 </div>
 
-                {validationResult.warnings.length > 0 && (
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-                    {validationResult.warnings.map((w, idx) => (
-                      <p key={idx}>{w}</p>
-                    ))}
-                  </div>
-                )}
+                {(() => {
+                  const legacyNotes = getLegacyBackupCompatibilityNotes(decryptedSnapshot);
+                  const allWarnings = [...validationResult.warnings, ...legacyNotes];
+                  if (allWarnings.length === 0) return null;
+                  return (
+                    <div
+                      data-testid="restore-legacy-warnings"
+                      className="space-y-1.5 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200"
+                    >
+                      {allWarnings.map((w, idx) => (
+                        <p key={idx} className="leading-relaxed">
+                          {w}
+                        </p>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />

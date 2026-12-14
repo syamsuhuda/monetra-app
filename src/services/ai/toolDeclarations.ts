@@ -70,6 +70,14 @@ export const AI_AGENT_TOOLS = [
                     },
                     qty: { type: 'NUMBER' },
                     share_ratio: { type: 'NUMBER' },
+                    share_numerator: {
+                      type: 'NUMBER',
+                      description: 'Opsional pembilang pecahan untuk pembagian bersama (misal 1 untuk 1/3).',
+                    },
+                    share_denominator: {
+                      type: 'NUMBER',
+                      description: 'Opsional penyebut pecahan untuk pembagian bersama (misal 3 untuk 1/3).',
+                    },
                   },
                   required: ['item_index'],
                 },
@@ -329,7 +337,7 @@ export const AI_AGENT_TOOLS = [
   {
     name: 'pay_debt',
     description:
-      'Mencatat pembayaran cicilan (parsial) atau pelunasan penuh utang (payable = Utangku) maupun piutang (receivable = Dipinjam Teman) secara atomik dan memperbarui saldo dompet. Jika user tidak menyebut dompet, kosongkan wallet_name (backend akan memakai dompet utama Bos secara otomatis). WAJIB ekstrak counterparty_name hanya berupa nama orang/pihak saja (JANGAN sertakan kata "hutang"/"utang").',
+      'Mencatat pembayaran cicilan (parsial) atau pelunasan penuh utang (payable = Utangku) maupun piutang (receivable = Dipinjam Teman) secara atomik dan memperbarui saldo dompet. Jika user memiliki >= 2 dompet aktif dan tidak menyebut dompet, JANGAN menebak dompet — tanyakan dulu dompet mana yang dipakai. WAJIB ekstrak counterparty_name hanya berupa nama orang/pihak saja (JANGAN sertakan kata "hutang"/"utang").',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -346,7 +354,7 @@ export const AI_AGENT_TOOLS = [
         wallet_name: {
           type: 'STRING',
           description:
-            'Opsional nama dompet yang disebut user (misal BCA, GoPay, Tunai). Kosongkan jika tidak disebut agar otomatis memakai dompet utama.',
+            'Nama dompet yang disebut user (misal BCA, GoPay, Tunai). Jangan menebak jika user belum menyebut dompet.',
         },
         amount: {
           type: 'NUMBER',

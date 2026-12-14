@@ -135,7 +135,7 @@ const NUM_FMT_IDR = '"Rp "#,##0;-"Rp "#,##0;"Rp 0"';
 const NUM_FMT_IDR_SIGNED = '+"Rp "#,##0;-"Rp "#,##0;"Rp 0"';
 const NUM_FMT_PERCENT = '0.0%';
 
-const FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX_REGEX = /^[\t\r\n]|^\s*[=+\-@]/;
 
 /**
  * Sanitizes user-supplied text to prevent spreadsheet formula injection

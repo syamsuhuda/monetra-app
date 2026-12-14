@@ -107,7 +107,78 @@ function buildWebButtonsFromResult(
  * - POST /api/v1/web/receipt
  * - POST /api/v1/web/chat (when Content-Type is multipart/form-data)
  */
+const MAX_RECEIPT_MULTIPART_BYTES = 9 * 1024 * 1024; // 9 MB
+const MAX_CHAT_JSON_BYTES = 64 * 1024; // 64 KB
+const MAX_RECEIPT_CAPTION_CHARS = 2000;
+
+/**
+ * SEC-M1: Inspects raw image magic bytes to allow ONLY JPEG, PNG, or WebP
+ * (explicitly rejecting SVG, HTML, polyglots, or spoofed MIME headers).
+ */
+export function detectAllowedReceiptImageMime(
+  buffer: ArrayBuffer,
+  declaredMime?: string
+): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength < 3) return null;
+
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP (require WEBP chunk header for >=12 bytes; allow 4-byte RIFF stub only when declared image/webp)
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46
+  ) {
+    if (bytes.byteLength >= 12) {
+      if (
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+      ) {
+        return 'image/webp';
+      }
+      return null;
+    }
+    if ((declaredMime || '').toLowerCase() === 'image/webp') {
+      return 'image/webp';
+    }
+  }
+
+  return null;
+}
+
 async function handleWebReceiptUpload(c: Context<{ Bindings: Env }>) {
+  const contentLengthHeader = c.req.header('content-length');
+  if (contentLengthHeader) {
+    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_RECEIPT_MULTIPART_BYTES) {
+      return c.json(
+        { error: 'Ukuran payload melebihi batas maksimum 9 MB.' },
+        413
+      );
+    }
+  }
+
   let formData: FormData;
   try {
     formData = await c.req.formData();
@@ -128,8 +199,15 @@ async function handleWebReceiptUpload(c: Context<{ Bindings: Env }>) {
     );
   }
 
-  if (imageFile.type && !imageFile.type.startsWith('image/')) {
-    return c.json({ error: 'File yang diunggah harus berupa gambar' }, 400);
+  const rawType = (imageFile.type || '').toLowerCase();
+  if (
+    rawType &&
+    !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(rawType)
+  ) {
+    return c.json(
+      { error: 'Format gambar harus JPEG, PNG, atau WebP.' },
+      400
+    );
   }
 
   const captionEntry = formData.get('caption') ?? formData.get('text');
@@ -137,6 +215,13 @@ async function handleWebReceiptUpload(c: Context<{ Bindings: Env }>) {
     typeof captionEntry === 'string' && captionEntry.trim()
       ? captionEntry.trim()
       : undefined;
+
+  if (caption && caption.length > MAX_RECEIPT_CAPTION_CHARS) {
+    return c.json(
+      { error: `Keterangan struk maksimal ${MAX_RECEIPT_CAPTION_CHARS} karakter.` },
+      400
+    );
+  }
 
   const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
   if (!idempCheck.valid) {
@@ -154,12 +239,20 @@ async function handleWebReceiptUpload(c: Context<{ Bindings: Env }>) {
     typeof forceDupEntry === 'string' &&
     ['true', '1', 'yes'].includes(forceDupEntry.trim().toLowerCase());
 
+  const imageBuffer = await imageFile.arrayBuffer();
+  const detectedMime = detectAllowedReceiptImageMime(imageBuffer, rawType);
+  if (!detectedMime) {
+    return c.json(
+      { error: 'File tidak valid. Unggah foto struk berformat JPEG, PNG, atau WebP.' },
+      400
+    );
+  }
+
   const resolvedCtx = await resolveWebContext(c);
   if (!resolvedCtx.ok) return resolvedCtx.response;
   const { supabase, txService, user } = resolvedCtx.ctx;
 
-  const imageBuffer = await imageFile.arrayBuffer();
-  const imageMime = imageFile.type || 'image/jpeg';
+  const imageMime = detectedMime;
   const imageSha256 = await computeSha256Hex(imageBuffer);
   const requestHash = idempCheck.key
     ? await computeSha256Hex(
@@ -257,6 +350,14 @@ webChatDomainRoutes.post('/chat', async (c) => {
     return handleWebReceiptUpload(c);
   }
 
+  const contentLengthHeader = c.req.header('content-length');
+  if (contentLengthHeader) {
+    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_CHAT_JSON_BYTES) {
+      return c.json({ error: 'Payload Too Large' }, 413);
+    }
+  }
+
   const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
   if (!idempCheck.valid) {
     return c.json({ error: idempCheck.error }, 400);
@@ -264,7 +365,11 @@ webChatDomainRoutes.post('/chat', async (c) => {
 
   let body: unknown;
   try {
-    body = await c.req.json();
+    const rawText = await c.req.text();
+    if (new TextEncoder().encode(rawText).byteLength > MAX_CHAT_JSON_BYTES) {
+      return c.json({ error: 'Payload Too Large' }, 413);
+    }
+    body = JSON.parse(rawText);
   } catch {
     return c.json({ error: 'Invalid JSON body' }, 400);
   }
@@ -423,6 +528,14 @@ webChatDomainRoutes.post('/receipt', async (c) => handleWebReceiptUpload(c));
  * Executes interactive button actions (`receipt_confirm`, `receipt_split_prompt`, `split_self`, `split_talangan`, `receipt_cancel`, `tx_undo`, `batch_undo`, `receivable_settle`, `confirm_balance_adjustment`, `cancel_balance_adjustment`).
  */
 webChatDomainRoutes.post('/action', async (c) => {
+  const contentLengthHeader = c.req.header('content-length');
+  if (contentLengthHeader) {
+    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_CHAT_JSON_BYTES) {
+      return c.json({ error: 'Payload Too Large' }, 413);
+    }
+  }
+
   const idempCheck = validateIdempotencyKeyHeader(c.req.header('Idempotency-Key'));
   if (!idempCheck.valid) {
     return c.json({ error: idempCheck.error }, 400);
@@ -430,7 +543,11 @@ webChatDomainRoutes.post('/action', async (c) => {
 
   let body: unknown;
   try {
-    body = await c.req.json();
+    const rawText = await c.req.text();
+    if (new TextEncoder().encode(rawText).byteLength > MAX_CHAT_JSON_BYTES) {
+      return c.json({ error: 'Payload Too Large' }, 413);
+    }
+    body = JSON.parse(rawText);
   } catch {
     return c.json({ error: 'Invalid JSON body' }, 400);
   }

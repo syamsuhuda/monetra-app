@@ -173,6 +173,7 @@ export function AuditReconcileSheet({
   const healthAbortRef = useRef<AbortController | null>(null);
   const overviewSeqRef = useRef(0);
   const healthSeqRef = useRef(0);
+  const submittingWalletsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (isOpen) {
@@ -309,7 +310,9 @@ export function AuditReconcileSheet({
     resolutionType: ReconciliationResolutionType,
   ) => {
     const draft = getDraft(wallet);
-    if (draft.submitting) return;
+    if (submittingWalletsRef.current.has(wallet.accountId) || draft.submitting) {
+      return;
+    }
     if (!Number.isFinite(actualBalance) || actualBalance < 0) {
       patchDraft(wallet, {
         error: "Saldo dompet tidak boleh negatif (minimal Rp0).",
@@ -317,6 +320,7 @@ export function AuditReconcileSheet({
       return;
     }
 
+    submittingWalletsRef.current.add(wallet.accountId);
     patchDraft(wallet, { submitting: true, error: null, doneMessage: null });
 
     try {
@@ -332,6 +336,7 @@ export function AuditReconcileSheet({
               : null,
           note: draft.note.trim() || null,
           idempotencyKey: draft.idempotencyKey,
+          expectedRecordedBalance: wallet.balance,
         },
         onUnauthorized,
       );
@@ -372,10 +377,30 @@ export function AuditReconcileSheet({
       void loadHealthAndHistory();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      const shouldRotateKey =
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS";
+      const isStaleError =
+        err instanceof ApiError &&
+        (err.code === "STALE_WALLET_BALANCE" ||
+          ([400, 404, 409, 422].includes(err.status) &&
+            err.code !== "REQUEST_IN_PROGRESS" &&
+            err.code !== "DUPLICATE_TRANSACTION_DETECTED"));
+
       patchDraft(wallet, {
         submitting: false,
+        ...(shouldRotateKey ? { idempotencyKey: generateIdempotencyKey() } : {}),
         error: toFriendlyErrorMessage(err, "Gagal menyimpan rekonsiliasi."),
       });
+
+      if (isStaleError) {
+        onDataChanged();
+        void loadOverview();
+      }
+    } finally {
+      submittingWalletsRef.current.delete(wallet.accountId);
     }
   };
 
@@ -744,6 +769,7 @@ export function AuditReconcileSheet({
                                     onChange={() =>
                                       patchDraft(wallet, {
                                         resolutionType: "adjustment",
+                                        idempotencyKey: generateIdempotencyKey(),
                                       })
                                     }
                                     className="mt-0.5 accent-emerald-600"
@@ -770,6 +796,7 @@ export function AuditReconcileSheet({
                                     onChange={() =>
                                       patchDraft(wallet, {
                                         resolutionType: "recorded_mutation",
+                                        idempotencyKey: generateIdempotencyKey(),
                                       })
                                     }
                                     className="mt-0.5 accent-emerald-600"
@@ -804,6 +831,7 @@ export function AuditReconcileSheet({
                                       onChange={(e) =>
                                         patchDraft(wallet, {
                                           categoryId: e.target.value,
+                                          idempotencyKey: generateIdempotencyKey(),
                                         })
                                       }
                                       className="w-full rounded-xl border border-monetra-lightBorder bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-slate-900 dark:text-slate-100"
@@ -826,6 +854,7 @@ export function AuditReconcileSheet({
                                     onChange={(e) =>
                                       patchDraft(wallet, {
                                         note: e.target.value,
+                                        idempotencyKey: generateIdempotencyKey(),
                                       })
                                     }
                                     className="w-full rounded-xl border border-monetra-lightBorder bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-slate-900 dark:text-slate-100"

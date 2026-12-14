@@ -96,3 +96,45 @@ export async function runSupabaseKeepAlive(
     };
   }
 }
+
+/**
+ * SEC-H2: Prunes expired `webauthn_challenges` and stale/expired `pin_otp_codes`
+ * during the scheduled keep-alive maintenance cron. Non-blocking on transient errors.
+ */
+export async function pruneExpiredAuthArtifacts(
+  supabase: SupabaseClient | null | undefined,
+  nowMs: number = Date.now()
+): Promise<{ ok: boolean }> {
+  if (!supabase || typeof supabase.from !== 'function') {
+    return { ok: false };
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const otpCutoffIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+
+  try {
+    await supabase
+      .from('webauthn_challenges')
+      .delete()
+      .lte('expires_at', nowIso);
+  } catch (err) {
+    console.warn(
+      '[cron:keep-alive] Non-blocking webauthn_challenges prune error:',
+      err instanceof Error ? err.message : 'ERR'
+    );
+  }
+
+  try {
+    await supabase
+      .from('pin_otp_codes')
+      .delete()
+      .lte('expires_at', otpCutoffIso);
+  } catch (err) {
+    console.warn(
+      '[cron:keep-alive] Non-blocking pin_otp_codes prune error:',
+      err instanceof Error ? err.message : 'ERR'
+    );
+  }
+
+  return { ok: true };
+}

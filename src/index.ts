@@ -1,7 +1,10 @@
 import { createApp } from './app';
 import { createSupabaseAdmin } from './lib/supabase';
 import { pruneExpiredIdempotencyKeys } from './services/idempotencyService';
-import { runSupabaseKeepAlive } from './services/keepAliveService';
+import {
+  pruneExpiredAuthArtifacts,
+  runSupabaseKeepAlive,
+} from './services/keepAliveService';
 import {
   RECURRING_BILL_REMINDER_CRON_EXPRESSION,
   runRecurringBillReminders,
@@ -52,6 +55,7 @@ export default {
         ) {
           const supabase = createSupabaseAdmin(env);
           await pruneExpiredIdempotencyKeys(supabase);
+          await pruneExpiredAuthArtifacts(supabase);
         }
       })()
     );

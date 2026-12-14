@@ -69,7 +69,7 @@ export function SettingsSheet({
   onConfirmResetChat,
   onLogout,
 }: SettingsSheetProps) {
-  const { notifyDataChanged } = useFinancialData();
+  const { dataVersion, notifyDataChanged } = useFinancialData();
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [isBackupSheetOpen, setIsBackupSheetOpen] = useState(false);
@@ -117,7 +117,7 @@ export function SettingsSheet({
     return () => {
       active = false;
     };
-  }, [isOpen, token, onUnauthorized, accountsReloadTick]);
+  }, [isOpen, token, onUnauthorized, accountsReloadTick, dataVersion]);
 
   const handleSaveAccountForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,7 +190,7 @@ export function SettingsSheet({
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isResettingChat) {
+      if (event.key === "Escape" && !isResettingChat && !isBackupSheetOpen) {
         if (confirmingLogout) {
           setConfirmingLogout(false);
           return;
@@ -200,7 +200,7 @@ export function SettingsSheet({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, isResettingChat, confirmingLogout, onClose]);
+  }, [isOpen, isResettingChat, isBackupSheetOpen, confirmingLogout, onClose]);
 
   if (!isOpen) return null;
 

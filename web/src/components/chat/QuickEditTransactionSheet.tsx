@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, X } from "lucide-react";
+import { useOptionalFinancialData } from "../../context/FinancialDataContext";
 import {
   ApiError,
   fetchTransactions,
@@ -49,6 +50,7 @@ export function QuickEditTransactionSheet({
   onClose,
   onSaved,
 }: QuickEditTransactionSheetProps) {
+  const fin = useOptionalFinancialData();
   const [description, setDescription] = useState("");
   const [amountStr, setAmountStr] = useState("");
   const [txType, setTxType] = useState<"expense" | "income" | "transfer">(
@@ -165,6 +167,14 @@ export function QuickEditTransactionSheet({
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        fin?.notifyDataChanged();
+      }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal memperbarui transaksi."),
       );

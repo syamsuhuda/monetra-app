@@ -52,6 +52,7 @@ export class WhatsAppService {
           body,
         },
       }),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!response.ok) {

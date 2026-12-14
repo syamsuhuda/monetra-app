@@ -19,6 +19,7 @@ import {
   executeIdempotent,
   validateIdempotencyKeyHeader,
 } from '../../services/idempotencyService';
+import { getWibDayRange } from '../../utils/wibDate';
 import type { Env } from '../../types/env';
 import {
   isValidUuid,
@@ -32,6 +33,21 @@ export const webDebtRoutes = new Hono<{ Bindings: Env }>();
 
 const MAX_SAFE_AMOUNT = 1_000_000_000_000;
 
+const StrictCalendarDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format jatuh tempo harus YYYY-MM-DD.')
+  .refine(
+    (v) => {
+      try {
+        getWibDayRange(v);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    'Tanggal jatuh tempo tidak valid di kalender.'
+  );
+
 const CreateDebtSchema = z
   .object({
     direction: z.enum(['payable', 'receivable']),
@@ -42,11 +58,7 @@ const CreateDebtSchema = z
       .positive('Nominal harus lebih dari 0.')
       .max(MAX_SAFE_AMOUNT, 'Nominal melebihi batas maksimum aman (Rp1 triliun).')
       .refine((v) => Number.isSafeInteger(v), 'Nominal terlalu besar.'),
-    dueDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format jatuh tempo harus YYYY-MM-DD.')
-      .nullable()
-      .optional(),
+    dueDate: StrictCalendarDateSchema.nullable().optional(),
     note: z.string().trim().max(300).nullable().optional(),
     affectsWallet: z.boolean().optional().default(false),
     walletId: z.string().uuid('Dompet tidak valid.').nullable().optional(),
@@ -65,12 +77,9 @@ const UpdateDebtSchema = z.object({
     .max(MAX_SAFE_AMOUNT, 'Nominal melebihi batas maksimum aman (Rp1 triliun).')
     .refine((v) => Number.isSafeInteger(v), 'Nominal terlalu besar.')
     .optional(),
-  dueDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format jatuh tempo harus YYYY-MM-DD.')
-    .nullable()
-    .optional(),
+  dueDate: StrictCalendarDateSchema.nullable().optional(),
   note: z.string().trim().max(300).nullable().optional(),
+  expectedUpdatedAt: z.string().trim().min(1).optional(),
 });
 
 const DebtPaymentSchema = z.object({
@@ -138,7 +147,10 @@ webDebtRoutes.post('/debts', async (c) => {
     scheduleBackground: (task) => scheduleBackgroundTask(c, task),
     execute: async () => {
       try {
-        const res = await createDebt(supabase, user.id, parsed.data);
+        const res = await createDebt(supabase, user.id, {
+          ...parsed.data,
+          ...(idempCheck.key ? { idempotencyKey: idempCheck.key } : {}),
+        });
         return { status: 201, body: res };
       } catch (err) {
         if (err instanceof InsufficientBalanceError) {
@@ -270,6 +282,16 @@ webDebtRoutes.patch('/debts/:id', async (c) => {
       return c.json({ error: err.message }, 400);
     }
     const msg = err instanceof Error ? err.message : '';
+    if (msg === 'CONFLICT_STALE_DATA') {
+      return c.json(
+        {
+          error:
+            'Catatan utang/piutang ini baru saja diubah dari perangkat lain. Muat ulang lalu coba lagi ya.',
+          code: 'CONFLICT_STALE_DATA',
+        },
+        409
+      );
+    }
     if (msg === 'TOTAL_BELOW_PAID') {
       return c.json(
         { error: 'Total nominal tidak boleh lebih kecil dari jumlah yang sudah dibayar.' },

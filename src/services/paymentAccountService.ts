@@ -37,7 +37,29 @@ export const UpdatePaymentAccountsSchema = z.object({
   accounts: z
     .array(PaymentAccountInputSchema)
     .max(MAX_PAYMENT_ACCOUNTS, `Maksimal ${MAX_PAYMENT_ACCOUNTS} rekening pembayaran.`),
+  expectedAccountsHash: z.string().trim().min(1).max(128).optional(),
 });
+
+export async function computePaymentAccountsHash(
+  accounts: PaymentAccount[]
+): Promise<string> {
+  const canonical = JSON.stringify(
+    accounts.map((a) => ({
+      id: a.id,
+      label: a.label,
+      accountNumber: a.accountNumber,
+      accountName: a.accountName,
+      isDefault: Boolean(a.isDefault),
+    }))
+  );
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(canonical)
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 export function normalizePaymentAccounts(raw: unknown): PaymentAccount[] {
   if (!Array.isArray(raw)) return [];

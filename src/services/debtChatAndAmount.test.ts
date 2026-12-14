@@ -281,10 +281,10 @@ describe('Chat Debt Installments & Settlements (Single Source of Truth on public
     const { mockTxService, wallets, debts } = createDebtChatHarness();
     const orchestrator = new BotOrchestrator(mockTxService);
 
-    // 1. "syamsu bayar hutang 2 juta" -> receivable partial payment (-2jt remaining, +2jt BCA)
+    // 1. "syamsu bayar hutang 2 juta bca" -> receivable partial payment (-2jt remaining, +2jt BCA)
     const r1 = await orchestrator.processMessage({
       user: USER,
-      text: 'syamsu bayar hutang 2 juta',
+      text: 'syamsu bayar hutang 2 juta bca',
       source: 'web',
       externalMessageId: 'web_debt_1',
     });
@@ -299,10 +299,10 @@ describe('Chat Debt Installments & Settlements (Single Source of Truth on public
     expect(debts[0].status).toBe('partial');
     expect(wallets[0].current_balance).toBe(3_000_000);
 
-    // 2. "syamsu membayar hutang 100" -> literal Rp100 (NOT Rp100.000), remaining Rp347.999.900
+    // 2. "syamsu membayar hutang 100 bca" -> literal Rp100 (NOT Rp100.000), remaining Rp347.999.900
     const r2 = await orchestrator.processMessage({
       user: USER,
-      text: 'syamsu membayar hutang 100',
+      text: 'syamsu membayar hutang 100 bca',
       source: 'web',
       externalMessageId: 'web_debt_2',
     });
@@ -315,10 +315,10 @@ describe('Chat Debt Installments & Settlements (Single Source of Truth on public
     expect(debts[0].status).toBe('partial');
     expect(wallets[0].current_balance).toBe(3_000_100);
 
-    // 3. "syamsu bayar hutang 500 juta" -> rejected cleanly with remaining amount
+    // 3. "syamsu bayar hutang 500 juta bca" -> rejected cleanly with remaining amount
     const r3 = await orchestrator.processMessage({
       user: USER,
-      text: 'syamsu bayar hutang 500 juta',
+      text: 'syamsu bayar hutang 500 juta bca',
       source: 'web',
       externalMessageId: 'web_debt_3',
     });
@@ -330,10 +330,10 @@ describe('Chat Debt Installments & Settlements (Single Source of Truth on public
     }
     expect(debts[0].paid_amount).toBe(2_000_100);
 
-    // 4. "aku bayar hutang ke budi 50rb" -> targets payable ("Utangku"), decreases BCA by -50rb
+    // 4. "aku bayar hutang ke budi 50rb bca" -> targets payable ("Utangku"), decreases BCA by -50rb
     const r4 = await orchestrator.processMessage({
       user: USER,
-      text: 'aku bayar hutang ke budi 50rb',
+      text: 'aku bayar hutang ke budi 50rb bca',
       source: 'web',
       externalMessageId: 'web_debt_4',
     });
@@ -371,6 +371,7 @@ describe('Chat Debt Installments & Settlements (Single Source of Truth on public
                         args: {
                           debtor_name: 'syamsu',
                           amount: 100000,
+                          wallet_name: 'BCA',
                         },
                       },
                     },
@@ -395,7 +396,7 @@ describe('Chat Debt Installments & Settlements (Single Source of Truth on public
         USER_NICKNAME: 'Bos',
       },
       user: USER,
-      text: 'tolong catat barusan syamsu balikin 100 ya',
+      text: 'tolong catat barusan syamsu balikin 100 ya bca',
       externalMessageId: 'web_ai_debt_1',
       txService: mockTxService,
     });

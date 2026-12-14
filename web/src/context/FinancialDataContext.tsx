@@ -2,6 +2,8 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -9,6 +11,8 @@ import {
   persistHideBalance,
   readInitialHideBalance,
 } from "../lib/privacyStorage";
+
+const FOREGROUND_SYNC_THROTTLE_MS = 5_000;
 
 interface FinancialDataContextValue {
   dataVersion: number;
@@ -30,10 +34,43 @@ export function FinancialDataProvider({
   const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(
     readInitialHideBalance,
   );
+  const lastForegroundSyncRef = useRef<number>(0);
 
   const notifyDataChanged = useCallback(() => {
     setDataVersion((prev) => prev + 1);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+
+    const triggerForegroundSync = () => {
+      const now = Date.now();
+      if (now - lastForegroundSyncRef.current < FOREGROUND_SYNC_THROTTLE_MS) {
+        return;
+      }
+      lastForegroundSyncRef.current = now;
+      notifyDataChanged();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        triggerForegroundSync();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      triggerForegroundSync();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
+    };
+  }, [notifyDataChanged]);
 
   const toggleBalanceHidden = useCallback(() => {
     setIsBalanceHidden((prev) => {

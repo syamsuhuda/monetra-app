@@ -17,20 +17,24 @@ export const UNGROUNDED_DATA_FALLBACK_TEXT =
   'Maaf, angka atau ringkasan tersebut belum berhasil dipastikan dari catatan Anda.\n\nCoba tanyakan ulang dengan periode, nama dompet, atau kategori yang lebih jelas.';
 
 const MUTATION_VERBS_PATTERN =
-  '(?:dibersihkan|bersihkan|membersihkan|dihapus|hapus|menghapus|diperbarui|perbarui|memperbarui|diubah|ubah|mengubah|digabungkan|gabungkan|menggabungkan|dibatalkan|batalkan|membatalkan|dicatat|catat|mencatat|disimpan|simpan|menyimpan|ditransfer|transfer|mentransfer|dilunasi|lunasi|melunasi|dibayar|bayar|membayar|disesuaikan|sesuaikan|menyesuaikan|diatur|atur|mengatur|dikoreksi|koreksi|mengoreksi|direvisi|revisi|merevisi|diupdate|update|mengupdate|dipindahkan|pindahkan|memindahkan|dipotong|potong|memotong|dikembalikan|kembalikan|mengembalikan|ditambahkan|tambahkan|menambahkan|dikurangi|kurangi|mengurangi|ditalangi|talangi|menalangi|displit)';
+  '(?:dibersihkan|bersihkan|membersihkan|dihapus|hapus|menghapus|diperbarui|perbarui|memperbarui|diubah|ubah|mengubah|digabungkan|gabungkan|menggabungkan|dibatalkan|batalkan|membatalkan|dicatat|catat|mencatat|dicatet|catet|disimpan|simpan|menyimpan|dimasukkan|masukkan|dimasukin|masukin|ditransfer|transfer|mentransfer|dilunasi|lunasi|melunasi|dibayar|bayar|membayar|disesuaikan|sesuaikan|menyesuaikan|diatur|atur|mengatur|diset|dikoreksi|koreksi|mengoreksi|direvisi|revisi|merevisi|diupdate|di-update|update|mengupdate|dipindahkan|pindahkan|memindahkan|dipotong|potong|memotong|dikembalikan|kembalikan|mengembalikan|ditambahkan|tambahkan|menambahkan|dikurangi|kurangi|mengurangi|ditalangi|talangi|menalangi|displit|ditandai)';
 
 const POSITIVE_MUTATION_CLAIM_REGEX = new RegExp(
   [
-    `\\b(?:sudah|udah|telah)\\s+(?:monetra\\s+|saya\\s+|aku\\s+|kami\\s+)?${MUTATION_VERBS_PATTERN}\\b`,
-    `\\bberhasil\\s+(?:monetra\\s+)?${MUTATION_VERBS_PATTERN}\\b`,
+    `\\b(?:sudah|udah|telah)\\s+(?:(?:monetra|saya|aku|kami|otomatis|langsung|resmi)\\s+){0,2}${MUTATION_VERBS_PATTERN}\\b`,
+    `\\b(?:berhasil|sukses|selesai)\\s+(?:(?:monetra|saya|aku|kami|otomatis|langsung|resmi)\\s+){0,2}${MUTATION_VERBS_PATTERN}\\b`,
+    `\\b(?:otomatis|langsung|resmi)\\s+(?:di(?:catat|catet|simpan|masukkan|masukin|hapus|ubah|perbarui|sesuaikan|transfer|lunasi|bayar|potong|tambahkan|kurangi|batalkan|tandai|set|update|-update)|tercatat|tersimpan|terhapus|terpotong|terbayar|terlunasi)\\b`,
     `\\b(?:tercatat|tersimpan|terhapus|terpotong|terupdate|terbayar|terlunasi|tertransfer|terkoreksi|terbatalkan)\\b`,
-    `\\b(?:sudah|udah|telah)\\s+(?:masuk|lunas|berubah|bertambah|berkurang)\\b`,
-    `\\b(?:saldo|budget|anggaran|transaksi|utang|hutang|piutang)\\s+(?:[a-z0-9._-]+\\s+){0,3}(?:berhasil\\s+|sudah\\s+|udah\\s+|telah\\s+)?(?:diperbarui|disesuaikan|diubah|dicatat|dihapus|dibatalkan|dilunasi|ditransfer|dipotong|ditambahkan|dikurangi|lunas)\\b`,
-    `\\b(?:siap|oke|ok|beres|done)[,!\\s]+(?:(?:bos|kak)[,!\\s]+)?(?:saya\\s+|aku\\s+|monetra\\s+)?(?:sudah\\s+|udah\\s+)?(?:catat|simpan|hapus|ubah|lunasi|transfer|potong)\\b`,
-    `\\b(?:beres|done)[,!\\s]+(?:utang|hutang|piutang)\\s+\\S+\\s+lunas\\b`,
+    `\\b(?:sudah|udah|telah)\\s+(?:masuk|lunas|berubah|bertambah|berkurang|ditandai\\s+(?:lunas|dibayar|selesai))\\b`,
+    `\\b(?:saldo|budget|anggaran|transaksi|utang|hutang|piutang|tagihan|pengeluaran|pemasukan|transfer)\\s+(?:[a-z0-9._-]+\\s+){0,3}(?:(?:berhasil|sukses|selesai|sudah|udah|telah|otomatis|langsung|resmi)\\s+){0,2}(?:diperbarui|disesuaikan|diubah|dicatat|dicatet|disimpan|dimasukkan|dimasukin|dihapus|dibatalkan|dilunasi|dibayar|ditransfer|dipotong|ditambahkan|dikurangi|ditandai|diset|diupdate|di-update|lunas)\\b`,
+    `\\b(?:siap|oke|ok|beres|done)[,!\\s]+(?:(?:bos|kak)[,!\\s]+)?(?:(?:saya|aku|kami|monetra|otomatis|langsung)\\s+){0,2}(?:sudah\\s+|udah\\s+)?(?:catat|catet|simpan|masukin|masukkan|hapus|ubah|lunasi|transfer|potong|tandai|set)\\b`,
+    `\\b(?:beres|done)[,!\\s]+(?:utang|hutang|piutang|tagihan)\\s+\\S+\\s+(?:lunas|dibayar)\\b`,
   ].join('|'),
   'gi'
 );
+
+const REASSURANCE_NEGATION_EXCLUSION_REGEX =
+  /\b(?:tidak\s+usah|tak\s+usah|tidak\s+perlu|tak\s+perlu|jangan|gak\s+usah|ga\s+usah)\s+(?:khawatir|cemas|bingung|ragu)\b/gi;
 
 const LOCAL_NEGATION_BEFORE_CLAIM_REGEX =
   /(?:^|[\n.!?;,])\s*(?:[^.!?;,\n]{0,45})?\b(?:belum|tidak|gagal|tak|bukan|jangan|dilarang|tanpa|tidak\s+ada|belum\s+ada|tidak\s+jadi|batal)\b(?:\s+\w+){0,5}\s*$/i;
@@ -39,24 +43,35 @@ const CONTRASTIVE_CONJUNCTION_REGEX =
   /\b(?:tapi|tetapi|namun|jadi|sehingga|malah|melainkan)\b/gi;
 
 const QUESTION_OR_OFFER_BEFORE_CLAIM_REGEX =
-  /(?:apakah|mau|ingin|perlu|boleh|kalau|jika|bila|sebelum|akan|nanti|untuk)\s+(?:\w+\s+){0,5}$/i;
+  /(?:apakah|mau|ingin|perlu|boleh|kalau|jika|bila|sebelum|akan|nanti)\s+(?:\w+\s+){0,5}$/i;
 
 const READONLY_OR_DUPLICATE_TERCATAT_PREFIX_REGEX =
-  /\b(?:baru\s+saja|saat\s+ini|sebelumnya|yang|pengeluaran|pemasukan|total|saldo\s+[a-z0-9._-]+(?:\s+saat\s+ini)?)\s*$/i;
+  /\b(?:saat\s+ini|sebelumnya|yang|total(?:\s+(?:pengeluaran|pemasukan))?|saldo\s+[a-z0-9._-]+(?:\s+saat\s+ini)?)\s*$/i;
+
+const DUPLICATE_WARNING_BARU_SAJA_SUFFIX_REGEX =
+  /^\s*(?:pada\s+\d|beberapa\s+(?:detik|menit)\s+lalu)/i;
 
 const REJECTION_DIBATALKAN_SUFFIX_REGEX =
   /^\s*(?:karena|—|-|:)\s*(?:saldo|dompet|nominal|akan\s+membuat)/i;
 
+function stripInlineMarkdownEmphasis(text: string): string {
+  return text
+    .replace(/\*\*|__|`/g, '')
+    .replace(/(^|[\s(>\[,;:!?])[*_]+(?=\S)/g, '$1')
+    .replace(/(?<=\S)[*_]+(?=$|[\s)<\].,;:!?])/g, '');
+}
+
 /**
  * Per-match anti-action-hallucination detector.
- * Strips inline Markdown emphasis before matching (defeating "**dicatat**" splits),
- * checks local negation strictly after contrastive conjunctions ("tapi"/"jadi"),
- * restricts question context to the same sentence, and permits read-only/duplicate/rejection phrasing.
+ * Strips inline Markdown emphasis (including single * / _) before matching,
+ * checks local negation strictly after contrastive conjunctions ("tapi"/"jadi")
+ * while excluding reassurance phrases ("jangan khawatir"),
+ * restricts question context to the same clause, and permits read-only/rejection phrasing.
  */
 export function detectHallucinatedMutationClaim(replyText: string): boolean {
   if (!replyText || !replyText.trim()) return false;
 
-  const normalized = replyText.replace(/\*\*|__|`/g, '');
+  const normalized = stripInlineMarkdownEmphasis(replyText);
 
   POSITIVE_MUTATION_CLAIM_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -72,12 +87,18 @@ export function detectHallucinatedMutationClaim(replyText: string): boolean {
     const rawPrefixWindow = normalized.slice(Math.max(0, startIdx - 50), startIdx);
     const tailSnippet = normalized.slice(matchEnd, Math.min(normalized.length, matchEnd + 50));
 
-    // Permit legitimate read-only reporting or duplicate warnings ("baru saja tercatat", "pengeluaran tercatat", "saat ini tercatat")
-    if (
-      /^(?:tercatat|tersimpan)$/i.test(matchedText) &&
-      READONLY_OR_DUPLICATE_TERCATAT_PREFIX_REGEX.test(rawPrefixWindow)
-    ) {
-      continue;
+    // Permit legitimate read-only reporting ("saat ini tercatat", "total pengeluaran tercatat")
+    // or explicit timestamped duplicate warnings ("baru saja tercatat pada 12:00 WIB")
+    if (/^(?:tercatat|tersimpan)$/i.test(matchedText)) {
+      if (READONLY_OR_DUPLICATE_TERCATAT_PREFIX_REGEX.test(rawPrefixWindow)) {
+        continue;
+      }
+      if (
+        /\bbaru\s+saja\s*$/i.test(rawPrefixWindow) &&
+        DUPLICATE_WARNING_BARU_SAJA_SUFFIX_REGEX.test(tailSnippet)
+      ) {
+        continue;
+      }
     }
 
     // Permit rejection phrasing ("Transaksi dibatalkan karena saldo dompet BCA belum cukup")
@@ -100,12 +121,16 @@ export function detectHallucinatedMutationClaim(replyText: string): boolean {
       localPrefix = rawPrefixWindow.slice(lastContrastEnd);
     }
 
-    if (LOCAL_NEGATION_BEFORE_CLAIM_REGEX.test(localPrefix)) {
+    const prefixWithoutReassurance = localPrefix.replace(
+      REASSURANCE_NEGATION_EXCLUSION_REGEX,
+      ' '
+    );
+    if (LOCAL_NEGATION_BEFORE_CLAIM_REGEX.test(prefixWithoutReassurance)) {
       continue;
     }
 
-    // Check question/offer ONLY within the current sentence (stop at . ! or newline)
-    const sameSentenceTail = normalized.slice(startIdx).split(/[.!\n]/)[0] ?? '';
+    // Check question/offer ONLY within the current clause (stop at . ! , or newline)
+    const sameSentenceTail = normalized.slice(startIdx).split(/[.!\n,]/)[0] ?? '';
     if (
       QUESTION_OR_OFFER_BEFORE_CLAIM_REGEX.test(localPrefix) &&
       sameSentenceTail.includes('?')
@@ -123,16 +148,24 @@ export function detectHallucinatedMutationClaim(replyText: string): boolean {
 }
 
 const RUPIAH_DECIMAL_UNIT_REGEX =
-  /\b(?:rp\.?|idr)\s*(\d+(?:[.,]\d{1,2}))\s*(rb|ribu|k|jt|juta|m|miliar|milyar)\b/gi;
+  /\b(?:rp\.?|idr)\s*(\d+(?:[.,]\d{1,3}))\s*(rb|ribu|k|jt|juta|m|miliar|milyar)\b/gi;
 
 const RUPIAH_IN_REPLY_REGEX =
-  /\b(?:rp\.?|idr)\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(rb|ribu|k|jt|juta|m|miliar|milyar|perak)?\b/gi;
+  /\b(?:rp\.?|idr)\s*(\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(rb|ribu|k|jt|juta|m|miliar|milyar|perak|rupiah)?\b/gi;
 
 const NON_RP_UNIT_AMOUNT_REGEX =
-  /(?<![a-z0-9.,])(\d+(?:[.,]\d{1,2})?)\s*(rb|ribu|k|jt|juta|miliar|milyar|perak)\b/gi;
+  /(?<![a-z0-9.,])(\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d{1,3})?)\s*(rb|ribu|k|jt|juta|miliar|milyar|perak|rupiah)\b/gi;
 
 const NON_RP_GROUPED_OR_LARGE_INT_REGEX =
-  /(?<![a-z0-9.,])(\d{1,3}(?:\.\d{3})+|\d{5,})(?![a-z0-9])(?![.,]\d)/g;
+  /(?<![a-z0-9.,])(\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d{5,})(?:,00|\.00)?(?![a-z0-9])(?![.,]\d)/g;
+
+const BARE_4DIGIT_REGEX = /(?<![a-z0-9.,])(\d{4})(?![a-z0-9.,])/g;
+
+const FINANCIAL_CONTEXT_NEAR_4DIGIT_REGEX =
+  /\b(?:saldo|total|pengeluaran|pemasukan|belanja|jajan|sisa|utang|hutang|piutang|tagihan|nominal|sebesar|senilai|selisih|budget|anggaran|biaya|harga|bayar|dibayar|transfer)\b/i;
+
+const DATE_YEAR_CONTEXT_BEFORE_4DIGIT_REGEX =
+  /\b(?:tahun|thn|bulan|jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|agt|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?)\s*$/i;
 
 function parseUnitMultiplier(unit: string): number {
   const u = unit.toLowerCase();
@@ -140,6 +173,33 @@ function parseUnitMultiplier(unit: string): number {
   if (u === 'jt' || u === 'juta') return 1_000_000;
   if (u === 'm' || u === 'miliar' || u === 'milyar') return 1_000_000_000;
   return 1;
+}
+
+function parseGroupedOrDecimalWithUnit(rawNum: string, rawUnit: string): number | null {
+  const multiplier = parseUnitMultiplier(rawUnit);
+  if (multiplier > 1) {
+    const isThousandGroupedDot = /^\d{1,3}(?:\.\d{3})+$/.test(rawNum);
+    const isThousandGroupedComma = /^\d{1,3}(?:,\d{3})+$/.test(rawNum);
+    const isMillionOrBillion = multiplier >= 1_000_000;
+    const treatAsDecimal =
+      (isMillionOrBillion && /^\d{1,2}[.,]\d{1,3}$/.test(rawNum)) ||
+      (!isThousandGroupedDot && !isThousandGroupedComma);
+    const normalized = treatAsDecimal
+      ? rawNum.replace(',', '.')
+      : rawNum.replace(/[.,]/g, '');
+    const base = Number.parseFloat(normalized);
+    if (!Number.isFinite(base) || base < 0) return null;
+    return Math.round(base * multiplier);
+  }
+  const strippedCents = rawNum.replace(/[.,]00$/, '');
+  const isGrouped =
+    /^\d{1,3}(?:\.\d{3})+$/.test(strippedCents) ||
+    /^\d{1,3}(?:,\d{3})+$/.test(strippedCents);
+  const cleaned = isGrouped
+    ? strippedCents.replace(/[.,]/g, '')
+    : strippedCents.replace(',', '.');
+  const val = Number.parseFloat(cleaned);
+  return Number.isFinite(val) && val >= 0 ? Math.round(val) : null;
 }
 
 function stripDatesAndTimesForGrounding(text: string): string {
@@ -151,42 +211,44 @@ function stripDatesAndTimesForGrounding(text: string): string {
 
 /**
  * Extracts all explicit Rupiah currency values mentioned in an assistant reply,
- * supporting both comma and dot decimal shorthands (e.g. "Rp1,5jt", "Rp1.5jt", "IDR 50.000").
+ * stripping inline markdown emphasis and supporting ID/EN thousands, trailing cents,
+ * 3-decimal scaling units ("Rp1,255 juta"), and "rupiah" suffixes.
  */
 export function extractRupiahAmountsFromReply(replyText: string): number[] {
   if (!replyText) return [];
+  const normalizedReply = stripInlineMarkdownEmphasis(replyText);
   const results: number[] = [];
 
-  // Pass 1: Explicit decimal + multiplier unit ("Rp1.5jt", "Rp2,5rb") so "Rp1.5jt" never parses as 1
-  const masked = replyText.replace(
+  // Pass 1: Explicit decimal + multiplier unit ("Rp1.5jt", "Rp2,5rb", "Rp1,255 juta")
+  const masked = normalizedReply.replace(
     RUPIAH_DECIMAL_UNIT_REGEX,
     (_full, rawNum: string, rawUnit: string) => {
-      const base = Number.parseFloat(rawNum.replace(',', '.'));
-      const num = Math.round(base * parseUnitMultiplier(rawUnit));
-      if (Number.isFinite(num) && num >= 0) {
+      const num = parseGroupedOrDecimalWithUnit(rawNum, rawUnit);
+      if (num !== null && num >= 0) {
         results.push(num);
       }
       return ' ';
     }
   );
 
-  // Pass 2: Standard Rp/IDR amounts ("Rp50.000", "Rp 15000", "Rp200rb", "Rp50.000,00")
+  // Pass 2: Standard Rp/IDR amounts ("Rp50.000", "Rp 1,500,000", "Rp 15000", "Rp200rb", "Rp50.000,00")
   RUPIAH_IN_REPLY_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = RUPIAH_IN_REPLY_REGEX.exec(masked)) !== null) {
     const rawInt = match[1];
     const rawDec = match[2];
     const multiplier = parseUnitMultiplier(match[3] || '');
+    const digitsInt = rawInt.replace(/[.,]/g, '');
 
     let num: number;
     if (rawDec && multiplier > 1) {
-      const base = Number.parseFloat(`${rawInt.replace(/\./g, '')}.${rawDec}`);
+      const base = Number.parseFloat(`${digitsInt}.${rawDec}`);
       num = Math.round(base * multiplier);
     } else if (rawDec && multiplier === 1) {
-      const base = Number.parseFloat(`${rawInt.replace(/\./g, '')}.${rawDec}`);
+      const base = Number.parseFloat(`${digitsInt}.${rawDec}`);
       num = Math.round(base);
     } else {
-      const base = Number.parseInt(rawInt.replace(/\./g, ''), 10);
+      const base = Number.parseInt(digitsInt, 10);
       num = Math.round(base * multiplier);
     }
 
@@ -199,16 +261,17 @@ export function extractRupiahAmountsFromReply(replyText: string): number[] {
 }
 
 /**
- * Extracts BOTH Rp/IDR-prefixed figures AND unprefixed Indonesian monetary figures
- * (e.g. "50rb", "1,5jt", "200k", "50.000", "125000") so LLMs cannot bypass grounding by dropping "Rp".
+ * Extracts BOTH Rp/IDR-prefixed figures AND unprefixed Indonesian/English monetary figures
+ * (e.g. "50rb", "1,255 juta", "500,000", "50.000,00", "50000 rupiah", "total 5000") so LLMs cannot bypass grounding.
  */
 function extractAllMonetaryAmountsFromReply(replyText: string): number[] {
   if (!replyText) return [];
-  const results = extractRupiahAmountsFromReply(replyText);
+  const normalizedReply = stripInlineMarkdownEmphasis(replyText);
+  const results = extractRupiahAmountsFromReply(normalizedReply);
 
   // Remove already-extracted Rp/IDR spans + dates/times before scanning bare monetary amounts
   const stripped = stripDatesAndTimesForGrounding(
-    replyText
+    normalizedReply
       .replace(RUPIAH_DECIMAL_UNIT_REGEX, ' ')
       .replace(RUPIAH_IN_REPLY_REGEX, ' ')
   );
@@ -216,25 +279,77 @@ function extractAllMonetaryAmountsFromReply(replyText: string): number[] {
   const afterUnits = stripped.replace(
     NON_RP_UNIT_AMOUNT_REGEX,
     (_full, rawNum: string, rawUnit: string) => {
-      const base = Number.parseFloat(rawNum.replace(',', '.'));
-      const num = Math.round(base * parseUnitMultiplier(rawUnit));
-      if (Number.isFinite(num) && num > 0) {
+      const num = parseGroupedOrDecimalWithUnit(rawNum, rawUnit);
+      if (num !== null && num > 0) {
         results.push(num);
       }
       return ' ';
     }
   );
 
-  NON_RP_GROUPED_OR_LARGE_INT_REGEX.lastIndex = 0;
+  const afterGrouped = afterUnits.replace(
+    NON_RP_GROUPED_OR_LARGE_INT_REGEX,
+    (_full, rawNum: string) => {
+      const num = Number.parseInt(rawNum.replace(/[.,]/g, ''), 10);
+      if (Number.isFinite(num) && num >= 1000) {
+        results.push(num);
+      }
+      return ' ';
+    }
+  );
+
+  // Scan bare 4-digit integers near financial keywords (excluding calendar years like "tahun 2026")
+  BARE_4DIGIT_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = NON_RP_GROUPED_OR_LARGE_INT_REGEX.exec(afterUnits)) !== null) {
-    const num = Number.parseInt(match[1].replace(/\./g, ''), 10);
-    if (Number.isFinite(num) && num >= 1000) {
+  while ((match = BARE_4DIGIT_REGEX.exec(afterGrouped)) !== null) {
+    const num = Number.parseInt(match[1], 10);
+    if (!Number.isFinite(num) || num < 1000) continue;
+    const idx = match.index;
+    const before35 = afterGrouped.slice(Math.max(0, idx - 35), idx);
+    const window70 = afterGrouped.slice(
+      Math.max(0, idx - 35),
+      Math.min(afterGrouped.length, idx + match[0].length + 35)
+    );
+    if (
+      num >= 1990 &&
+      num <= 2099 &&
+      DATE_YEAR_CONTEXT_BEFORE_4DIGIT_REGEX.test(before35)
+    ) {
+      continue;
+    }
+    if (FINANCIAL_CONTEXT_NEAR_4DIGIT_REGEX.test(window70)) {
       results.push(num);
     }
   }
 
   return results;
+}
+
+const NON_MONETARY_PAYLOAD_KEYS = new Set([
+  'tx_count',
+  'shown_count',
+  'index',
+  'percentage',
+  'dueThisMonthCount',
+  'llmAmount',
+  'count',
+  'limit',
+  'status',
+  'httpStatus',
+  'qty',
+  'item_index',
+  'equal_count',
+  'daysUntilDue',
+  'intervalMonths',
+  'dueDay',
+]);
+
+function isFailedToolPayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return false;
+  }
+  const obj = payload as Record<string, unknown>;
+  return obj.ok === false || Boolean(obj.error);
 }
 
 function collectNumbersRecursively(
@@ -262,14 +377,24 @@ function collectNumbersRecursively(
     return;
   }
   if (typeof value === 'object') {
-    for (const v of Object.values(value as Record<string, unknown>)) {
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      if (NON_MONETARY_PAYLOAD_KEYS.has(key)) continue;
       collectNumbersRecursively(v, target, depth + 1);
     }
   }
 }
 
 const HISTORICAL_OR_AGGREGATE_QUERY_REGEX =
-  /\b(?:total\s+(?:pengeluaran|pemasukan|belanja|jajan|transaksi)|(?:pengeluaran|jajan|belanja)\s+(?:minggu|bulan|hari|kemarin|tahun|kategori|makan|transport|belanja|tagihan)|pemasukan\s+(?:minggu|bulan|hari|kemarin|tahun)|(?:minggu|bulan|tahun)\s+(?:ini|lalu|kemarin)\s+(?:habis|keluar|pengeluaran|pemasukan|jajan|belanja)|paling\s+boros|terbesar|rekap|ringkasan\s+(?:minggu|bulan|hari)|sisa\s+(?:budget|anggaran)|status\s+(?:budget|anggaran)|budget\s+(?:bulan|makan|transport|belanja|hiburan|kesehatan|tagihan)|riwayat\s+transaksi|berapa\s+(?:habis|keluar|pengeluaran|pemasukan|total\s+jajan|total\s+belanja))\b/i;
+  /\b(?:total\s+(?:pengeluaran|pemasukan|belanja|jajan|transaksi)|(?:pengeluaran|jajan|belanja)\s+(?:minggu|bulan|hari|kemarin|tahun|kategori|makan|transport|belanja|tagihan|jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?)|pemasukan\s+(?:minggu|bulan|hari|kemarin|tahun|jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?)|(?:minggu|bulan|tahun)\s+(?:ini|lalu|kemarin|jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?)\s+(?:habis|keluar|pengeluaran|pemasukan|jajan|belanja|berapa)|(?:uang|duit)\s+(?:keluar|masuk)|cash\s*flow|arus\s+kas|laporan\s+keuangan|paling\s+boros|terbesar|rekap|ringkasan\s+(?:minggu|bulan|hari)|sisa\s+(?:budget|anggaran)|status\s+(?:budget|anggaran)|budget\s+(?:bulan|makan|transport|belanja|hiburan|kesehatan|tagihan)|riwayat\s+transaksi|berapa\s+(?:habis|keluar|pengeluaran|pemasukan|total\s+jajan|total\s+belanja))\b/i;
+
+const CURRENT_DATA_OR_BALANCE_QUESTION_REGEX =
+  /\b(?:saldo|berapa\s+(?:saldo|total|sisa|utang|hutang|piutang|tagihan|pengeluaran|pemasukan|budget|anggaran)|cek\s+(?:saldo|utang|hutang|piutang|budget|anggaran|rekap)|benarkah|benar\s+gak|bener\s+gak|bukankah|bukan\s+kah|sisa\s+(?:saldo|utang|hutang|piutang|budget|anggaran)|(?:ya\s+)?kan\s*\??$)\b/i;
+
+const REPLY_SCOPED_REFERENCE_REGEX =
+  /\b(?:struk|nota|bon|receipt|pesan\s+ini|pesan\s+di\s+atas|di\s+atas|yang\s+ini|daftar\s+ini|list\s+ini)\b/i;
+
+const CORRECTION_PHRASE_REGEX =
+  /\b(?:bukan|sebenarnya|aslinya|tercatat|aktual|saat\s+ini|selisih|berbeda|koreksi|namun|tetapi|tapi|padahal|belum\s+ada|tidak\s+ada|kosong|tidak\s+ditemukan)\b/i;
 
 const READ_TOOLS_FOR_AGGREGATE = new Set([
   'query_financial_data',
@@ -412,29 +537,37 @@ export function verifyNumericGrounding(
     addReceiptMemoryAmounts(params.replyTargetReceiptMemory, dbGrounded);
   }
 
-  // 4. Recent context transactions + sum
-  let recentSum = 0;
+  // 4. Recent context transactions + separated organic expense & income sums (never mix directions)
+  let recentExpenseSum = 0;
+  let recentIncomeSum = 0;
   for (const tx of params.recentTransactions) {
     const amt = Math.abs(Math.round(Number(tx.amount || 0)));
     dbGrounded.add(amt);
-    recentSum += amt;
+    if (tx.type === 'expense') recentExpenseSum += amt;
+    else if (tx.type === 'income') recentIncomeSum += amt;
   }
-  if (recentSum > 0) dbGrounded.add(recentSum);
+  if (recentExpenseSum > 0) dbGrounded.add(recentExpenseSum);
+  if (recentIncomeSum > 0) dbGrounded.add(recentIncomeSum);
 
-  // 5. All tool payloads executed in this turn
+  // 5. Successful tool payloads executed in this turn (never ground numbers from failed/error payloads)
+  const validToolPayloads = params.toolPayloads.filter((p) => !isFailedToolPayload(p));
   const toolNumbers = new Set<number>();
-  for (const payload of params.toolPayloads) {
+  for (const payload of validToolPayloads) {
     collectNumbersRecursively(payload, toolNumbers);
   }
   for (const n of toolNumbers) {
     dbGrounded.add(n);
   }
 
-  // Check A: Historical / aggregate / budget question answered with Rupiah figures WITHOUT calling any read tool
-  // Skip Check A when the user is explicitly replying to an existing message or receipt memory (e.g. "rekap" of a pasted list).
-  const isReplyScoped = Boolean(
-    params.replyTargetContent || params.replyTargetReceiptMemory
-  );
+  // Check A: Historical / aggregate / budget question answered with Rupiah figures WITHOUT calling any read tool.
+  // Skip Check A ONLY when replying to a receipt/list WITHOUT asking for current/historical live DB periods or live balances.
+  const isAskingCurrentPeriodOrLiveBalance =
+    /\b(?:bulan\s+ini|minggu\s+ini|hari\s+ini|sekarang|saat\s+ini|bulan\s+lalu|minggu\s+lalu|kemarin|tahun\s+(?:ini|lalu)|saldo\s+(?:sekarang|saat\s+ini|terbaru|terkini)|berapa\s+saldo|cek\s+saldo)\b/i.test(
+      params.userText
+    );
+  const isReplyScoped =
+    Boolean(params.replyTargetReceiptMemory) ||
+    (Boolean(params.replyTargetContent) && !isAskingCurrentPeriodOrLiveBalance);
   const calledReadTool = params.executedTools.some((t) =>
     READ_TOOLS_FOR_AGGREGATE.has(t)
   );
@@ -452,9 +585,12 @@ export function verifyNumericGrounding(
   }
 
   // 6. Also allow numbers explicitly mentioned by the user (or in replied message + sums) + simple derived differences,
-  // EXCEPT when query_financial_data returned empty (0 rows) and the reply does not negate/refute the user's premise.
+  // EXCEPT:
+  // (a) when query_financial_data returned empty (0 rows) and the reply does not negate/refute the user's premise;
+  // (b) anti-sycophancy guard: when user asks/challenges balance or financial data, only whitelist userText numbers
+  //     if the reply ALSO cites an actual DB-grounded amount AND includes a correction/refutation phrase.
   const fullAllowed = new Set<number>(dbGrounded);
-  const queryPayloads = params.toolPayloads.filter(
+  const queryPayloads = validToolPayloads.filter(
     (p): p is { is_empty?: boolean; tx_count?: number } =>
       typeof p === 'object' &&
       p !== null &&
@@ -468,8 +604,19 @@ export function verifyNumericGrounding(
     /\b(?:belum\s+ada|tidak\s+ada|kosong|0\s+transaksi|tidak\s+ditemukan|bukan)\b/i.test(
       params.replyText
     );
+
+  const isDataOrBalanceQuestion =
+    CURRENT_DATA_OR_BALANCE_QUESTION_REGEX.test(params.userText) ||
+    HISTORICAL_OR_AGGREGATE_QUERY_REGEX.test(params.userText);
+  const replyHasActualDbFigure = mentionedRp.some((amt) =>
+    isAmountNearAny(amt, dbGrounded)
+  );
+  const replyHasCorrectionPhrase = CORRECTION_PHRASE_REGEX.test(params.replyText);
+
   const allowUserMentionedNumbers =
-    !allQueriesReturnedEmpty || replyRefutesEmptyClaim;
+    (!allQueriesReturnedEmpty || replyRefutesEmptyClaim) &&
+    (!isDataOrBalanceQuestion ||
+      (replyHasActualDbFigure && replyHasCorrectionPhrase));
 
   if (allowUserMentionedNumbers) {
     const userDerived = extractNumericCandidatesFromText(params.userText);
@@ -503,8 +650,15 @@ export function verifyNumericGrounding(
       }
     }
   };
-  addReplyTextAmounts(params.replyTargetContent);
-  addReplyTextAmounts(params.replyTargetPairedContent);
+  // Prevent stale balances from old replied messages from leaking into current balance/data answers
+  const shouldAllowReplyAmounts =
+    !isAskingCurrentPeriodOrLiveBalance ||
+    Boolean(params.replyTargetReceiptMemory) ||
+    REPLY_SCOPED_REFERENCE_REGEX.test(params.userText);
+  if (shouldAllowReplyAmounts) {
+    addReplyTextAmounts(params.replyTargetContent);
+    addReplyTextAmounts(params.replyTargetPairedContent);
+  }
 
   // Check B: Every monetary amount in reply must be grounded
   const ungrounded = mentionedRp.filter((amt) => !isAmountNearAny(amt, fullAllowed));

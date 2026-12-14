@@ -12,6 +12,7 @@ import {
   confirmBalanceAdjustment,
 } from '../services/balanceAdjustmentService';
 import { BotOrchestrator } from '../services/botOrchestrator';
+import type { ResolvedReplyTarget } from '../services/chatHistoryService';
 import { checkExpenseBudgetWarnings } from '../services/budgetWarningService';
 import { deleteDebt } from '../services/debtService';
 import {
@@ -216,8 +217,13 @@ async function handleTelegramUpdate(
       await handleMessage(update.message, allowedIds, env, update.update_id);
     }
   } catch (err) {
-    const errCode = err instanceof Error ? err.message : 'Unknown error';
-    console.error('[telegram-webhook] Processing failed:', errCode);
+    const rawErr = err instanceof Error ? err.message : 'Unknown error';
+    const token = env.TELEGRAM_BOT_TOKEN?.trim();
+    const scrubbedErr = (token ? rawErr.split(token).join('<REDACTED>') : rawErr).replace(
+      /bot\d+:[A-Za-z0-9_-]{20,}/g,
+      'bot<REDACTED>'
+    );
+    console.error('[telegram-webhook] Processing failed:', scrubbedErr);
     const fallbackChatId =
       update.message?.chat.id ?? update.callback_query?.message?.chat.id;
     if (fallbackChatId) {
@@ -301,12 +307,30 @@ async function handleMessage(
 
     const orchestrator = new BotOrchestrator(txService);
     const timeZone = env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta';
+    const replyText =
+      message.reply_to_message?.text?.trim() ||
+      message.reply_to_message?.caption?.trim() ||
+      '';
+    const replyTarget: ResolvedReplyTarget | null =
+      replyText && message.reply_to_message
+        ? {
+            id: `tg_reply_${chatId}_${message.reply_to_message.message_id}`,
+            role: message.reply_to_message.from?.is_bot ? 'model' : 'user',
+            content: replyText,
+            created_at: new Date(
+              (message.reply_to_message.date ?? message.date) * 1000
+            ).toISOString(),
+            image_path: null,
+            receipt_memory: null,
+          }
+        : null;
     const result = await orchestrator.processMessage({
       user,
       text: message.text,
       source: 'telegram',
       externalMessageId: `tg_${chatId}_${message.message_id}`,
       timeZone,
+      replyTarget,
       env: {
         AI_API_KEY: env.AI_API_KEY,
         AI_PROVIDER: env.AI_PROVIDER,
@@ -374,7 +398,7 @@ async function handleMessage(
     key: tgUpdKey,
     endpoint: 'POST /api/v1/webhook/telegram:message',
     requestHash: reqHash,
-    staleSeconds: 90,
+    staleSeconds: 150,
     execute: runMessageLogic,
   });
 }
@@ -457,7 +481,7 @@ async function handleReceiptPhotoMessage(params: {
       categories,
     });
 
-    const items: PendingReceiptItem[] = ocr.items.slice(0, 20).map((it) => {
+    const items: PendingReceiptItem[] = ocr.items.slice(0, 50).map((it) => {
       const qty = it.qty || 1;
       const unitPrice =
         it.unit_price && it.unit_price > 0
@@ -686,7 +710,11 @@ async function handleCallbackQuery(
     return;
   }
 
-  const cbKey = `tg_cb_${callbackQuery.id || updateId || `${targetChatId}_${messageId}`}`.slice(0, 128);
+  // CONC-M2: Key undo_last callbacks by chat+message so rapid double-taps cannot undo 2 consecutive transactions
+  const cbKey =
+    parsedAction.action === 'undo_last' && messageId !== undefined
+      ? `tg_undo_last_${targetChatId}_${messageId}`.slice(0, 128)
+      : `tg_cb_${callbackQuery.id || updateId || `${targetChatId}_${messageId}`}`.slice(0, 128);
   const cbHash = await computeSha256Hex(`${cbKey}:${callbackQuery.data ?? ''}`);
   await executeIdempotent({
     supabase,
@@ -694,7 +722,7 @@ async function handleCallbackQuery(
     key: cbKey,
     endpoint: 'POST /api/v1/webhook/telegram:callback',
     requestHash: cbHash,
-    staleSeconds: 60,
+    staleSeconds: 150,
     execute: async () => {
       await executeTelegramCallbackAction({
         callbackQuery,

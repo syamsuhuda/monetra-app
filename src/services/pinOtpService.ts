@@ -122,6 +122,8 @@ async function signVerificationHmac(data: string, secret: string): Promise<strin
   return toBase64Url(new Uint8Array(sig));
 }
 
+const OTP_VERIFICATION_HMAC_PREFIX = 'otp-verify:';
+
 export async function signVerificationToken(
   payload: {
     otpId: string;
@@ -132,9 +134,12 @@ export async function signVerificationToken(
   nowMs: number = Date.now()
 ): Promise<string> {
   const exp = Math.floor((nowMs + VERIFICATION_TOKEN_TTL_MS) / 1000);
-  const body = { ...payload, exp };
+  const body = { typ: 'otp_verification' as const, ...payload, exp };
   const payloadB64 = toBase64Url(encoder.encode(JSON.stringify(body)));
-  const sigB64 = await signVerificationHmac(payloadB64, secret);
+  const sigB64 = await signVerificationHmac(
+    `${OTP_VERIFICATION_HMAC_PREFIX}${payloadB64}`,
+    secret
+  );
   return `${payloadB64}.${sigB64}`;
 }
 
@@ -152,7 +157,10 @@ export async function verifyVerificationToken(
   const [payloadB64, providedSig] = parts;
   if (!payloadB64 || !providedSig) return { valid: false };
 
-  const expectedSig = await signVerificationHmac(payloadB64, secret);
+  const expectedSig = await signVerificationHmac(
+    `${OTP_VERIFICATION_HMAC_PREFIX}${payloadB64}`,
+    secret
+  );
   if (!timingSafeEqualStrings(providedSig, expectedSig)) {
     return { valid: false };
   }
@@ -162,12 +170,14 @@ export async function verifyVerificationToken(
 
   try {
     const parsed = JSON.parse(decoder.decode(bytes)) as {
+      typ?: string;
       otpId?: string;
       userId?: string;
       purpose?: string;
       exp?: number;
     };
     if (
+      parsed.typ !== 'otp_verification' ||
       !parsed.otpId ||
       parsed.userId !== expectedUserId ||
       parsed.purpose !== expectedPurpose ||
@@ -206,77 +216,134 @@ export async function requestPinOtp(params: {
     );
   }
 
-  const oneHourAgoIso = new Date(nowMs - 60 * 60 * 1000).toISOString();
-  const { data: recentRows, error: recentErr } = await supabase
-    .from('pin_otp_codes')
-    .select('id, created_at')
-    .eq('user_id', userId)
-    .gte('created_at', oneHourAgoIso)
-    .order('created_at', { ascending: false });
-
-  if (recentErr) {
-    throw new PinOtpError(500, 'Gagal memeriksa riwayat permintaan kode verifikasi.');
-  }
-
-  const recent = (recentRows ?? []) as Array<{ id: string; created_at: string }>;
-  if (recent.length > 0) {
-    const latestMs = Date.parse(recent[0].created_at);
-    const elapsedMs = nowMs - latestMs;
-    if (elapsedMs < OTP_COOLDOWN_MS) {
-      const unlockAtMs = latestMs + OTP_COOLDOWN_MS;
-      const retryAfter = Math.max(1, Math.ceil((unlockAtMs - nowMs) / 1000));
-      throw new PinOtpError(
-        429,
-        `Tunggu ${retryAfter} detik sebelum meminta kode baru.`,
-        {
-          code: 'OTP_RATE_LIMITED',
-          retryAfterSeconds: retryAfter,
-          retryAt: new Date(unlockAtMs).toISOString(),
-        }
-      );
-    }
-
-    if (recent.length >= OTP_MAX_PER_HOUR) {
-      const oldestMs = Date.parse(recent[recent.length - 1].created_at);
-      const unlockAtMs = oldestMs + 60 * 60 * 1000;
-      const retryAfter = Math.max(1, Math.ceil((unlockAtMs - nowMs) / 1000));
-      throw new PinOtpError(
-        429,
-        'Terlalu sering minta kode. Coba lagi nanti ya.',
-        {
-          code: 'OTP_RATE_LIMITED',
-          retryAfterSeconds: retryAfter,
-          retryAt: new Date(unlockAtMs).toISOString(),
-        }
-      );
-    }
-  }
-
   const nowIso = new Date(nowMs).toISOString();
-
-  // Invalidate previous unconsumed OTPs for the same purpose
-  await supabase
-    .from('pin_otp_codes')
-    .update({ consumed_at: nowIso })
-    .eq('user_id', userId)
-    .eq('purpose', purpose)
-    .is('consumed_at', null);
-
   const otp = generateSixDigitOtp();
   const codeHash = await hashOtpCode(otp, authSecret);
   const expiresAtIso = new Date(nowMs + OTP_TTL_MS).toISOString();
 
-  const { error: insertErr } = await supabase.from('pin_otp_codes').insert({
-    user_id: userId,
-    purpose,
-    code_hash: codeHash,
-    attempts: 0,
-    max_attempts: OTP_MAX_ATTEMPTS,
-    expires_at: expiresAtIso,
-  });
+  let usedAtomicRpc = false;
+  if (typeof supabase.rpc === 'function') {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('request_pin_otp_atomic', {
+      p_user_id: userId,
+      p_purpose: purpose,
+      p_code_hash: codeHash,
+      p_target_email: null,
+      p_expires_at: expiresAtIso,
+      p_cooldown_seconds: Math.round(OTP_COOLDOWN_MS / 1000),
+      p_max_per_hour: OTP_MAX_PER_HOUR,
+      p_max_attempts: OTP_MAX_ATTEMPTS,
+      p_now: nowIso,
+      p_scope_by_purpose: false,
+    });
 
-  if (insertErr) {
-    throw new PinOtpError(500, 'Gagal menyimpan kode verifikasi.');
+    if (rpcErr) {
+      if (rpcErr.code !== 'PGRST202') {
+        throw new PinOtpError(500, 'Gagal menyimpan kode verifikasi.');
+      }
+    } else if (rpcData && typeof rpcData === 'object' && 'status' in rpcData) {
+      const rec = rpcData as {
+        ok?: boolean;
+        status?: string;
+        retry_after_seconds?: number;
+        retry_at?: string;
+      };
+      if (rec.status === 'cooldown') {
+        const retryAfter = Math.max(1, Math.ceil(Number(rec.retry_after_seconds ?? 60)));
+        throw new PinOtpError(
+          429,
+          `Tunggu ${retryAfter} detik sebelum meminta kode baru.`,
+          {
+            code: 'OTP_RATE_LIMITED',
+            retryAfterSeconds: retryAfter,
+            retryAt: rec.retry_at ?? new Date(nowMs + retryAfter * 1000).toISOString(),
+          }
+        );
+      }
+      if (rec.status === 'hourly_limit') {
+        const retryAfter = Math.max(1, Math.ceil(Number(rec.retry_after_seconds ?? 60)));
+        throw new PinOtpError(
+          429,
+          'Terlalu sering minta kode. Coba lagi nanti ya.',
+          {
+            code: 'OTP_RATE_LIMITED',
+            retryAfterSeconds: retryAfter,
+            retryAt: rec.retry_at ?? new Date(nowMs + retryAfter * 1000).toISOString(),
+          }
+        );
+      }
+      if (rec.ok) {
+        usedAtomicRpc = true;
+      }
+    }
+  }
+
+  if (!usedAtomicRpc) {
+    const oneHourAgoIso = new Date(nowMs - 60 * 60 * 1000).toISOString();
+    const { data: recentRows, error: recentErr } = await supabase
+      .from('pin_otp_codes')
+      .select('id, created_at')
+      .eq('user_id', userId)
+      .gte('created_at', oneHourAgoIso)
+      .order('created_at', { ascending: false });
+
+    if (recentErr) {
+      throw new PinOtpError(500, 'Gagal memeriksa riwayat permintaan kode verifikasi.');
+    }
+
+    const recent = (recentRows ?? []) as Array<{ id: string; created_at: string }>;
+    if (recent.length > 0) {
+      const latestMs = Date.parse(recent[0].created_at);
+      const elapsedMs = nowMs - latestMs;
+      if (elapsedMs < OTP_COOLDOWN_MS) {
+        const unlockAtMs = latestMs + OTP_COOLDOWN_MS;
+        const retryAfter = Math.max(1, Math.ceil((unlockAtMs - nowMs) / 1000));
+        throw new PinOtpError(
+          429,
+          `Tunggu ${retryAfter} detik sebelum meminta kode baru.`,
+          {
+            code: 'OTP_RATE_LIMITED',
+            retryAfterSeconds: retryAfter,
+            retryAt: new Date(unlockAtMs).toISOString(),
+          }
+        );
+      }
+
+      if (recent.length >= OTP_MAX_PER_HOUR) {
+        const oldestMs = Date.parse(recent[recent.length - 1].created_at);
+        const unlockAtMs = oldestMs + 60 * 60 * 1000;
+        const retryAfter = Math.max(1, Math.ceil((unlockAtMs - nowMs) / 1000));
+        throw new PinOtpError(
+          429,
+          'Terlalu sering minta kode. Coba lagi nanti ya.',
+          {
+            code: 'OTP_RATE_LIMITED',
+            retryAfterSeconds: retryAfter,
+            retryAt: new Date(unlockAtMs).toISOString(),
+          }
+        );
+      }
+    }
+
+    // Invalidate previous unconsumed OTPs for the same purpose
+    await supabase
+      .from('pin_otp_codes')
+      .update({ consumed_at: nowIso })
+      .eq('user_id', userId)
+      .eq('purpose', purpose)
+      .is('consumed_at', null);
+
+    const { error: insertErr } = await supabase.from('pin_otp_codes').insert({
+      user_id: userId,
+      purpose,
+      code_hash: codeHash,
+      attempts: 0,
+      max_attempts: OTP_MAX_ATTEMPTS,
+      expires_at: expiresAtIso,
+    });
+
+    if (insertErr) {
+      throw new PinOtpError(500, 'Gagal menyimpan kode verifikasi.');
+    }
   }
 
   await sendPinOtpEmail(env, {
@@ -320,6 +387,71 @@ export async function verifyPinOtpStep(params: {
     throw new PinOtpError(400, 'Kode verifikasi harus tepat 6 angka.');
   }
 
+  const providedHash = await hashOtpCode(otp.trim(), authSecret);
+  const nowIso = new Date(nowMs).toISOString();
+
+  if (typeof supabase.rpc === 'function') {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('verify_pin_otp_atomic', {
+      p_user_id: userId,
+      p_purpose: purpose,
+      p_provided_hash: providedHash,
+      p_now: nowIso,
+    });
+
+    if (rpcErr) {
+      if (rpcErr.code !== 'PGRST202') {
+        throw new PinOtpError(500, 'Gagal memeriksa kode verifikasi.');
+      }
+    } else if (rpcData && typeof rpcData === 'object' && 'status' in rpcData) {
+      const rec = rpcData as {
+        ok?: boolean;
+        status?: string;
+        otp_id?: string;
+        remaining_attempts?: number;
+      };
+      if (rec.status === 'not_found') {
+        throw new PinOtpError(
+          400,
+          'Kode verifikasi tidak ditemukan, sudah dipakai, atau sudah habis waktunya.'
+        );
+      }
+      if (rec.status === 'expired') {
+        throw new PinOtpError(400, 'Kode verifikasi sudah habis waktunya. Minta kode baru ya.');
+      }
+      if (rec.status === 'max_attempts') {
+        throw new PinOtpError(
+          400,
+          'Terlalu banyak percobaan salah. Minta kode verifikasi baru ya.',
+          { remainingAttempts: 0 }
+        );
+      }
+      if (rec.status === 'invalid_code') {
+        const remainingAttempts = Math.max(0, Number(rec.remaining_attempts ?? 0));
+        throw new PinOtpError(
+          400,
+          `Kode verifikasi salah. Sisa percobaan: ${remainingAttempts}x.`,
+          { remainingAttempts }
+        );
+      }
+      if (rec.ok && rec.otp_id) {
+        const verificationToken = await signVerificationToken(
+          {
+            otpId: String(rec.otp_id),
+            userId,
+            purpose,
+          },
+          authSecret,
+          nowMs
+        );
+        return {
+          ok: true,
+          verificationToken,
+          expiresInSeconds: 300,
+        };
+      }
+    }
+  }
+
   const { data: activeOtp, error: fetchErr } = await supabase
     .from('pin_otp_codes')
     .select('id, code_hash, attempts, max_attempts, expires_at, verified_at')
@@ -357,7 +489,6 @@ export async function verifyPinOtpStep(params: {
     );
   }
 
-  const providedHash = await hashOtpCode(otp.trim(), authSecret);
   if (!timingSafeEqualStrings(providedHash, String(activeOtp.code_hash))) {
     const nextAttempts = attempts + 1;
     const remainingAttempts = Math.max(0, maxAttempts - nextAttempts);
@@ -384,7 +515,6 @@ export async function verifyPinOtpStep(params: {
     );
   }
 
-  const nowIso = new Date(nowMs).toISOString();
   const { error: markErr } = await supabase
     .from('pin_otp_codes')
     .update({ verified_at: nowIso })
@@ -811,7 +941,7 @@ export async function confirmChangeEmailNewOtp(params: {
   const storedTarget = String(activeNewOtp.target_email ?? '')
     .trim()
     .toLowerCase();
-  if (storedTarget && storedTarget !== normalizedNewEmail) {
+  if (!storedTarget || storedTarget !== normalizedNewEmail) {
     throw new PinOtpError(
       400,
       'Email baru berbeda dengan email yang dikirimi kode. Kirim ulang kode ya.'

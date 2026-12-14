@@ -42,9 +42,20 @@ export function ChatReconciliationCard({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showRecent, setShowRecent] = useState<boolean>(false);
   const idempKeyRef = useRef<string>(generateIdempotencyKey());
+  const lastResolutionTypeRef = useRef<ReconciliationResolutionType | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
 
   const handleConfirm = async (resolutionType: ReconciliationResolutionType) => {
-    if (isSubmitting || status !== "pending") return;
+    if (isSubmittingRef.current || isSubmitting || status !== "pending") return;
+    if (
+      lastResolutionTypeRef.current !== null &&
+      lastResolutionTypeRef.current !== resolutionType
+    ) {
+      idempKeyRef.current = generateIdempotencyKey();
+    }
+    lastResolutionTypeRef.current = resolutionType;
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
@@ -56,6 +67,7 @@ export function ChatReconciliationCard({
           resolutionType,
           note: preview.note ?? null,
           idempotencyKey: idempKeyRef.current,
+          expectedRecordedBalance: preview.recordedBalance,
         },
         onUnauthorized,
       );
@@ -68,10 +80,28 @@ export function ChatReconciliationCard({
       onReconciled();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS"
+      ) {
+        idempKeyRef.current = generateIdempotencyKey();
+      }
+      if (
+        err instanceof ApiError &&
+        (err.code === "STALE_WALLET_BALANCE" ||
+          ([400, 404, 409, 422].includes(err.status) &&
+            err.code !== "REQUEST_IN_PROGRESS" &&
+            err.code !== "DUPLICATE_TRANSACTION_DETECTED"))
+      ) {
+        onReconciled();
+      }
       setErrorMsg(
         toFriendlyErrorMessage(err, "Gagal menyimpan rekonsiliasi saldo."),
       );
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

@@ -231,6 +231,7 @@ export async function createDebt(
     note?: string | null;
     affectsWallet?: boolean;
     walletId?: string | null;
+    idempotencyKey?: string | null;
   }
 ): Promise<{ debt: DebtItem; updatedWallet: DebtUpdatedWallet | null }> {
   const affectsWallet = Boolean(input.affectsWallet);
@@ -238,7 +239,7 @@ export async function createDebt(
     throw new Error('WALLET_REQUIRED');
   }
 
-  const { data, error } = await supabase.rpc('create_debt_atomic', {
+  const rpcPayload: Record<string, unknown> = {
     p_user_id: userId,
     p_direction: input.direction,
     p_counterparty_name: input.counterpartyName.trim(),
@@ -247,7 +248,12 @@ export async function createDebt(
     p_note: input.note?.trim() || null,
     p_affects_wallet: affectsWallet,
     p_source_wallet_id: affectsWallet ? input.walletId : null,
-  });
+  };
+  if (input.idempotencyKey !== undefined) {
+    rpcPayload.p_idempotency_key = input.idempotencyKey ?? null;
+  }
+
+  const { data, error } = await supabase.rpc('create_debt_atomic', rpcPayload);
 
   if (error || !data) {
     const insufficient = parseInsufficientBalanceError(error, 'debt');
@@ -395,6 +401,8 @@ function matchDebtsByCounterpartyTiered(
     normalizeCounterpartyName(d.counterpartyName).startsWith(normQuery)
   );
   if (prefix.length > 0) return sortDebtsFifo(prefix);
+
+  if (normQuery.length < 3) return [];
 
   const substring = active.filter((d) =>
     normalizeCounterpartyName(d.counterpartyName).includes(normQuery)
@@ -616,6 +624,71 @@ export async function settleDebtByCounterparty(
     }
   }
 
+  // CONC-H3: Prefer single atomic multi-debt FIFO RPC when settling > 1 debts
+  if (fifoDebts.length > 1 && typeof supabase.rpc === 'function') {
+    const { data: fifoData, error: fifoErr } = await supabase.rpc(
+      'settle_debts_fifo_atomic',
+      {
+        p_user_id: userId,
+        p_debt_ids: fifoDebts.map((d) => d.id),
+        p_wallet_id: input.walletId,
+        p_total_amount: payTotal,
+        p_note: input.note ?? null,
+        p_idempotency_key: input.idempotencyKey ?? null,
+      }
+    );
+
+    if (!fifoErr && fifoData && typeof fifoData === 'object' && 'allocations' in fifoData) {
+      const raw = fifoData as {
+        paidAmount?: number;
+        walletId?: string;
+        walletName?: string;
+        updatedWalletBalance?: number;
+        remainingTotalAfter?: number;
+        isFullyPaid?: boolean;
+        allocations?: SettleDebtAllocation[];
+      };
+      const allocs = Array.isArray(raw.allocations) ? raw.allocations : [];
+      const remAfter = Math.max(0, Number(raw.remainingTotalAfter ?? totalRemaining - payTotal));
+      return {
+        ok: true,
+        direction: primaryDirection,
+        counterpartyName: primaryName,
+        paidAmount: Math.round(Number(raw.paidAmount ?? payTotal)),
+        walletId: String(raw.walletId ?? input.walletId),
+        walletName: String(raw.walletName ?? input.walletName),
+        updatedWalletBalance: Math.round(Number(raw.updatedWalletBalance ?? 0)),
+        remainingTotalAfter: remAfter,
+        isFullyPaid: Boolean(raw.isFullyPaid ?? remAfter === 0),
+        allocations: allocs,
+      };
+    }
+
+    if (fifoErr) {
+      const insufficient = parseInsufficientBalanceError(fifoErr, 'debt');
+      if (insufficient) throw insufficient;
+      if (isWalletArchivedError(fifoErr)) throw new WalletArchivedError();
+
+      const errText = `${fifoErr.code ?? ''} ${fifoErr.message ?? ''}`;
+      const rpcUnavailable =
+        fifoErr.code === 'PGRST202' ||
+        fifoErr.code === '42883' ||
+        /could not find the function|unknown rpc|unimplemented/i.test(errText);
+      if (!rpcUnavailable) {
+        if (errText.includes('PAYMENT_EXCEEDS_REMAINING')) {
+          return {
+            ok: false,
+            code: 'EXCEEDS_REMAINING',
+            matchedCounterpartyName: primaryName,
+            remainingAvailable: totalRemaining,
+            message: `Nominal ${formatRupiahSimple(payTotal)} melebihi sisa pinjaman ${primaryName}.`,
+          };
+        }
+        throw new Error(`Supabase settle_debts_fifo_atomic failed: ${fifoErr.code ?? 'ERR'}`);
+      }
+    }
+  }
+
   let leftToAllocate = payTotal;
   let updatedWalletBalance = 0;
   const allocations: SettleDebtAllocation[] = [];
@@ -677,8 +750,25 @@ export async function updateDebt(
     totalAmount?: number;
     affectsWallet?: boolean;
     sourceWalletId?: string | null;
+    expectedUpdatedAt?: string | null;
   }
 ): Promise<{ debt: DebtItem; updatedWallet: DebtUpdatedWallet | null }> {
+  // CONC-H6: Optional optimistic concurrency check before update_debt_atomic
+  if (input.expectedUpdatedAt && typeof supabase.from === 'function') {
+    const { data: currentDebt, error: checkErr } = await supabase
+      .from('debts')
+      .select('id, updated_at')
+      .eq('id', debtId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!checkErr && currentDebt) {
+      const storedUpdatedAt = String((currentDebt as { updated_at?: string }).updated_at ?? '');
+      if (storedUpdatedAt && storedUpdatedAt !== input.expectedUpdatedAt) {
+        throw new Error('CONFLICT_STALE_DATA');
+      }
+    }
+  }
+
   const rpcPayload: Record<string, unknown> = {
     p_user_id: userId,
     p_debt_id: debtId,

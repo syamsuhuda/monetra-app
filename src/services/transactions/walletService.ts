@@ -381,11 +381,18 @@ export class WalletService {
 
     let updatedRow = row;
     if (Object.keys(updates).length > 0) {
-      const { data: saved, error: updErr } = await this.supabase
+      let updateQuery = this.supabase
         .from('wallets')
         .update(updates)
         .eq('id', walletId)
-        .eq('user_id', userId)
+        .eq('user_id', userId);
+
+      // CONC-M4: Prevent non-unarchive updates from mutating a concurrently archived wallet
+      if (patch.isArchived !== false && !row.is_archived) {
+        updateQuery = updateQuery.eq('is_archived', false);
+      }
+
+      const { data: saved, error: updErr } = await updateQuery
         .select(
           'id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund, archived_at, last_reconciled_at'
         )

@@ -2,6 +2,8 @@ import type { Env } from '../types/env';
 
 const DEFAULT_EMAIL_FROM = 'Monetra <onboarding@resend.dev>';
 
+const RESEND_FETCH_TIMEOUT_MS = 15_000;
+
 export type VerificationEmailPurpose =
   | 'reset_pin'
   | 'change_pin'
@@ -68,6 +70,7 @@ export async function sendPinOtpEmail(
       subject: `${params.otp} — Kode ${actionTitle}`,
       html,
     }),
+    signal: AbortSignal.timeout(RESEND_FETCH_TIMEOUT_MS),
   });
 
   if (!res.ok) {
@@ -107,6 +110,7 @@ export async function sendSecurityAlertEmail(
       subject: params.subject,
       html: params.html,
     }),
+    signal: AbortSignal.timeout(RESEND_FETCH_TIMEOUT_MS),
   });
 
   if (!res.ok) {

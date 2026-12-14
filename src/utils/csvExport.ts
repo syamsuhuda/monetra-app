@@ -24,7 +24,7 @@ const CSV_HEADERS = [
   'Nominal Lainnya (Rp)',
 ] as const;
 
-const FORMULA_PREFIX_REGEX = /^[=+\-@\t]/;
+const FORMULA_PREFIX_REGEX = /^[\t\r\n]|^\s*[=+\-@]/;
 
 /**
  * Escapes a single CSV cell according to RFC 4180 + CSV Formula Injection protection.

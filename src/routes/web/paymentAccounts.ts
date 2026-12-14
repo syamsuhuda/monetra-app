@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   UpdatePaymentAccountsSchema,
+  computePaymentAccountsHash,
   getPaymentAccounts,
   savePaymentAccounts,
 } from '../../services/paymentAccountService';
@@ -19,7 +20,8 @@ webPaymentAccountRoutes.get('/payment-accounts', async (c) => {
   const { supabase, user } = resolvedCtx.ctx;
 
   const accounts = await getPaymentAccounts(supabase, user.id);
-  return c.json({ accounts }, 200);
+  const accountsHash = await computePaymentAccountsHash(accounts);
+  return c.json({ accounts, accountsHash }, 200);
 });
 
 /**
@@ -38,10 +40,26 @@ webPaymentAccountRoutes.put('/payment-accounts', async (c) => {
   if (!resolvedCtx.ok) return resolvedCtx.response;
   const { supabase, user } = resolvedCtx.ctx;
 
+  if (parsed.data.expectedAccountsHash) {
+    const currentAccounts = await getPaymentAccounts(supabase, user.id);
+    const currentHash = await computePaymentAccountsHash(currentAccounts);
+    if (currentHash !== parsed.data.expectedAccountsHash) {
+      return c.json(
+        {
+          error:
+            'Daftar rekening pembayaran baru saja diubah dari perangkat lain. Muat ulang lalu simpan lagi ya.',
+          code: 'CONFLICT_STALE_DATA',
+        },
+        409
+      );
+    }
+  }
+
   const accounts = await savePaymentAccounts(
     supabase,
     user.id,
     parsed.data.accounts
   );
-  return c.json({ accounts }, 200);
+  const accountsHash = await computePaymentAccountsHash(accounts);
+  return c.json({ accounts, accountsHash }, 200);
 });

@@ -73,7 +73,10 @@ const STANDALONE_AMOUNT_REGEX =
   /^(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?$/i;
 
 const RECONCILE_ABSOLUTE_REGEX =
-  /^\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo|saldo)\s+(?:dompet\s+)?(.+?)\s+(?:(?:jadi|menjadi|ke)\s+)?(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?$/i;
+  /^\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo|saldo)\s+(?:dompet\s+)?([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)\s+(?:(?:jadi|menjadi|ke)\s+)?(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?$/i;
+
+const BARE_SALDO_NON_WALLET_WORDS =
+  /\b(?:aslinya|asli|sebenarnya|real|nyata|riil|kemarin|kurang|lebih|tinggal|cuma|hanya|kan|saya|aku|gue|gw|minimal|maksimal|target|bulan|minggu|hari|terakhir|sebelumnya|berapa|apakah|bukan)\b/i;
 
 const RECONCILE_REL_ADD_WALLET_FIRST_REGEX =
   /^(?:tambah|tambahkan|nambah|isi|naikkan)\s+saldo\s+(?:(?:ke|di|pada)\s+)?(?:dompet\s+)?([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)\s+(?:sebesar\s+)?(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?$/i;
@@ -91,7 +94,7 @@ const PASSIVE_RECEIVE_VERB_REGEX =
   /\bdi(kasih|beri|kirim|transfer|tf|bayar|balikin|kembalikan|cairin|cairkan|terima|dapat|traktir)\w*\b/i;
 
 const NON_EXPENSE_INTENT_REGEX =
-  /\b(?:saldo|dompet|rekening|rekonsiliasi|koreksi|revisi|sesuaikan|atur|set|ubah|ganti|reset|tambah|tambahkan|nambah|isi|topup|top\s+up|masuk|pemasukan|terima|dapat|dapet|sangu|uang\s+saku|uang\s+jajan|gaji|gajian|bonus|hadiah|thr|angpao|honor|komisi|dividen|beasiswa|refund|cashback|jual|cair|kiriman|transferan|ortu|orang\s+tua|dari|oleh|kurangi|kurangin|potong|transfer|tf|pindah|kirim|tarik|setor|utang|hutang|piutang|pinjaman|pinjam|talang|talangi|cicil|lunasi|bayar\s+utang|bayar\s+hutang|ngasih|kasih|memberi|budget|anggaran|berapa|gimana|bagaimana|kenapa|apakah|tolong|coba|ralat|maksud|maksudnya|maksudku|harusnya|seharusnya)\b|\bsalah\b|\bitu\s+(?:pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b/i;
+  /\b(?:saldo|dompet|rekening|rekonsiliasi|koreksi|revisi|sesuaikan|atur|set|ubah|ganti|reset|tambah|tambahkan|nambah|isi|topup|top\s+up|masuk|pemasukan|terima|dapat|dapet|sangu|uang\s+saku|uang\s+jajan|gaji|gajian|salary|bonus|hadiah|thr|angpao|honor|komisi|dividen|beasiswa|refund|cashback|freelance|lembur|insentif|om[sz]et|profit|tunjangan|reimburs\w*|jual|cair|kiriman|transferan|ortu|orang\s+tua|dari|oleh|kurangi|kurangin|potong|transfer|tf|pindah|kirim|tarik|setor|utang|hutang|ngutang|piutang|pinjaman|pinjam|minj[ae]m|dipinj[ae]m|talang|talangi|nalang|kasbon|cicil|lunasi|bayar\s+utang|bayar\s+hutang|sudah\s+bayar|tagihan|ngasih|kasih|memberi|budget|anggaran|cek|cari|lihat|riwayat|berapa|gimana|bagaimana|kenapa|apakah|tolong|coba|ralat|maksud|maksudnya|maksudku|harusnya|seharusnya)\b|\bsalah\b|\bitu\s+(?:pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b/i;
 
 export function hasNonExpenseIntentKeywords(text: string): boolean {
   if (text.includes('?')) return true;
@@ -250,13 +253,39 @@ function convertIndonesianAmount(
   }
 
   // Without a multiplier unit (plain number, "rp", "rupiah", "perak"):
-  // Indonesian thousand separators ("2.000", "350.000.000") -> literal integer Rupiah.
-  // Decimal ",00" suffix (e.g. "2.500,00") is stripped cleanly.
-  const withoutZeroCents = rawNumber.replace(/,0+$/, '');
-  const digitsOnly = withoutZeroCents.replace(/[.,]/g, '');
-  if (!/^\d+$/.test(digitsOnly)) return null;
+  // 1. Indonesian thousand separators with optional cents ("2.000", "25.000,50", "350.000.000,00")
+  const idGroupedMatch = rawNumber.match(/^(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/);
+  if (idGroupedMatch) {
+    const intPart = Number.parseInt(idGroupedMatch[1].replace(/\./g, ''), 10);
+    const fracPart = idGroupedMatch[2] ? Number.parseFloat(`0.${idGroupedMatch[2]}`) : 0;
+    const parsed = Math.round(intPart + fracPart);
+    if (!Number.isFinite(parsed)) return null;
+    if (!allowZero && parsed <= 0) return null;
+    if (allowZero && parsed < 0) return null;
+    return parsed;
+  }
 
-  const parsed = Number.parseInt(digitsOnly, 10);
+  // 2. English thousand separators with optional cents ("25,000", "1,500,000.50")
+  const enGroupedMatch = rawNumber.match(/^(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/);
+  if (enGroupedMatch) {
+    const intPart = Number.parseInt(enGroupedMatch[1].replace(/,/g, ''), 10);
+    const fracPart = enGroupedMatch[2] ? Number.parseFloat(`0.${enGroupedMatch[2]}`) : 0;
+    const parsed = Math.round(intPart + fracPart);
+    if (!Number.isFinite(parsed)) return null;
+    if (!allowZero && parsed <= 0) return null;
+    if (allowZero && parsed < 0) return null;
+    return parsed;
+  }
+
+  // 3. Reject ambiguous bare dot decimals without unit ("5.5", "2.5") instead of turning "5.5" into 55
+  if (/^\d+\.\d+$/.test(rawNumber)) {
+    return null;
+  }
+
+  // 4. Plain integer or Indonesian comma-decimal ("25000", "25000,50")
+  if (!/^\d+(?:,\d{1,2})?$/.test(rawNumber)) return null;
+
+  const parsed = Math.round(Number.parseFloat(rawNumber.replace(',', '.')));
   if (!Number.isFinite(parsed)) return null;
   if (!allowZero && parsed <= 0) return null;
   if (allowZero && parsed < 0) return null;
@@ -654,8 +683,16 @@ function tryParseReconcile(
   m = normalized.match(RECONCILE_REL_SUB_WALLET_FIRST_REGEX);
   if (m) return buildResult(m[1], m[2], m[3], 'relative_subtract');
 
+  if (normalized.includes('?')) return null;
+
   m = normalized.match(RECONCILE_ABSOLUTE_REGEX);
-  if (m) return buildResult(m[1], m[2], m[3], 'absolute');
+  if (m) {
+    const isBareSaldoPrefix = /^saldo\s+/i.test(normalized);
+    if (isBareSaldoPrefix && BARE_SALDO_NON_WALLET_WORDS.test(m[1])) {
+      return null;
+    }
+    return buildResult(m[1], m[2], m[3], 'absolute');
+  }
 
   if (
     /^\/?(?:setsaldo|(?:set|ubah|ganti|koreksi|sesuaikan|atur)\s+saldo|saldo)\b.*\s-\d/i.test(
@@ -771,7 +808,13 @@ function tryParseNaturalDebtPayment(
   );
   if (receivableMatch) {
     const subject = receivableMatch[1].trim();
-    if (!/^(?:aku|saya|gue|gw|ku|kita|kami)$/i.test(subject)) {
+    const subjectTokens = subject.toLowerCase().split(/\s+/).filter(Boolean);
+    const hasBlockedSubjectToken = subjectTokens.some((tok) =>
+      /^(?:aku|saya|gue|gw|ku|kita|kami|berapa|apakah|siapa|kenapa|gimana|bagaimana|tolong|coba|cek|lihat|daftar|rekap|total|semua|tagihan|yang|sudah|udah|belum|tidak|jangan|kalau|jika|bila)$/.test(
+        tok
+      )
+    );
+    if (subjectTokens.length >= 1 && subjectTokens.length <= 3 && !hasBlockedSubjectToken) {
       const tailRaw = (receivableMatch[2] ?? '').trim();
       let walletSlug: string | null = null;
       let amount: number | null = null;
@@ -888,6 +931,36 @@ function tryParseSettleReceivable(
       rawText,
       reason: 'Nama teman untuk pelunasan piutang harus diisi.',
     };
+  }
+
+  const SETTLE_STOPWORDS = new Set([
+    'ya',
+    'iya',
+    'dong',
+    'bos',
+    'kak',
+    'semua',
+    'tagihan',
+    'sudah',
+    'udah',
+    'oke',
+    'ok',
+    'siap',
+    'beres',
+    'nih',
+    'aja',
+    'saja',
+  ]);
+  const bodyNormTokens = body
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (
+    bodyNormTokens.length === 0 ||
+    bodyNormTokens.every((t) => SETTLE_STOPWORDS.has(t))
+  ) {
+    return null;
   }
 
   return {
@@ -1147,14 +1220,6 @@ export function parseMessage(
     normalized = normalized.slice(1).trim();
   }
 
-  if (type === 'expense' && hasNonExpenseIntentKeywords(normalized)) {
-    return {
-      kind: 'unknown',
-      rawText,
-      reason: 'Instruksi non-pengeluaran diteruskan ke AI Agent.',
-    };
-  }
-
   if (!normalized) {
     return {
       kind: 'unknown',
@@ -1187,6 +1252,15 @@ export function parseMessage(
       kind: 'unknown',
       rawText,
       reason: 'Deskripsi dan nominal transaksi tidak ditemukan.',
+    };
+  }
+
+  // Check non-expense intent AFTER stripping explicit @wallet / #category tags (e.g. #tagihan)
+  if (type === 'expense' && hasNonExpenseIntentKeywords(cleanedText)) {
+    return {
+      kind: 'unknown',
+      rawText,
+      reason: 'Instruksi non-pengeluaran diteruskan ke AI Agent.',
     };
   }
 
@@ -1562,6 +1636,10 @@ export function parseFlexibleSingleTransaction(
   let normalized = rawText.trim().replace(/\s+/g, ' ');
   if (!normalized || normalized.includes('\n')) return standard;
 
+  const backdate = extractBackdate(normalized, referenceNow);
+  normalized = backdate.cleanedText;
+  if (!normalized) return standard;
+
   let type: 'expense' | 'income' = 'expense';
   if (normalized.startsWith('+')) {
     type = 'income';
@@ -1597,6 +1675,9 @@ export function parseFlexibleSingleTransaction(
     description,
     walletSlug,
     categorySlug: null,
+    ...(backdate.isBackdated
+      ? { occurredAt: backdate.occurredAt, isBackdated: true }
+      : {}),
     rawText,
   };
 }

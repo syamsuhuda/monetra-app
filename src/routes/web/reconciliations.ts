@@ -25,6 +25,7 @@ const ReconcilePostSchema = z.object({
   accountId: z.string().uuid('accountId harus berupa UUID yang valid.'),
   actualBalance: z
     .number()
+    .int('actualBalance harus berupa bilangan bulat.')
     .finite('actualBalance harus berupa angka valid.')
     .min(0, 'Saldo aktual tidak boleh negatif (minimal Rp0).')
     .max(MAX_SAFE_AMOUNT, 'Saldo aktual melebihi batas maksimum aman (Rp1 triliun).'),
@@ -32,6 +33,13 @@ const ReconcilePostSchema = z.object({
   categoryId: z.string().uuid().nullable().optional(),
   note: z.string().max(240).nullable().optional(),
   idempotencyKey: z.string().min(4).max(128).nullable().optional(),
+  expectedRecordedBalance: z
+    .number()
+    .int('expectedRecordedBalance harus berupa bilangan bulat.')
+    .min(0)
+    .max(MAX_SAFE_AMOUNT)
+    .nullable()
+    .optional(),
 });
 
 const RepairCachePostSchema = z.object({
@@ -105,6 +113,16 @@ webReconciliationRoutes.post('/reconciliations', async (c) => {
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'WALLET_NOT_FOUND') {
       return c.json({ error: 'Dompet tidak ditemukan atau sudah diarsipkan.' }, 404);
+    }
+    if (/STALE_WALLET_BALANCE/i.test(msg)) {
+      return c.json(
+        {
+          error:
+            'Saldo dompet baru saja berubah sejak halaman dimuat. Muat ulang saldo terbaru lalu cocokkan lagi ya.',
+          code: 'STALE_WALLET_BALANCE',
+        },
+        409
+      );
     }
     if (/IDEMPOTENCY_KEY_CONFLICT/i.test(msg)) {
       return c.json(

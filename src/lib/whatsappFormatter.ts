@@ -30,6 +30,21 @@ export function formatReplyForWhatsApp(text: string): string {
     }
   );
 
+  // Bold & italic HTML tags -> native WhatsApp *bold* / _italic_
+  // Process bold/italic BEFORE inline code so nested <b>...<code>...</code>...</b> stays balanced
+  out = out.replace(
+    /<(?:b|strong)>([\s\S]*?)<\/(?:b|strong)>/gi,
+    (_match, inner: string) => {
+      // Avoid wrapping standalone <code> inside *...* which breaks WhatsApp monospace parsing
+      const strippedCode = inner.replace(/<\/?code>/gi, '`');
+      return wrapWithOuterWhitespace(strippedCode, '*');
+    }
+  );
+  out = out.replace(
+    /<(?:i|em)>([\s\S]*?)<\/(?:i|em)>/gi,
+    (_match, inner: string) => wrapWithOuterWhitespace(inner, '_')
+  );
+
   // Code blocks and inline code
   out = out.replace(/<pre>([\s\S]*?)<\/pre>/gi, (_match, inner: string) => {
     const cleaned = inner.replace(/^\n+|\n+$/g, '');
@@ -40,24 +55,14 @@ export function formatReplyForWhatsApp(text: string): string {
     return cleaned ? `\`${cleaned}\`` : '';
   });
 
-  // Bold & italic HTML tags -> native WhatsApp *bold* / _italic_
-  out = out.replace(
-    /<(?:b|strong)>([\s\S]*?)<\/(?:b|strong)>/gi,
-    (_match, inner: string) => wrapWithOuterWhitespace(inner, '*')
-  );
-  out = out.replace(
-    /<(?:i|em)>([\s\S]*?)<\/(?:i|em)>/gi,
-    (_match, inner: string) => wrapWithOuterWhitespace(inner, '_')
-  );
-
-  // Markdown **bold** -> WhatsApp *bold*
+  // Markdown **bold** -> WhatsApp *bold* (handles nested inline `code` cleanly)
   out = out.replace(/\*\*([^*\n]+?)\*\*/g, (_match, inner: string) =>
     wrapWithOuterWhitespace(inner, '*')
   );
 
-  // Remove only known stray HTML tags BEFORE decoding HTML entities (preserves plain <nama> / <Rp50.000>)
+  // Remove only known stray HTML tags (strictly lowercase/HTML-tag attribute boundary so plain <nama>/<Rp50.000> stays intact)
   out = out.replace(
-    /<\/?(?:b|strong|i|em|u|s|del|code|pre|a|br|p|div|span|ul|ol|li|h[1-6]|script|style|hr|img|table|thead|tbody|tr|td|th)\b[^>]*>/gi,
+    /<\/?(?:b|strong|i|em|u|s|del|code|pre|a|br|p|div|span|ul|ol|li|h[1-6]|script|style|hr|img|table|thead|tbody|tr|td|th)(?:\s+[^>]*)?>/gi,
     ''
   );
 

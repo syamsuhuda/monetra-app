@@ -23,6 +23,7 @@ import {
   payRecurringBill,
   toFriendlyErrorMessage,
   updateRecurringBill,
+  type UpdateRecurringBillPayload,
 } from "../lib/api";
 import { formatRupiah } from "../lib/currency";
 import type {
@@ -159,6 +160,14 @@ export function RecurringBillsSubTab({
   const [paySubmitting, setPaySubmitting] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const payIdempotencyKeyRef = useRef<string>("");
+  const paySubmittingRef = useRef<boolean>(false);
+  const formSubmittingRef = useRef<boolean>(false);
+
+  const shouldRefreshStale = (err: unknown): boolean =>
+    err instanceof ApiError &&
+    [400, 404, 409, 422].includes(err.status) &&
+    err.code !== "REQUEST_IN_PROGRESS" &&
+    err.code !== "DUPLICATE_TRANSACTION_DETECTED";
 
   // Action busy state for toggle/delete
   const [busyBillId, setBusyBillId] = useState<string | null>(null);
@@ -261,6 +270,7 @@ export function RecurringBillsSubTab({
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formSubmittingRef.current || formSubmitting) return;
     setFormError(null);
 
     const cleanName = nameInput.trim();
@@ -302,32 +312,78 @@ export function RecurringBillsSubTab({
       reminderDaysBefore = parsedRem;
     }
 
+    formSubmittingRef.current = true;
     setFormSubmitting(true);
     try {
-      const payload = {
-        name: cleanName,
-        amount: numericAmount,
-        intervalMonths: parsedInterval,
-        dueDay,
-        nextDueDate,
-        reminderDaysBefore,
-        defaultWalletId: selectedWalletId || null,
-        categoryId: selectedCategoryId || null,
-        notes: notesInput.trim() || null,
-      };
+      const nextWalletId = selectedWalletId || null;
+      const nextCategoryId = selectedCategoryId || null;
+      const nextNotes = notesInput.trim() || null;
 
       if (editingBill) {
-        await updateRecurringBill(token, editingBill.id, payload, onUnauthorized);
+        // Send ONLY dirty fields + optimistic lock token so editing metadata never rewinds nextDueDate
+        const dirtyPatch: UpdateRecurringBillPayload = {};
+        if (cleanName !== editingBill.name) dirtyPatch.name = cleanName;
+        if (numericAmount !== editingBill.amount) dirtyPatch.amount = numericAmount;
+        if (parsedInterval !== editingBill.intervalMonths) {
+          dirtyPatch.intervalMonths = parsedInterval;
+        }
+        if (dueDay !== editingBill.dueDay) dirtyPatch.dueDay = dueDay;
+        if (nextDueDate !== editingBill.nextDueDate) {
+          dirtyPatch.nextDueDate = nextDueDate;
+        }
+        if (
+          reminderDaysBefore.join(",") !== editingBill.reminderDaysBefore.join(",")
+        ) {
+          dirtyPatch.reminderDaysBefore = reminderDaysBefore;
+        }
+        if (nextWalletId !== (editingBill.defaultWalletId ?? null)) {
+          dirtyPatch.defaultWalletId = nextWalletId;
+        }
+        if (nextCategoryId !== (editingBill.categoryId ?? null)) {
+          dirtyPatch.categoryId = nextCategoryId;
+        }
+        if (nextNotes !== (editingBill.notes ?? null)) {
+          dirtyPatch.notes = nextNotes;
+        }
+
+        if (Object.keys(dirtyPatch).length === 0) {
+          setFormOpen(false);
+          return;
+        }
+
+        if (editingBill.updatedAt) {
+          dirtyPatch.expectedUpdatedAt = editingBill.updatedAt;
+        }
+
+        await updateRecurringBill(token, editingBill.id, dirtyPatch, onUnauthorized);
         setStatusBanner(`Tagihan "${cleanName}" diperbarui.`);
       } else {
-        await createRecurringBill(token, payload, onUnauthorized);
+        await createRecurringBill(
+          token,
+          {
+            name: cleanName,
+            amount: numericAmount,
+            intervalMonths: parsedInterval,
+            dueDay,
+            nextDueDate,
+            reminderDaysBefore,
+            defaultWalletId: nextWalletId,
+            categoryId: nextCategoryId,
+            notes: nextNotes,
+          },
+          onUnauthorized,
+        );
         setStatusBanner(`Tagihan rutin "${cleanName}" ditambahkan.`);
       }
       setFormOpen(false);
       notifyDataChanged();
     } catch (err) {
+      if (shouldRefreshStale(err)) {
+        notifyDataChanged();
+      }
       setFormError(toFriendlyErrorMessage(err));
     } finally {
+      formSubmittingRef.current = false;
       setFormSubmitting(false);
     }
   };
@@ -342,12 +398,13 @@ export function RecurringBillsSubTab({
     setPayAmountInput(bill.amount.toLocaleString("id-ID"));
     setPayDateInput(getTodayWibYmd());
     setPayError(null);
+    paySubmittingRef.current = false;
     payIdempotencyKeyRef.current = generateIdempotencyKey();
   };
 
   const handleConfirmPay = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingBill) return;
+    if (!payingBill || paySubmittingRef.current || paySubmitting) return;
     setPayError(null);
 
     if (!payWalletId) {
@@ -360,6 +417,7 @@ export function RecurringBillsSubTab({
       return;
     }
 
+    paySubmittingRef.current = true;
     setPaySubmitting(true);
     try {
       const res = await payRecurringBill(
@@ -369,6 +427,7 @@ export function RecurringBillsSubTab({
           walletId: payWalletId,
           actualAmount,
           paidDate: payDateInput,
+          expectedCycleDueDate: payingBill.nextDueDate,
         },
         onUnauthorized,
         payIdempotencyKeyRef.current,
@@ -379,12 +438,24 @@ export function RecurringBillsSubTab({
       setPayingBill(null);
       notifyDataChanged();
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS"
+      ) {
+        payIdempotencyKeyRef.current = generateIdempotencyKey();
+      }
+      if (shouldRefreshStale(err)) {
+        notifyDataChanged();
+      }
       if (err instanceof ApiError && err.code === "INSUFFICIENT_BALANCE") {
         setPayError(err.message);
       } else {
         setPayError(toFriendlyErrorMessage(err));
       }
     } finally {
+      paySubmittingRef.current = false;
       setPaySubmitting(false);
     }
   };
@@ -396,7 +467,10 @@ export function RecurringBillsSubTab({
       await updateRecurringBill(
         token,
         bill.id,
-        { isActive: !bill.isActive },
+        {
+          isActive: !bill.isActive,
+          ...(bill.updatedAt ? { expectedUpdatedAt: bill.updatedAt } : {}),
+        },
         onUnauthorized,
       );
       setStatusBanner(
@@ -406,6 +480,9 @@ export function RecurringBillsSubTab({
       );
       notifyDataChanged();
     } catch (err) {
+      if (shouldRefreshStale(err)) {
+        notifyDataChanged();
+      }
       setErrorMsg(toFriendlyErrorMessage(err));
     } finally {
       setBusyBillId(null);
@@ -420,6 +497,9 @@ export function RecurringBillsSubTab({
       setStatusBanner(`Jadwal tagihan "${bill.name}" dihapus (riwayat transaksi tetap aman).`);
       notifyDataChanged();
     } catch (err) {
+      if (shouldRefreshStale(err)) {
+        notifyDataChanged();
+      }
       setErrorMsg(toFriendlyErrorMessage(err));
     } finally {
       setBusyBillId(null);
@@ -939,7 +1019,10 @@ export function RecurringBillsSubTab({
                 <select
                   required
                   value={payWalletId}
-                  onChange={(e) => setPayWalletId(e.target.value)}
+                  onChange={(e) => {
+                    payIdempotencyKeyRef.current = generateIdempotencyKey();
+                    setPayWalletId(e.target.value);
+                  }}
                   className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
                 >
                   <option value="">Pilih dompet...</option>
@@ -961,7 +1044,10 @@ export function RecurringBillsSubTab({
                     inputMode="numeric"
                     required
                     value={payAmountInput}
-                    onChange={(e) => setPayAmountInput(formatDigitsGrouped(e.target.value))}
+                    onChange={(e) => {
+                      payIdempotencyKeyRef.current = generateIdempotencyKey();
+                      setPayAmountInput(formatDigitsGrouped(e.target.value));
+                    }}
                     className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
                   />
                 </div>
@@ -973,7 +1059,10 @@ export function RecurringBillsSubTab({
                     type="date"
                     required
                     value={payDateInput}
-                    onChange={(e) => setPayDateInput(e.target.value)}
+                    onChange={(e) => {
+                      payIdempotencyKeyRef.current = generateIdempotencyKey();
+                      setPayDateInput(e.target.value);
+                    }}
                     className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
                   />
                 </div>

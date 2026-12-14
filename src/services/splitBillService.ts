@@ -1,4 +1,5 @@
 import { formatRupiah } from '../lib/formatter';
+import { allocateByLargestRemainder } from '../utils/splitBillMath';
 
 export interface SplitReceiptItem {
   name: string;
@@ -85,13 +86,27 @@ function formatShareQty(qty: number): string {
  * Guarantees SUM(person.final_amount) === grand_total down to Rp1.
  */
 export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
+  if (!Number.isFinite(input.grand_total)) {
+    throw new Error('Grand total harus berupa angka yang valid.');
+  }
   const grandTotal = Math.round(input.grand_total);
   if (grandTotal <= 0) {
     throw new Error('Grand total harus lebih dari 0.');
   }
 
   if (input.mode === 'equal') {
-    const count = Math.max(2, Math.round(input.equal_count ?? (input.people.length || 2)));
+    const rawEqualCount = input.equal_count ?? (input.people.length || 2);
+    if (!Number.isFinite(rawEqualCount)) {
+      throw new Error('Jumlah peserta patungan tidak valid.');
+    }
+    const maxAllowedEqual = Math.min(50, grandTotal);
+    const roundedCount = Math.round(rawEqualCount);
+    if (roundedCount < 2 || roundedCount > maxAllowedEqual) {
+      throw new Error(
+        `Jumlah peserta bagi rata harus antara 2 sampai ${maxAllowedEqual} orang.`
+      );
+    }
+    const count = roundedCount;
     const names: Array<{ name: string; is_self: boolean }> = [];
 
     if (input.people.length >= count) {
@@ -131,23 +146,65 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
     throw new Error('Daftar pembagian orang tidak boleh kosong.');
   }
 
+  // Merge duplicate participants (same normalized name or duplicate is_self) cleanly
+  const mergedPeopleMap = new Map<string, SplitPersonInput>();
+  const mergedPeople: SplitPersonInput[] = [];
+  for (const person of input.people) {
+    const cleanName = person.name.trim() || (person.is_self ? 'Saya' : 'Teman');
+    const key = person.is_self ? '__self__' : `friend:${cleanName.toLowerCase()}`;
+    const existing = mergedPeopleMap.get(key);
+    if (existing) {
+      existing.items.push(...(person.items ?? []));
+    } else {
+      const cloned: SplitPersonInput = {
+        name: person.is_self ? 'Saya' : cleanName,
+        is_self: Boolean(person.is_self),
+        items: [...(person.items ?? [])],
+      };
+      mergedPeopleMap.set(key, cloned);
+      mergedPeople.push(cloned);
+    }
+  }
+
   const assignedQtyPerItem = new Array<number>(input.items.length).fill(0);
-  const rawPeople = input.people.map((person) => {
+  const rawPeople = mergedPeople.map((person) => {
     let itemsSubtotal = 0;
     const summaryParts: string[] = [];
 
     for (const assign of person.items) {
       const item = input.items[assign.item_index];
-      if (!item || assign.qty <= 0) continue;
+      if (!item) continue;
+      if (!Number.isFinite(assign.qty) || assign.qty <= 0) {
+        throw new Error('Jumlah item pembagian harus lebih dari 0.');
+      }
+      if (!Number.isFinite(item.subtotal)) {
+        throw new Error(`Subtotal item "${item.name}" tidak valid.`);
+      }
+
+      if (assign.share_numerator !== undefined) {
+        if (!Number.isFinite(assign.share_numerator) || assign.share_numerator <= 0) {
+          throw new Error('Nilai pembilang pembagian item (share_numerator) harus lebih dari 0.');
+        }
+      }
+      if (assign.share_denominator !== undefined) {
+        if (!Number.isFinite(assign.share_denominator) || assign.share_denominator <= 0) {
+          throw new Error('Nilai penyebut pembagian item (share_denominator) harus lebih dari 0.');
+        }
+      }
+      if (assign.share_ratio !== undefined) {
+        if (!Number.isFinite(assign.share_ratio) || assign.share_ratio <= 0) {
+          throw new Error('Rasio pembagian item (share_ratio) harus lebih dari 0.');
+        }
+      }
 
       const ratio =
-        assign.share_numerator && assign.share_denominator && assign.share_denominator > 0
+        assign.share_numerator !== undefined && assign.share_denominator !== undefined
           ? assign.share_numerator / assign.share_denominator
-          : assign.share_ratio && assign.share_ratio > 0
+          : assign.share_ratio !== undefined
             ? assign.share_ratio
             : 1;
 
-      const itemQty = item.qty > 0 ? item.qty : 1;
+      const itemQty = Number.isFinite(item.qty) && item.qty > 0 ? item.qty : 1;
       const effectiveQty = assign.qty * ratio;
       assignedQtyPerItem[assign.item_index] += effectiveQty;
 
@@ -177,7 +234,7 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
 
   for (let i = 0; i < input.items.length; i++) {
     const item = input.items[i];
-    const itemQty = item.qty > 0 ? item.qty : 1;
+    const itemQty = Number.isFinite(item.qty) && item.qty > 0 ? item.qty : 1;
     const allocated = assignedQtyPerItem[i];
 
     if (allocated - itemQty > QTY_TOLERANCE) {
@@ -214,76 +271,30 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
   }
 
   const totalAssignedSubtotal = rawPeople.reduce((s, p) => s + p.itemsSubtotal, 0);
-  const extraDelta = grandTotal - totalAssignedSubtotal;
-
-  // Compute exact unrounded total per person, then apply Largest Remainder Method
-  const exactTotals = rawPeople.map((p) => {
-    const rawExtra =
-      totalAssignedSubtotal > 0
-        ? (p.itemsSubtotal / totalAssignedSubtotal) * extraDelta
-        : extraDelta / rawPeople.length;
-    const exactFinal = p.itemsSubtotal + rawExtra;
-    const floored = Math.floor(exactFinal);
-    return {
-      ...p,
-      rawExtra,
-      exactFinal,
-      floored,
-      fraction: exactFinal - floored,
-    };
-  });
-
-  const sumFloored = exactTotals.reduce((s, p) => s + p.floored, 0);
-  const diffToDistribute = grandTotal - sumFloored;
-
-  const indices = exactTotals.map((_, idx) => idx);
-  if (diffToDistribute >= 0) {
-    indices.sort((a, b) => exactTotals[b].fraction - exactTotals[a].fraction);
-  } else {
-    indices.sort((a, b) => exactTotals[a].fraction - exactTotals[b].fraction);
-  }
-
-  const finalAmounts = exactTotals.map((p) => p.floored);
-  for (let k = 0; k < Math.abs(diffToDistribute); k++) {
-    const targetIdx = indices[k % indices.length];
-    finalAmounts[targetIdx] += diffToDistribute > 0 ? 1 : -1;
-  }
-
-  // Allocate integer items_subtotal via Largest Remainder so sum(items_subtotal) matches
-  // Math.round(totalAssignedSubtotal) and a zero-extra odd split never shows a bogus -Rp1 extra_share.
   const roundedTotalSubtotal = Math.round(totalAssignedSubtotal);
-  const subFloored = exactTotals.map((p) => Math.floor(p.itemsSubtotal));
-  const subDiff =
-    roundedTotalSubtotal - subFloored.reduce((s, v) => s + v, 0);
-  const subIndices = exactTotals.map((_, idx) => idx);
-  if (subDiff >= 0) {
-    subIndices.sort(
-      (a, b) =>
-        (exactTotals[b].itemsSubtotal - subFloored[b]) -
-        (exactTotals[a].itemsSubtotal - subFloored[a])
-    );
-  } else {
-    subIndices.sort(
-      (a, b) =>
-        (exactTotals[a].itemsSubtotal - subFloored[a]) -
-        (exactTotals[b].itemsSubtotal - subFloored[b])
-    );
-  }
-  const integerSubtotals = [...subFloored];
-  for (let k = 0; k < Math.abs(subDiff); k++) {
-    const targetIdx = subIndices[k % subIndices.length];
-    integerSubtotals[targetIdx] += subDiff > 0 ? 1 : -1;
-  }
+  const extraDelta = grandTotal - roundedTotalSubtotal;
 
-  const people: SplitPersonResult[] = exactTotals.map((p, idx) => {
-    const finalAmount = finalAmounts[idx];
-    const itemsSubtotalInt =
-      Math.round(extraDelta) === 0 ? finalAmount : integerSubtotals[idx];
+  // 1-pass Largest Remainder for integer items_subtotal + 1-pass Largest Remainder for extra_share
+  // Guarantees:
+  // - SUM(items_subtotal) === roundedTotalSubtotal
+  // - SUM(extra_share) === extraDelta (and every person's extra_share has the same sign as extraDelta, 0 drift!)
+  // - SUM(final_amount) === grandTotal down to Rp1
+  const weights = rawPeople.map((p) => (p.itemsSubtotal > 0 ? p.itemsSubtotal : 0));
+  const integerSubtotals = allocateByLargestRemainder(roundedTotalSubtotal, weights);
+  const extraShares =
+    extraDelta === 0
+      ? rawPeople.map(() => 0)
+      : allocateByLargestRemainder(extraDelta, weights);
+
+  const people: SplitPersonResult[] = rawPeople.map((p, idx) => {
+    const itemsSubtotalInt = integerSubtotals[idx];
+    const extraShareInt = extraShares[idx];
+    const finalAmount = itemsSubtotalInt + extraShareInt;
     return {
       name: p.name,
       is_self: p.is_self,
       items_subtotal: itemsSubtotalInt,
-      extra_share: finalAmount - itemsSubtotalInt,
+      extra_share: extraShareInt,
       final_amount: finalAmount,
       items_summary: p.summary,
     };
@@ -292,8 +303,8 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
   return buildResultObject(
     input.merchant,
     grandTotal,
-    Math.round(totalAssignedSubtotal),
-    Math.round(extraDelta),
+    roundedTotalSubtotal,
+    extraDelta,
     people,
     []
   );

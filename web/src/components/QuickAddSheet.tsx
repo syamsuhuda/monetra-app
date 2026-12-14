@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Loader2, X } from "lucide-react";
+import { useOptionalFinancialData } from "../context/FinancialDataContext";
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -58,6 +59,7 @@ export function QuickAddSheet({
   initialWallets = EMPTY_WALLETS,
   initialCategories = EMPTY_CATEGORIES,
 }: QuickAddSheetProps) {
+  const fin = useOptionalFinancialData();
   const [txType, setTxType] = useState<"expense" | "income" | "transfer">(
     "expense",
   );
@@ -299,6 +301,25 @@ export function QuickAddSheet({
           "Transaksi serupa baru saja dicatat. Tetap simpan?",
         );
         return;
+      }
+      if (
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS"
+      ) {
+        setIdempotencyKey(generateIdempotencyKey());
+      }
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        fin?.notifyDataChanged();
+        void fetchManagedWallets(token, onUnauthorized, false)
+          .then((res) => setWallets(res.wallets.filter((w) => !w.isArchived)))
+          .catch(() => {});
       }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menyimpan catatan. Coba lagi ya."),

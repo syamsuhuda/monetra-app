@@ -63,7 +63,15 @@ export function createSupabaseAdmin(
       detectSessionInUrl: false,
     },
     global: {
-      fetch: (...args) => fetch(...args),
+      fetch: (input, init) => {
+        if (init?.signal) {
+          return fetch(input, init);
+        }
+        return fetch(input, {
+          ...init,
+          signal: AbortSignal.timeout(20_000),
+        });
+      },
     },
   });
 }

@@ -746,15 +746,31 @@ export async function verifyAuthToken(
   if (!payloadBytes) return { valid: false };
 
   try {
-    const parsed = JSON.parse(decoder.decode(payloadBytes)) as {
-      sub?: string;
-      exp?: number;
-      v?: number;
-    };
-    if (typeof parsed.exp !== 'number' || parsed.exp * 1000 <= nowMs) {
+    const parsed = JSON.parse(decoder.decode(payloadBytes)) as Record<string, unknown>;
+    // SEC-C1: Reject cross-protocol OTP verification tokens or malformed payloads
+    if (
+      'purpose' in parsed ||
+      'otpId' in parsed ||
+      parsed.typ === 'otp_verification'
+    ) {
       return { valid: false };
     }
-    const tokenVersion = typeof parsed.v === 'number' ? parsed.v : 1;
+    if (
+      typeof parsed.sub !== 'string' ||
+      parsed.sub.trim().length === 0 ||
+      typeof parsed.iat !== 'number' ||
+      !Number.isFinite(parsed.iat) ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp) ||
+      typeof parsed.v !== 'number' ||
+      !Number.isFinite(parsed.v)
+    ) {
+      return { valid: false };
+    }
+    if (parsed.exp * 1000 <= nowMs) {
+      return { valid: false };
+    }
+    const tokenVersion = parsed.v;
     if (
       expectedTokenVersion !== undefined &&
       tokenVersion !== expectedTokenVersion

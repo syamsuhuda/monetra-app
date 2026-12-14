@@ -94,6 +94,7 @@ export interface UpdateRecurringBillInput {
   reminderDaysBefore?: number[];
   isActive?: boolean;
   notes?: string | null;
+  expectedUpdatedAt?: string | null;
 }
 
 export interface PayRecurringBillInput {
@@ -101,6 +102,7 @@ export interface PayRecurringBillInput {
   walletId: string;
   actualAmount?: number | null;
   paidDate?: string | null;
+  expectedCycleDueDate?: string | null;
   source?: 'whatsapp' | 'telegram' | 'web' | 'mobile';
   externalMessageId?: string | null;
 }
@@ -618,6 +620,20 @@ export async function updateRecurringBill(
   }
 
   const current = existing as RecurringBillRow;
+
+  // CONC-H6: Optimistic concurrency check
+  if (
+    patch.expectedUpdatedAt &&
+    current.updated_at &&
+    current.updated_at !== patch.expectedUpdatedAt
+  ) {
+    throw new RecurringBillServiceError(
+      'CONFLICT_STALE_DATA',
+      'Tagihan rutin ini baru saja diubah dari perangkat lain. Muat ulang lalu coba lagi ya.',
+      409
+    );
+  }
+
   const updatePayload: Record<string, unknown> = {
     updated_at: now.toISOString(),
   };
@@ -794,7 +810,13 @@ export async function payRecurringBill(
     cleanPaidDate = input.paidDate.trim();
   }
 
-  const { data, error } = await supabase.rpc('pay_recurring_bill_atomic', {
+  let cleanExpectedCycle: string | null = null;
+  if (input.expectedCycleDueDate && input.expectedCycleDueDate.trim()) {
+    parseStrictYmd(input.expectedCycleDueDate);
+    cleanExpectedCycle = input.expectedCycleDueDate.trim();
+  }
+
+  const rpcPayload: Record<string, unknown> = {
     p_user_id: userId,
     p_bill_id: input.billId,
     p_wallet_id: input.walletId,
@@ -805,7 +827,12 @@ export async function payRecurringBill(
     p_paid_date: cleanPaidDate,
     p_source: input.source ?? 'web',
     p_external_message_id: input.externalMessageId ?? null,
-  });
+  };
+  if (cleanExpectedCycle) {
+    rpcPayload.p_expected_cycle_due_date = cleanExpectedCycle;
+  }
+
+  const { data, error } = await supabase.rpc('pay_recurring_bill_atomic', rpcPayload);
 
   if (error) {
     const insufficient = parseInsufficientBalanceError(error, 'outflow');

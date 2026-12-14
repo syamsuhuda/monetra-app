@@ -417,6 +417,7 @@ export function DebtsSubTab({
             setFormModal(null);
             handleMutationDone();
           }}
+          onRefreshStale={notifyDataChanged}
         />
       )}
 
@@ -432,6 +433,7 @@ export function DebtsSubTab({
             setPayingDebt(null);
             handleMutationDone();
           }}
+          onRefreshStale={notifyDataChanged}
         />
       )}
 
@@ -459,6 +461,7 @@ function DebtFormSheet({
   onUnauthorized,
   onClose,
   onSaved,
+  onRefreshStale,
 }: {
   mode: "create" | "edit";
   debt?: DebtItem;
@@ -467,6 +470,7 @@ function DebtFormSheet({
   onUnauthorized: () => void;
   onClose: () => void;
   onSaved: () => void;
+  onRefreshStale?: () => void;
 }) {
   const [direction, setDirection] = useState<DebtDirection>(
     debt?.direction ?? "payable",
@@ -488,6 +492,7 @@ function DebtFormSheet({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
   const createIdempotencyKeyRef = useRef<string>(generateIdempotencyKey());
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
 
@@ -508,7 +513,7 @@ function DebtFormSheet({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmittingRef.current || isSubmitting) return;
 
     const cleanName = counterpartyName.trim();
     if (!cleanName) {
@@ -525,6 +530,7 @@ function DebtFormSheet({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setFormError(null);
     try {
@@ -560,20 +566,35 @@ function DebtFormSheet({
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+      if (
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS"
+      ) {
         rotateCreateKey();
+      }
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        onRefreshStale?.();
       }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menyimpan catatan pinjaman."),
       );
       errorBannerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!debt || isSubmitting) return;
+    if (!debt || isSubmittingRef.current || isSubmitting) return;
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setFormError(null);
     try {
@@ -581,10 +602,19 @@ function DebtFormSheet({
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        onRefreshStale?.();
+      }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menghapus catatan pinjaman."),
       );
       errorBannerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -864,6 +894,7 @@ function DebtPaymentSheet({
   onUnauthorized,
   onClose,
   onPaid,
+  onRefreshStale,
 }: {
   debt: DebtItem;
   wallets: WebTransactionWallet[];
@@ -871,11 +902,13 @@ function DebtPaymentSheet({
   onUnauthorized: () => void;
   onClose: () => void;
   onPaid: () => void;
+  onRefreshStale?: () => void;
 }) {
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey(),
   );
   const paymentErrorBannerRef = useRef<HTMLDivElement | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
 
   const rotatePaymentKey = () => {
     setIdempotencyKey(generateIdempotencyKey());
@@ -914,7 +947,7 @@ function DebtPaymentSheet({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmittingRef.current || isSubmitting) return;
 
     const parsedAmount = Number(amountStr.replace(/[^\d]/g, ""));
     if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
@@ -930,6 +963,7 @@ function DebtPaymentSheet({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setFormError(null);
     try {
@@ -947,8 +981,21 @@ function DebtPaymentSheet({
       onPaid();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+      if (
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS"
+      ) {
         rotatePaymentKey();
+      }
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        onRefreshStale?.();
       }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal mencatat pembayaran."),
@@ -958,6 +1005,7 @@ function DebtPaymentSheet({
         block: "nearest",
       });
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

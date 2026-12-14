@@ -13,9 +13,19 @@ export function createApp(): Hono<{ Bindings: Env }> {
 
   app.use('*', async (c, next) => {
     await next();
+    c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
     c.header('X-Frame-Options', 'DENY');
+    if (
+      c.req.path.startsWith('/api/v1/web/') ||
+      c.req.path.startsWith('/api/v1/auth/')
+    ) {
+      c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+      if (!c.res.headers.get('Cache-Control')) {
+        c.header('Cache-Control', 'no-store');
+      }
+    }
   });
 
   app.use(

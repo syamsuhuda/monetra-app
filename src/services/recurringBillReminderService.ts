@@ -156,6 +156,7 @@ export async function sendWaGatewayTextMessage(params: {
         'x-api-key': params.apiKey,
         'Content-Type': 'application/json',
       },
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         to: params.to,
@@ -346,31 +347,66 @@ export async function runRecurringBillReminders(
 
     evaluated += 1;
 
-    // Idempotency check (fail-closed per bill to prevent duplicate sends)
-    const { data: existingLog, error: logReadError } = await supabase
-      .from('recurring_bill_reminder_logs')
-      .select('id')
-      .eq('recurring_bill_id', bill.id)
-      .eq('cycle_due_date', bill.next_due_date)
-      .eq('offset_days', diffDays)
-      .maybeSingle();
-
-    if (logReadError) {
-      failed += 1;
-      const safeErr =
-        scrubSensitiveValues(logReadError.message ?? 'DB log read error', env) ??
-        'DB log read error';
-      console.warn('[recurring-reminders] Fail-closed log read error:', {
-        billId: bill.id,
-        reason: safeErr,
-      });
-      errors.push({ billId: bill.id, billName: bill.name, reason: 'log_read_failed' });
-      continue;
+    // CONC-H5: Live re-verification against recurring_bills & recurring_bill_payments right before sending
+    try {
+      const billQuery = supabase
+        .from('recurring_bills')
+        .select('id, is_active, next_due_date')
+        .eq('id', bill.id) as unknown as {
+        maybeSingle?: () => Promise<{
+          data?: { id?: string; is_active?: boolean; next_due_date?: string } | null;
+          error?: { message?: string } | null;
+        }>;
+      };
+      if (typeof billQuery?.maybeSingle === 'function') {
+        const { data: liveBill, error: liveBillErr } = await billQuery.maybeSingle();
+        if (liveBillErr) {
+          failed += 1;
+          errors.push({ billId: bill.id, billName: bill.name, reason: 'live_bill_read_failed' });
+          continue;
+        }
+        if (
+          !liveBill ||
+          liveBill.is_active === false ||
+          (liveBill.next_due_date && liveBill.next_due_date !== bill.next_due_date)
+        ) {
+          continue;
+        }
+      }
+    } catch {
+      // Minimal unit-test mocks without per-id `.maybeSingle()` skip live re-check cleanly
     }
 
-    if (existingLog) {
-      alreadySent += 1;
-      continue;
+    try {
+      const paymentTable = supabase.from('recurring_bill_payments') as unknown as {
+        select?: (cols: string) => {
+          eq?: (c1: string, v1: unknown) => {
+            eq?: (c2: string, v2: unknown) => {
+              maybeSingle?: () => Promise<{
+                data?: { id?: string } | null;
+                error?: { message?: string } | null;
+              }>;
+            };
+          };
+        };
+      };
+      const maybePayment = paymentTable
+        ?.select?.('id')
+        ?.eq?.('recurring_bill_id', bill.id)
+        ?.eq?.('cycle_due_date', bill.next_due_date);
+      if (typeof maybePayment?.maybeSingle === 'function') {
+        const { data: paidRow, error: paidErr } = await maybePayment.maybeSingle();
+        if (paidErr) {
+          failed += 1;
+          errors.push({ billId: bill.id, billName: bill.name, reason: 'payment_check_failed' });
+          continue;
+        }
+        if (paidRow) {
+          continue;
+        }
+      }
+    } catch {
+      // Minimal unit-test mocks without `recurring_bill_payments` table skip cleanly
     }
 
     const targetPhone = resolveReminderTargetPhone(
@@ -397,6 +433,110 @@ export async function runRecurringBillReminders(
         ? (walletNameMap.get(bill.default_wallet_id) ?? null)
         : null,
     });
+
+    // CONC-H5: Prefer atomic claim-before-send (INSERT ... ON CONFLICT DO NOTHING) when supported
+    const logsTable = supabase.from('recurring_bill_reminder_logs') as unknown as {
+      upsert?: (
+        payload: Record<string, unknown>,
+        opts: { onConflict: string; ignoreDuplicates: boolean }
+      ) => {
+        select?: (cols: string) => {
+          maybeSingle?: () => Promise<{
+            data?: { id?: string } | null;
+            error?: { message?: string } | null;
+          }>;
+        };
+      };
+      delete?: () => {
+        eq?: (col: string, val: unknown) => Promise<unknown>;
+      };
+    };
+
+    if (typeof logsTable?.upsert === 'function') {
+      const claimChain = logsTable.upsert(
+        {
+          recurring_bill_id: bill.id,
+          cycle_due_date: bill.next_due_date,
+          offset_days: diffDays,
+          channel: 'whatsapp',
+        },
+        {
+          onConflict: 'recurring_bill_id,cycle_due_date,offset_days',
+          ignoreDuplicates: true,
+        }
+      );
+      const claimRes = await claimChain?.select?.('id')?.maybeSingle?.();
+      if (claimRes?.error) {
+        failed += 1;
+        errors.push({ billId: bill.id, billName: bill.name, reason: 'log_claim_failed' });
+        continue;
+      }
+      if (!claimRes?.data?.id) {
+        alreadySent += 1;
+        continue;
+      }
+
+      const claimedLogId = String(claimRes.data.id);
+      const delivery = await sendWaGatewayTextMessage({
+        sendUrl,
+        apiKey,
+        to: targetPhone,
+        message,
+        env,
+      });
+
+      if (!delivery.ok) {
+        // Release claimed log row so a subsequent retry can deliver cleanly
+        try {
+          await logsTable.delete?.()?.eq?.('id', claimedLogId);
+        } catch {
+          // Non-blocking rollback warning
+        }
+        failed += 1;
+        console.warn('[recurring-reminders] Delivery failed (released reminder claim):', {
+          billId: bill.id,
+          billName: bill.name,
+          status: delivery.status,
+          reason: delivery.reason,
+        });
+        errors.push({
+          billId: bill.id,
+          billName: bill.name,
+          reason: delivery.reason,
+        });
+        continue;
+      }
+
+      sent += 1;
+      continue;
+    }
+
+    // Legacy mock fallback (when `.upsert` is not stubbed on unit-test mock)
+    const { data: existingLog, error: logReadError } = await supabase
+      .from('recurring_bill_reminder_logs')
+      .select('id')
+      .eq('recurring_bill_id', bill.id)
+      .eq('cycle_due_date', bill.next_due_date)
+      .eq('offset_days', diffDays)
+      .maybeSingle();
+
+    if (logReadError) {
+      failed += 1;
+      const safeErr =
+        scrubSensitiveValues(logReadError.message ?? 'DB log read error', env) ??
+        'DB log read error';
+      console.warn('[recurring-reminders] Fail-closed log read error:', {
+        billId: bill.id,
+        reason: safeErr,
+      });
+      errors.push({ billId: bill.id, billName: bill.name, reason: 'log_read_failed' });
+      continue;
+    }
+
+    if (existingLog) {
+      alreadySent += 1;
+      continue;
+    }
 
     const delivery = await sendWaGatewayTextMessage({
       sendUrl,

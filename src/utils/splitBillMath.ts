@@ -30,28 +30,25 @@ export function allocateByLargestRemainder(
     weightSum > 0 ? (w / weightSum) * target : target / count
   );
 
-  const floored = exactShares.map((v) => Math.floor(v));
+  // Truncate toward zero so negative targets (discounts) stay <= 0 and positive targets stay >= 0
+  const base = exactShares.map((v) => Math.trunc(v));
   const remainders = exactShares.map((v, idx) => ({
     idx,
-    frac: v - floored[idx],
+    frac: Math.abs(v - base[idx]),
   }));
 
-  const currentSum = floored.reduce((s, v) => s + v, 0);
+  const currentSum = base.reduce((s, v) => s + v, 0);
   const diff = target - currentSum;
 
-  if (diff > 0) {
+  if (diff !== 0) {
     remainders.sort((a, b) => b.frac - a.frac || a.idx - b.idx);
-    for (let i = 0; i < diff; i++) {
-      floored[remainders[i % count].idx] += 1;
-    }
-  } else if (diff < 0) {
-    remainders.sort((a, b) => a.frac - b.frac || a.idx - b.idx);
+    const step = diff > 0 ? 1 : -1;
     for (let i = 0; i < Math.abs(diff); i++) {
-      floored[remainders[i % count].idx] -= 1;
+      base[remainders[i % count].idx] += step;
     }
   }
 
-  return floored;
+  return base;
 }
 
 /**
@@ -62,7 +59,7 @@ export function distributeEqualRupiah(
   grandTotal: number,
   count: number
 ): number[] {
-  const safeCount = Math.max(1, Math.round(count));
+  const safeCount = Math.max(1, Number.isFinite(count) ? Math.round(count) : 1);
   const safeTotal = Math.max(0, Math.round(Number.isFinite(grandTotal) ? grandTotal : 0));
   const base = Math.floor(safeTotal / safeCount);
   const remainder = safeTotal - base * safeCount;
@@ -162,7 +159,10 @@ export function buildSplitBillSharePayloadFromDraft(params: {
     hostName = 'Saya',
   } = params;
 
-  const grandTotal = Math.max(1, Math.round(split.grand_total));
+  const grandTotal = Math.max(
+    1,
+    Math.round(Number.isFinite(split.grand_total) ? split.grand_total : 1)
+  );
   const rawPeople = split.people.length > 0
     ? split.people
     : [

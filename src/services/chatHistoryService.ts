@@ -50,6 +50,7 @@ export interface ResolvedReplyTarget {
   image_path: string | null;
   receipt_memory: ReceiptMemory | null;
   split_bill_payload?: SplitBillSharePayload | null;
+  tx_meta?: ChatTransactionMeta | null;
   pairedUserMessage?: {
     id: string;
     content: string;
@@ -116,7 +117,7 @@ export async function getReplyTargetMessage(
   try {
     const { data, error } = await supabase
       .from('chat_messages')
-      .select('id, role, content, created_at, image_path, receipt_memory, split_bill_payload')
+      .select('id, role, content, created_at, image_path, receipt_memory, split_bill_payload, tx_meta')
       .eq('id', cleanId)
       .eq('user_id', userId)
       .maybeSingle();
@@ -140,6 +141,7 @@ export async function getReplyTargetMessage(
       image_path?: string | null;
       receipt_memory?: unknown;
       split_bill_payload?: unknown;
+      tx_meta?: ChatTransactionMeta | null;
     };
 
     let receiptMemory = normalizeReceiptMemory(row.receipt_memory);
@@ -203,6 +205,7 @@ export async function getReplyTargetMessage(
       image_path: row.image_path ?? null,
       receipt_memory: receiptMemory,
       ...(splitBillPayload ? { split_bill_payload: splitBillPayload } : {}),
+      ...(row.tx_meta ? { tx_meta: row.tx_meta } : {}),
       pairedUserMessage,
     };
   } catch {

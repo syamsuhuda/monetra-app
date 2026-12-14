@@ -490,7 +490,7 @@ async function handleWaReceiptImage(params: {
     categories,
   });
 
-  const items: PendingReceiptItem[] = ocr.items.slice(0, 20).map((it) => {
+  const items: PendingReceiptItem[] = ocr.items.slice(0, 50).map((it) => {
     const qty = it.qty || 1;
     const unitPrice =
       it.unit_price && it.unit_price > 0

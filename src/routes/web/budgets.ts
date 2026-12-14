@@ -18,6 +18,7 @@ const UpsertBudgetSchema = z.object({
     .number({ invalid_type_error: 'Batas budget harus berupa angka.' })
     .int('Batas budget harus bilangan bulat.')
     .positive('Batas budget harus lebih dari 0.')
+    .max(1_000_000_000_000, 'Batas budget melebihi batas maksimum aman (Rp1 triliun).')
     .refine((val) => Number.isSafeInteger(val), 'Batas budget terlalu besar.'),
 });
 

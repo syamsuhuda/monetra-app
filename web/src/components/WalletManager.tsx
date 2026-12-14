@@ -65,6 +65,19 @@ export function WalletManager({
   } | null>(null);
   const requestSeqRef = useRef(0);
   const isMountedRef = useRef(true);
+  const isMutatingRef = useRef(false);
+
+  const refreshStaleIfNeeded = (err: unknown) => {
+    if (
+      err instanceof ApiError &&
+      [400, 404, 409, 422].includes(err.status) &&
+      err.code !== "REQUEST_IN_PROGRESS" &&
+      err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+    ) {
+      void loadWallets();
+      fin?.notifyDataChanged();
+    }
+  };
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -103,7 +116,7 @@ export function WalletManager({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isMutating) return;
+    if (isMutatingRef.current || isMutating) return;
     const cleanName = newName.trim();
     if (!cleanName) {
       setErrorMsg("Nama dompet wajib diisi.");
@@ -133,6 +146,7 @@ export function WalletManager({
           };
     createPayloadRef.current = payload;
 
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMsg(null);
     try {
@@ -146,22 +160,30 @@ export function WalletManager({
       onWalletsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+      if (
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.code !== "REQUEST_IN_PROGRESS"
+      ) {
         createPayloadRef.current = null;
       }
+      refreshStaleIfNeeded(err);
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal menambah dompet."));
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   };
 
   const handleRenameSubmit = async (walletId: string) => {
-    if (isMutating) return;
+    if (isMutatingRef.current || isMutating) return;
     const clean = renameValue.trim();
     if (!clean) {
       setErrorMsg("Nama dompet tidak boleh kosong.");
       return;
     }
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMsg(null);
     try {
@@ -172,14 +194,17 @@ export function WalletManager({
       onWalletsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      refreshStaleIfNeeded(err);
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal mengubah nama dompet."));
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   };
 
   const handleSetDefault = async (walletId: string) => {
-    if (isMutating) return;
+    if (isMutatingRef.current || isMutating) return;
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMsg(null);
     try {
@@ -188,14 +213,17 @@ export function WalletManager({
       onWalletsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      refreshStaleIfNeeded(err);
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal mengatur dompet utama."));
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   };
 
   const handleToggleEmergencyFund = async (wallet: ManagedWalletItem) => {
-    if (isMutating || wallet.isArchived) return;
+    if (isMutatingRef.current || isMutating || wallet.isArchived) return;
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMsg(null);
     try {
@@ -209,10 +237,12 @@ export function WalletManager({
       onWalletsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      refreshStaleIfNeeded(err);
       setErrorMsg(
         toFriendlyErrorMessage(err, "Gagal mengubah status Dana Darurat dompet."),
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   };
@@ -221,7 +251,8 @@ export function WalletManager({
     wallet: ManagedWalletItem,
     isArchived: boolean,
   ) => {
-    if (isMutating) return;
+    if (isMutatingRef.current || isMutating) return;
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMsg(null);
     try {
@@ -230,6 +261,7 @@ export function WalletManager({
       onWalletsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      refreshStaleIfNeeded(err);
       setErrorMsg(
         toFriendlyErrorMessage(
           err,
@@ -239,6 +271,7 @@ export function WalletManager({
         ),
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   };

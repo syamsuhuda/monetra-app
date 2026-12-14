@@ -1302,6 +1302,7 @@ export async function runSpotifyVpsWatchdog(
         Accept: 'application/json',
         'x-api-key': apiKey,
       },
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
@@ -1479,6 +1480,7 @@ export async function runTandaDashboardWatchdog(
     response = await fetch(healthUrl, {
       method: 'GET',
       headers,
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {

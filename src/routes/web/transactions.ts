@@ -143,6 +143,7 @@ const UpdateTransactionSchema = z.object({
   categoryId: z.string().uuid('Kategori tidak valid.').nullable().optional(),
   walletId: z.string().uuid('Dompet tidak valid.'),
   transactionDate: z.string().datetime({ offset: true, message: 'Format tanggal tidak valid.' }),
+  expectedUpdatedAt: z.string().trim().min(1).optional(),
 });
 
 /**
@@ -434,6 +435,14 @@ webTransactionRoutes.post('/transactions', async (c) => {
         if (err instanceof WalletArchivedError) {
           return { status: 400, body: { error: err.message } };
         }
+        if (err instanceof Error && err.message === 'CATEGORY_TYPE_MISMATCH') {
+          return {
+            status: 400,
+            body: {
+              error: 'Kategori tidak sesuai dengan tipe transaksi (Pemasukan/Pengeluaran).',
+            },
+          };
+        }
         throw err;
       }
     },
@@ -523,6 +532,14 @@ webTransactionRoutes.post('/transactions/transfer', async (c) => {
         if (err instanceof WalletArchivedError) {
           return { status: 400, body: { error: err.message } };
         }
+        if (err instanceof Error && err.message === 'CATEGORY_TYPE_MISMATCH') {
+          return {
+            status: 400,
+            body: {
+              error: 'Kategori tidak sesuai dengan tipe transaksi (Pemasukan/Pengeluaran).',
+            },
+          };
+        }
         throw err;
       }
     },
@@ -572,6 +589,30 @@ webTransactionRoutes.patch('/transactions/:id', async (c) => {
     }
   }
 
+  if (parsed.data.expectedUpdatedAt && typeof supabase.from === 'function') {
+    const { data: currentTx, error: txCheckErr } = await supabase
+      .from('transactions')
+      .select('id, updated_at, created_at')
+      .eq('id', txId)
+      .eq('user_id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (!txCheckErr && currentTx) {
+      const rec = currentTx as { updated_at?: string | null; created_at?: string | null };
+      const currentStamp = rec.updated_at || rec.created_at || '';
+      if (currentStamp && currentStamp !== parsed.data.expectedUpdatedAt) {
+        return c.json(
+          {
+            error:
+              'Transaksi ini baru saja diubah dari perangkat lain. Muat ulang riwayat lalu coba lagi ya.',
+            code: 'CONFLICT_STALE_DATA',
+          },
+          409
+        );
+      }
+    }
+  }
+
   try {
     const result = await txService.updateTransactionAtomic({
       userId: user.id,
@@ -609,6 +650,12 @@ webTransactionRoutes.patch('/transactions/:id', async (c) => {
     }
     if (message === 'CATEGORY_NOT_FOUND') {
       return c.json({ error: 'Kategori tidak ditemukan atau tidak valid.' }, 400);
+    }
+    if (message === 'CATEGORY_TYPE_MISMATCH') {
+      return c.json(
+        { error: 'Kategori tidak sesuai dengan tipe transaksi (Pemasukan/Pengeluaran).' },
+        400
+      );
     }
     if (message === 'INVALID_AMOUNT' || message === 'INVALID_TYPE') {
       return c.json({ error: 'Nominal atau tipe transaksi tidak valid.' }, 400);

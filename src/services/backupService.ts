@@ -155,7 +155,7 @@ const BackupTransactionSchema = z.object({
 const BackupDebtPaymentSchema = z.object({
   id: z.string().uuid(),
   debt_id: z.string().uuid(),
-  wallet_id: NullableUuid,
+  wallet_id: z.string().uuid(),
   amount: SafePositiveIntAmount,
   idempotency_key: NullableString,
   note: NullableString,

@@ -1205,7 +1205,7 @@ describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI 
         role: 'model',
         content:
           '🔔 *Pengingat Tagihan — Spotify*\n\n• Nominal estimasi: *Rp55.000*\n• Jatuh tempo: *Besok* (16 Mei 2026)',
-        created_at: '2026-05-15T01:00:00.000Z',
+        created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
         image_path: null,
         receipt_memory: null,
       },

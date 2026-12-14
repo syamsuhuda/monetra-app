@@ -21,6 +21,55 @@ import {
 
 export const webhookRoutes = new Hono<{ Bindings: Env }>();
 
+const MAX_META_WEBHOOK_BODY_BYTES = 1 * 1024 * 1024; // 1 MB
+
+async function readBoundedArrayBuffer(
+  request: Request,
+  maxBytes: number
+): Promise<{ ok: true; buffer: ArrayBuffer } | { ok: false }> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false };
+    }
+  }
+
+  if (!request.body) {
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength > maxBytes) return { ok: false };
+    return { ok: true, buffer: buf };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false };
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, buffer: merged.buffer };
+}
+
 function parseAllowedNumbers(raw: string | undefined): Set<string> {
   if (!raw) return new Set();
   return new Set(
@@ -56,7 +105,14 @@ webhookRoutes.get('/webhook/whatsapp', (c) => {
  * Meta Cloud API Inbound Messages (POST /api/v1/webhook/whatsapp)
  */
 webhookRoutes.post('/webhook/whatsapp', async (c) => {
-  const rawBody = await c.req.raw.arrayBuffer();
+  const bounded = await readBoundedArrayBuffer(
+    c.req.raw,
+    MAX_META_WEBHOOK_BODY_BYTES
+  );
+  if (!bounded.ok) {
+    return c.json({ error: 'Payload Too Large' }, 413);
+  }
+  const rawBody = bounded.buffer;
   const signature = c.req.header('X-Hub-Signature-256');
 
   const isValidSignature = await verifyMetaSignature(

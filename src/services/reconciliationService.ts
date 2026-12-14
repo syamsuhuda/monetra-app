@@ -61,6 +61,7 @@ export interface ExecuteReconciliationInput {
   categoryId?: string | null;
   note?: string | null;
   idempotencyKey?: string | null;
+  expectedRecordedBalance?: number | null;
 }
 
 export interface ExecuteReconciliationResult {
@@ -633,7 +634,7 @@ export async function executeAccountReconciliation(
   const idempotencyKey =
     input.idempotencyKey?.trim() || `reconcile_${crypto.randomUUID()}`;
 
-  const { data, error } = await supabase.rpc('reconcile_account_balance_atomic', {
+  const rpcParams: Record<string, unknown> = {
     p_user_id: userId,
     p_account_id: cleanAccountId,
     p_actual_balance: balanceCheck.value,
@@ -641,7 +642,16 @@ export async function executeAccountReconciliation(
     p_category_id: input.categoryId?.trim() || null,
     p_note: input.note?.trim() || null,
     p_idempotency_key: idempotencyKey,
-  });
+  };
+  if (
+    input.expectedRecordedBalance !== undefined &&
+    input.expectedRecordedBalance !== null &&
+    Number.isFinite(input.expectedRecordedBalance)
+  ) {
+    rpcParams.p_expected_recorded_balance = Math.round(input.expectedRecordedBalance);
+  }
+
+  const { data, error } = await supabase.rpc('reconcile_account_balance_atomic', rpcParams);
 
   if (error) {
     if (isNegativeTargetBalanceError(error) || parseInsufficientBalanceError(error)) {
@@ -649,6 +659,9 @@ export async function executeAccountReconciliation(
     }
     if (isWalletArchivedError(error)) {
       throw new WalletArchivedError();
+    }
+    if (/STALE_WALLET_BALANCE/i.test(error.message)) {
+      throw new Error('STALE_WALLET_BALANCE');
     }
     if (/WALLET_NOT_FOUND/i.test(error.message)) {
       throw new Error('WALLET_NOT_FOUND');

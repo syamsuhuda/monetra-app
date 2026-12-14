@@ -52,7 +52,7 @@ export function validateIdempotencyKeyHeader(
 }
 
 type ClaimOutcome =
-  | { outcome: 'claimed' }
+  | { outcome: 'claimed'; claimedAt: string | null }
   | { outcome: 'replayed'; responseStatus: number; responseBody: unknown }
   | { outcome: 'conflict' }
   | { outcome: 'in_progress' };
@@ -88,6 +88,7 @@ async function claimKeyAtomically(params: {
       outcome?: string;
       response_status?: number | null;
       response_body?: unknown;
+      claimed_at?: string | null;
     } | null;
 
     if (rec?.outcome === 'replayed') {
@@ -99,11 +100,14 @@ async function claimKeyAtomically(params: {
     }
     if (rec?.outcome === 'conflict') return { outcome: 'conflict' };
     if (rec?.outcome === 'in_progress') return { outcome: 'in_progress' };
-    return { outcome: 'claimed' };
+    return {
+      outcome: 'claimed',
+      claimedAt: typeof rec?.claimed_at === 'string' ? rec.claimed_at : null,
+    };
   }
 
   // Fallback when unit-test Supabase mock does not stub `.rpc`
-  return { outcome: 'claimed' };
+  return { outcome: 'claimed', claimedAt: null };
 }
 
 async function markIdempotencyStatus(params: {
@@ -113,8 +117,9 @@ async function markIdempotencyStatus(params: {
   status: 'completed' | 'failed';
   responseStatus?: number;
   responseBody?: unknown;
+  claimedAt?: string | null;
 }): Promise<void> {
-  const { supabase, userId, key, status, responseStatus, responseBody } = params;
+  const { supabase, userId, key, status, responseStatus, responseBody, claimedAt } = params;
   if (typeof supabase.from !== 'function') return;
 
   try {
@@ -134,11 +139,25 @@ async function markIdempotencyStatus(params: {
           };
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await supabase
+      let query = supabase
         .from('idempotency_keys')
         .update(patch)
         .eq('user_id', userId)
-        .eq('idempotency_key', key);
+        .eq('idempotency_key', key) as unknown as {
+        eq?: (col: string, val: unknown) => unknown;
+      } & PromiseLike<{ error?: { code?: string; message?: string } | null }>;
+
+      // CONC-H4: Fencing token CAS prevents a slow stale worker from clobbering a newer takeover
+      if (typeof query?.eq === 'function') {
+        const fenced = query.eq('status', 'processing') as typeof query;
+        if (claimedAt && typeof fenced?.eq === 'function') {
+          query = fenced.eq('updated_at', claimedAt) as typeof query;
+        } else {
+          query = fenced;
+        }
+      }
+
+      const res = await query;
       if (!res?.error) {
         return;
       }
@@ -269,6 +288,7 @@ export async function executeIdempotent(params: {
         status: 'completed',
         responseStatus: result.status,
         responseBody: result.body,
+        claimedAt: claim.claimedAt,
       });
       // Lightweight probabilistic background TTL cleanup (~5% of completed requests)
       if (scheduleBackground && Math.random() < 0.05) {
@@ -281,6 +301,7 @@ export async function executeIdempotent(params: {
         userId,
         key,
         status: 'failed',
+        claimedAt: claim.claimedAt,
       });
     }
 
@@ -295,6 +316,7 @@ export async function executeIdempotent(params: {
       userId,
       key,
       status: 'failed',
+      claimedAt: claim.claimedAt,
     });
     throw err;
   }

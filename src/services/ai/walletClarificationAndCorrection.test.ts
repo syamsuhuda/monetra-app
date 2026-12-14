@@ -1403,7 +1403,7 @@ describe('Production Incident Regression: 3-Turn Nasi Goreng Correction & PGRST2
         capturedSystemPrompts.push(sysText);
 
         // Turn 2 ("bca") -> LLM records nasi goreng 5.000 to BCA
-        if (!sysText.includes('[TRANSAKSI TERBARU')) {
+        if (!sysText.includes('[TRANSAKSI TERBARU —')) {
           return createGeminiToolResponse('record_transactions', {
             transactions: [
               {

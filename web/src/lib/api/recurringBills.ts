@@ -29,12 +29,14 @@ export interface UpdateRecurringBillPayload {
   reminderDaysBefore?: number[];
   isActive?: boolean;
   notes?: string | null;
+  expectedUpdatedAt?: string;
 }
 
 export interface PayRecurringBillPayload {
   walletId: string;
   actualAmount?: number | null;
   paidDate?: string | null;
+  expectedCycleDueDate?: string | null;
 }
 
 export async function fetchRecurringBills(

@@ -50,6 +50,31 @@ import type { Env } from '../types/env';
 
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
+const MAX_AUTH_JSON_BODY_BYTES = 64 * 1024; // 64 KB
+
+authRoutes.use('/auth/*', async (c, next) => {
+  if (['POST', 'PUT', 'PATCH'].includes(c.req.method)) {
+    const cl = c.req.header('content-length');
+    if (cl) {
+      const declared = Number.parseInt(cl, 10);
+      if (Number.isFinite(declared) && declared > MAX_AUTH_JSON_BODY_BYTES) {
+        return c.json({ error: 'Payload Too Large' }, 413);
+      }
+    }
+    // Clone and measure body byte length safely so downstream c.req.json() still works
+    try {
+      const cloned = c.req.raw.clone();
+      const buf = await cloned.arrayBuffer();
+      if (buf.byteLength > MAX_AUTH_JSON_BODY_BYTES) {
+        return c.json({ error: 'Payload Too Large' }, 413);
+      }
+    } catch {
+      // Fall through if request has no cloneable body
+    }
+  }
+  await next();
+});
+
 const LoginSchema = z.object({
   pin: z.string().trim().regex(/^\d{6}$/, 'PIN harus tepat 6 digit angka.'),
 });

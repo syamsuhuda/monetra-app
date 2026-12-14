@@ -482,7 +482,48 @@ export type OpenAiCompatibleChatResult =
       reason: string;
       isTransient: boolean;
       isTimeout?: boolean;
+      toolCalls?: string[];
+      mutatingToolCalls?: string[];
     };
+
+function isFailedFallbackToolPayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return false;
+  }
+  const obj = payload as Record<string, unknown>;
+  return obj.ok === false || Boolean(obj.error);
+}
+
+function escapeHtmlLite(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function extractFallbackSecondaryNote(
+  fnName: string,
+  payload: unknown
+): { plain: string; html: string } | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  const obj = payload as Record<string, unknown>;
+  const rawMsg =
+    typeof obj.message === 'string' && obj.message.trim()
+      ? obj.message.trim()
+      : typeof obj.error === 'string' && obj.error.trim()
+        ? obj.error.trim()
+        : null;
+  if (obj.ok === false || obj.error || obj.needs_clarification) {
+    const label = rawMsg ?? `Tindakan tambahan (${fnName}) belum dapat diselesaikan.`;
+    return {
+      plain: `⚠️ **Catatan Tambahan:**\n${label}`,
+      html: `⚠️ <b>Catatan Tambahan:</b>\n${escapeHtmlLite(label)}`,
+    };
+  }
+  return null;
+}
 
 export async function runOpenAiCompatibleChat(params: {
   config: ResolvedFallbackAiConfig;
@@ -619,6 +660,8 @@ export async function runOpenAiCompatibleChat(params: {
         httpStatus: status,
         reason: `http_${status}`,
         isTransient: isTransientUpstreamFailure(status, lastErrorBody),
+        ...(executedTools.length > 0 ? { toolCalls: executedTools } : {}),
+        ...(mutatingTools.length > 0 ? { mutatingToolCalls: mutatingTools } : {}),
       };
     }
 
@@ -683,6 +726,7 @@ export async function runOpenAiCompatibleChat(params: {
       let pendingShortCircuit:
         | NonNullable<ToolExecutionOutcome['shortCircuit']>
         | undefined;
+      const secondaryNotes: Array<{ plain: string; html: string }> = [];
       const isLastIter = iter === maxIterations - 1;
 
       for (let tcIdx = 0; tcIdx < toolCalls.length; tcIdx++) {
@@ -718,7 +762,10 @@ export async function runOpenAiCompatibleChat(params: {
 
         executedTools.push(fnName);
         const toolOutcome = await executeTool(fnName, parsedArgs, isLastIter, tcIdx);
-        if (toolOutcome.responsePayload !== undefined) {
+        if (
+          toolOutcome.responsePayload !== undefined &&
+          !isFailedFallbackToolPayload(toolOutcome.responsePayload)
+        ) {
           toolPayloads.push(toolOutcome.responsePayload);
         }
         const mutated = didMutateTool
@@ -753,6 +800,9 @@ export async function runOpenAiCompatibleChat(params: {
                 pendingShortCircuit.reconciliationPreview,
             };
           }
+        } else {
+          const note = extractFallbackSecondaryNote(fnName, toolOutcome.responsePayload);
+          if (note) secondaryNotes.push(note);
         }
 
         messages.push({
@@ -763,6 +813,20 @@ export async function runOpenAiCompatibleChat(params: {
       }
 
       if (pendingShortCircuit) {
+        const mergedShortCircuit =
+          secondaryNotes.length > 0
+            ? {
+                ...pendingShortCircuit,
+                plainText: [
+                  pendingShortCircuit.plainText,
+                  ...secondaryNotes.map((n) => n.plain),
+                ].join('\n\n'),
+                htmlText: [
+                  pendingShortCircuit.htmlText,
+                  ...secondaryNotes.map((n) => n.html),
+                ].join('\n\n'),
+              }
+            : pendingShortCircuit;
         console.log('[ai-fallback] succeeded', {
           stage: 'chat',
           provider: config.providerName,
@@ -771,7 +835,7 @@ export async function runOpenAiCompatibleChat(params: {
         });
         return {
           ok: true,
-          shortCircuit: pendingShortCircuit,
+          shortCircuit: mergedShortCircuit,
           toolCalls: executedTools,
           mutatingToolCalls: mutatingTools,
           toolPayloads,
@@ -811,6 +875,8 @@ export async function runOpenAiCompatibleChat(params: {
     httpStatus: 502,
     reason: 'max_iterations',
     isTransient: false,
+    ...(executedTools.length > 0 ? { toolCalls: executedTools } : {}),
+    ...(mutatingTools.length > 0 ? { mutatingToolCalls: mutatingTools } : {}),
   };
 }
 
@@ -947,7 +1013,7 @@ export async function runOpenAiCompatibleVisionOcr(params: {
       model: config.model,
       status,
       elapsedMs,
-      bodySnippet: errorBody.slice(0, 500),
+      bodySnippet: sanitizeFallbackLogBody(errorBody),
     });
     return {
       ok: false,

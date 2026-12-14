@@ -47,6 +47,8 @@ export interface BackupCounts {
   transactions: number;
   debtPayments: number;
   walletReconciliations: number;
+  recurringBills?: number;
+  recurringBillPayments?: number;
 }
 
 export interface BackupSnapshot {
@@ -54,6 +56,7 @@ export interface BackupSnapshot {
   exportedAt: string;
   userPreferences: {
     defaultWalletId: string | null;
+    emergencyFundTargetMonths?: number;
   };
   systemCategoryRefs?: Array<{
     id: string;
@@ -73,6 +76,8 @@ export interface BackupSnapshot {
     transactions: Array<Record<string, unknown>>;
     debtPayments: Array<Record<string, unknown>>;
     walletReconciliations: Array<Record<string, unknown>>;
+    recurringBills?: Array<Record<string, unknown>>;
+    recurringBillPayments?: Array<Record<string, unknown>>;
   };
 }
 
@@ -274,6 +279,9 @@ export function evaluatePassphraseStrength(passphrase: string): PassphraseStreng
   if (len === 0) {
     return { score: 0, label: "Belum diisi", valid: false };
   }
+  if (!passphrase.trim()) {
+    return { score: 1, label: "Tidak boleh hanya spasi", valid: false };
+  }
   if (len < MIN_PASSPHRASE_LENGTH) {
     return { score: 1, label: "Terlalu pendek (min. 8 karakter)", valid: false };
   }
@@ -320,10 +328,16 @@ export async function encryptBackupSnapshot(
   secret: string,
   options?: { iterations?: number; compress?: boolean },
 ): Promise<EncryptedBackupFile> {
-  if (typeof secret !== "string" || secret.length < MIN_PASSPHRASE_LENGTH) {
+  if (
+    typeof secret !== "string" ||
+    secret.length < MIN_PASSPHRASE_LENGTH ||
+    !secret.trim()
+  ) {
     throw new BackupCryptoError(
       "PASSPHRASE_TOO_SHORT",
-      `Kata sandi atau kunci pemulihan minimal ${MIN_PASSPHRASE_LENGTH} karakter.`,
+      !secret?.trim() && typeof secret === "string" && secret.length >= MIN_PASSPHRASE_LENGTH
+        ? "Kata sandi tidak boleh hanya terdiri dari spasi."
+        : `Kata sandi atau kunci pemulihan minimal ${MIN_PASSPHRASE_LENGTH} karakter.`,
     );
   }
 

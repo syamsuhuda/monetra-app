@@ -277,9 +277,12 @@ export function HistoryTab({
 
         if (!isMountedRef.current || seq !== requestSeqRef.current) return;
 
-        setTransactions((prev) =>
-          append ? [...prev, ...res.transactions] : res.transactions,
-        );
+        setTransactions((prev) => {
+          if (!append) return res.transactions;
+          const seen = new Set(prev.map((item) => item.id));
+          const uniqueNext = res.transactions.filter((item) => !seen.has(item.id));
+          return [...prev, ...uniqueNext];
+        });
         if (Array.isArray(res.activeDaysInMonth)) {
           setActiveDaysInMonth(res.activeDaysInMonth);
         }
@@ -894,6 +897,7 @@ export function HistoryTab({
             setEditingTx(null);
             notifyDataChanged();
           }}
+          onRefreshStale={notifyDataChanged}
         />
       )}
 
@@ -963,6 +967,7 @@ interface TransactionEditSheetProps {
   onUnauthorized: () => void;
   onClose: () => void;
   onSaved: () => void;
+  onRefreshStale?: () => void;
 }
 
 function TransactionEditSheet({
@@ -973,6 +978,7 @@ function TransactionEditSheet({
   onUnauthorized,
   onClose,
   onSaved,
+  onRefreshStale,
 }: TransactionEditSheetProps) {
   const isDebtLinkedType = tx.type === "talangan" || tx.type === "pelunasan";
   const isProtectedType =
@@ -1074,6 +1080,14 @@ function TransactionEditSheet({
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        onRefreshStale?.();
+      }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menyimpan perubahan."),
       );
@@ -1091,6 +1105,14 @@ function TransactionEditSheet({
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      if (
+        err instanceof ApiError &&
+        [400, 404, 409, 422].includes(err.status) &&
+        err.code !== "REQUEST_IN_PROGRESS" &&
+        err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+      ) {
+        onRefreshStale?.();
+      }
       setFormError(
         toFriendlyErrorMessage(err, "Gagal menghapus catatan."),
       );

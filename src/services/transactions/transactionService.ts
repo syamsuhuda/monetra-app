@@ -221,6 +221,9 @@ export class TransactionService {
       const insufficient = parseInsufficientBalanceError(error, 'outflow');
       if (insufficient) throw insufficient;
       if (isWalletArchivedError(error)) throw new WalletArchivedError();
+      if ((error.message ?? '').includes('CATEGORY_TYPE_MISMATCH')) {
+        throw new Error('CATEGORY_TYPE_MISMATCH');
+      }
       throw new Error(`Supabase record_transaction failed: ${error.code ?? 'ERR'}`);
     }
 
@@ -405,7 +408,7 @@ export class TransactionService {
     const wallets = await this.getAllUserWallets(userId);
     const totalBalance = wallets
       .filter((w) => !w.is_archived)
-      .reduce((sum, w) => sum + w.current_balance, 0);
+      .reduce((sum, w) => sum + Number(w.current_balance ?? 0), 0);
     const row = data as unknown as {
       id: string;
       type: 'expense' | 'income' | 'transfer' | 'adjustment';
@@ -639,6 +642,9 @@ export class TransactionService {
       }
       if (msg.includes('CATEGORY_NOT_FOUND')) {
         throw new Error('CATEGORY_NOT_FOUND');
+      }
+      if (msg.includes('CATEGORY_TYPE_MISMATCH')) {
+        throw new Error('CATEGORY_TYPE_MISMATCH');
       }
       if (msg.includes('INVALID_AMOUNT')) {
         throw new Error('INVALID_AMOUNT');

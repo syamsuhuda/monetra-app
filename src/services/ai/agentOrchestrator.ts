@@ -316,6 +316,64 @@ async function persistTurn(
   }
 }
 
+function isFailedToolPayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return false;
+  }
+  const obj = payload as Record<string, unknown>;
+  return obj.ok === false || Boolean(obj.error);
+}
+
+function extractSecondaryToolNote(
+  fnName: string,
+  payload: unknown
+): { plain: string; html: string } | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  const obj = payload as Record<string, unknown>;
+  const rawMsg =
+    typeof obj.message === 'string' && obj.message.trim()
+      ? obj.message.trim()
+      : typeof obj.error === 'string' && obj.error.trim()
+        ? obj.error.trim()
+        : null;
+  if (obj.ok === false || obj.error || obj.needs_clarification) {
+    const label = rawMsg ?? `Tindakan tambahan (${fnName}) belum dapat diselesaikan.`;
+    return {
+      plain: `⚠️ **Catatan Tambahan:**\n${label}`,
+      html: `⚠️ <b>Catatan Tambahan:</b>\n${escapeHtml(label)}`,
+    };
+  }
+  return null;
+}
+
+const POST_MUTATION_SAFE_REPLY =
+  '✅ Perubahan sebelumnya sudah tersimpan di catatan keuangan Anda, namun balasan lanjutan terhenti sementara.\n\nSilakan cek tab Riwayat atau Saldo untuk memastikan hasilnya.';
+
+const MAX_ITERATIONS_AFTER_TOOL_REPLY =
+  '⚠️ Permintaan membutuhkan terlalu banyak langkah sehingga belum selesai diproses.\n\nCoba kirim ulang dengan instruksi yang lebih singkat dan jelas.';
+
+async function persistTurnSafe(
+  supabase: ReturnType<TransactionService['getClient']>,
+  userId: string,
+  userText: string,
+  botText: string,
+  meta?: {
+    replyToMessageId?: string | null;
+    userMessageId?: string;
+    modelMessageId?: string;
+    splitBillPayload?: SplitBillSharePayload | null;
+    txMeta?: ChatTransactionMeta | null;
+  }
+): Promise<void> {
+  try {
+    await persistTurn(supabase, userId, userText, botText, meta);
+  } catch (err) {
+    console.error('[ai-agent] non-fatal persistTurn failure:', sanitizeErrorMessageForLog(err));
+  }
+}
+
 export async function runAiAgent(params: {
   env: Pick<
     Env,
@@ -368,9 +426,9 @@ export async function runAiAgent(params: {
   const primaryModel = normalizeGeminiModelName(
     env.AI_AGENT_MODEL || 'gemini-3.8-flash'
   );
-  const configuredFallback = normalizeGeminiModelName(
-    env.AI_FALLBACK_MODEL || 'gemini-flash-lite-latest'
-  );
+  const configuredFallback = env.AI_FALLBACK_MODEL
+    ? normalizeGeminiModelName(env.AI_FALLBACK_MODEL)
+    : undefined;
   const modelChain = buildGeminiModelChain({
     primaryModel,
     configuredFallbackModel: configuredFallback,
@@ -385,6 +443,7 @@ export async function runAiAgent(params: {
 
   const executedTools: string[] = [];
   const executedMutatingTools: string[] = [];
+  let hasMutated = false;
   let clarificationBlockCount = 0;
   let correctionBlockCount = 0;
   let activeModelIndex = 0;
@@ -571,6 +630,8 @@ export async function runAiAgent(params: {
           recentTransactions,
           activeRecurringBills: activeRecurringBillsRes.bills,
           replyTargetContent: replyTarget?.content ?? null,
+          replyTargetCreatedAt: replyTarget?.created_at ?? null,
+          replyTargetTxId: replyTarget?.tx_meta?.transactionId ?? null,
           source,
         });
       } catch (toolErr) {
@@ -612,7 +673,24 @@ export async function runAiAgent(params: {
           errorName: errName,
           errorMessage: errMsg,
         });
+        const safeToolErrMsg =
+          'Terjadi kendala sementara saat memproses permintaan tersebut. Belum ada perubahan yang dipastikan tersimpan; silakan cek Riwayat atau coba lagi.';
+        if (MUTATING_TOOL_NAMES.has(fnName)) {
+          return {
+            mutated: false,
+            responsePayload: {
+              ok: false,
+              error: 'TOOL_EXECUTION_ERROR',
+              message: safeToolErrMsg,
+            },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(safeToolErrMsg)}`,
+              plainText: `⚠️ ${safeToolErrMsg}`,
+            },
+          };
+        }
         return {
+          mutated: false,
           responsePayload: {
             ok: false,
             error: 'TOOL_EXECUTION_ERROR',
@@ -849,7 +927,9 @@ export async function runAiAgent(params: {
 
       // Walk remaining fallback models on transient upstream failures (429/500/502/503/504/timeout)
       // or HTTP 404 (deprecated/unknown model), bounded by geminiChainBudgetMs.
+      // Circuit-breaker: NEVER retry another model if a DB mutation already succeeded in this turn.
       while (
+        !hasMutated &&
         !callRes.ok &&
         callRes.retryableForFallback &&
         activeModelIndex + 1 < modelChain.length
@@ -894,10 +974,24 @@ export async function runAiAgent(params: {
       }
 
       if (!callRes.ok) {
+        if (hasMutated) {
+          await persistTurnSafe(supabase, user.id, text, POST_MUTATION_SAFE_REPLY, {
+            replyToMessageId: replyTarget?.id ?? null,
+            userMessageId,
+            modelMessageId,
+          });
+          return {
+            status: 'ok',
+            htmlText: escapeHtml(POST_MUTATION_SAFE_REPLY),
+            plainText: POST_MUTATION_SAFE_REPLY,
+            toolCalls: executedTools,
+          };
+        }
         let prioritized = prioritizeFallbackChainFailure(failures);
         const shouldTryExternalFallback =
-          prioritized.isTransientUnavailable ||
-          isModelNotFoundStatus(prioritized.httpStatus);
+          !hasMutated &&
+          (prioritized.isTransientUnavailable ||
+            isModelNotFoundStatus(prioritized.httpStatus));
         const externalConfigs = shouldTryExternalFallback
           ? configuredExternalConfigs
           : [];
@@ -905,6 +999,7 @@ export async function runAiAgent(params: {
         if (externalConfigs.length > 0) {
           const externalStartMs = nowFn();
           for (const externalConfig of externalConfigs) {
+            if (hasMutated) break;
             const externalElapsedMs = nowFn() - externalStartMs;
             const remainingExternalMs = externalFallbackBudgetMs - externalElapsedMs;
             if (remainingExternalMs <= AGENT_MIN_ATTEMPT_TIMEOUT_MS) {
@@ -941,6 +1036,7 @@ export async function runAiAgent(params: {
                 ),
               didMutateTool: didToolMutateDatabase,
               onMutation: async () => {
+                hasMutated = true;
                 wallets = await txService.getUserWallets(user.id).catch(() => wallets);
                 systemInstructionText = buildLiveSystemInstruction();
                 return systemInstructionText;
@@ -953,7 +1049,7 @@ export async function runAiAgent(params: {
                 const sc = externalRes.shortCircuit;
                 const cleanPlain = sanitizeMathFormatting(sc.plainText);
                 const cleanHtml = sanitizeMathFormatting(sc.htmlText);
-                await persistTurn(supabase, user.id, text, cleanPlain, {
+                await persistTurnSafe(supabase, user.id, text, cleanPlain, {
                   replyToMessageId: replyTarget?.id ?? null,
                   userMessageId,
                   modelMessageId,
@@ -999,7 +1095,7 @@ export async function runAiAgent(params: {
                 providerLabel: externalRes.providerName,
                 modelLabel: externalRes.model,
               });
-              await persistTurn(supabase, user.id, text, replyText, {
+              await persistTurnSafe(supabase, user.id, text, replyText, {
                 replyToMessageId: replyTarget?.id ?? null,
                 userMessageId,
                 modelMessageId,
@@ -1016,6 +1112,22 @@ export async function runAiAgent(params: {
                 htmlText: formatMarkdownToTelegramHtml(replyText),
                 plainText: replyText,
                 toolCalls: combinedTools,
+              };
+            }
+
+            if (externalRes.mutatingToolCalls && externalRes.mutatingToolCalls.length > 0) {
+              hasMutated = true;
+              executedMutatingTools.push(...externalRes.mutatingToolCalls);
+              await persistTurnSafe(supabase, user.id, text, POST_MUTATION_SAFE_REPLY, {
+                replyToMessageId: replyTarget?.id ?? null,
+                userMessageId,
+                modelMessageId,
+              });
+              return {
+                status: 'ok',
+                htmlText: escapeHtml(POST_MUTATION_SAFE_REPLY),
+                plainText: POST_MUTATION_SAFE_REPLY,
+                toolCalls: [...executedTools, ...(externalRes.toolCalls ?? [])],
               };
             }
 
@@ -1077,7 +1189,7 @@ export async function runAiAgent(params: {
         });
 
         currentPhase = 'persist';
-        await persistTurn(supabase, user.id, text, replyText, {
+        await persistTurnSafe(supabase, user.id, text, replyText, {
           replyToMessageId: replyTarget?.id ?? null,
           userMessageId,
           modelMessageId,
@@ -1108,6 +1220,7 @@ export async function runAiAgent(params: {
             Awaited<ReturnType<typeof executeAgentTool>>['shortCircuit']
           >
         | undefined;
+      const secondaryNotes: Array<{ plain: string; html: string }> = [];
 
       for (let fcIdx = 0; fcIdx < fcParts.length; fcIdx++) {
         const fcPart = fcParts[fcIdx];
@@ -1122,11 +1235,15 @@ export async function runAiAgent(params: {
           fcIdx
         );
 
-        if (toolOutcome.responsePayload !== undefined) {
+        if (
+          toolOutcome.responsePayload !== undefined &&
+          !isFailedToolPayload(toolOutcome.responsePayload)
+        ) {
           executedToolPayloads.push(toolOutcome.responsePayload);
         }
 
         if (didToolMutateDatabase(fnName, toolOutcome)) {
+          hasMutated = true;
           executedMutatingTools.push(fnName);
           // Refresh live wallet balances for any subsequent iteration in this turn
           wallets = await txService.getUserWallets(user.id).catch(() => wallets);
@@ -1152,6 +1269,14 @@ export async function runAiAgent(params: {
                 pendingShortCircuit.reconciliationPreview,
             };
           }
+        } else {
+          const secondaryNote = extractSecondaryToolNote(
+            fnName,
+            toolOutcome.responsePayload
+          );
+          if (secondaryNote) {
+            secondaryNotes.push(secondaryNote);
+          }
         }
 
         functionResponseParts.push({
@@ -1163,11 +1288,24 @@ export async function runAiAgent(params: {
       }
 
       if (pendingShortCircuit) {
-        const sc = pendingShortCircuit;
+        const sc =
+          secondaryNotes.length > 0
+            ? {
+                ...pendingShortCircuit,
+                plainText: [
+                  pendingShortCircuit.plainText,
+                  ...secondaryNotes.map((n) => n.plain),
+                ].join('\n\n'),
+                htmlText: [
+                  pendingShortCircuit.htmlText,
+                  ...secondaryNotes.map((n) => n.html),
+                ].join('\n\n'),
+              }
+            : pendingShortCircuit;
         const cleanPlain = sanitizeMathFormatting(sc.plainText);
         const cleanHtml = sanitizeMathFormatting(sc.htmlText);
         currentPhase = 'persist';
-        await persistTurn(supabase, user.id, text, cleanPlain, {
+        await persistTurnSafe(supabase, user.id, text, cleanPlain, {
           replyToMessageId: replyTarget?.id ?? null,
           userMessageId,
           modelMessageId,
@@ -1202,6 +1340,34 @@ export async function runAiAgent(params: {
       });
     }
 
+    if (hasMutated) {
+      await persistTurnSafe(supabase, user.id, text, POST_MUTATION_SAFE_REPLY, {
+        replyToMessageId: replyTarget?.id ?? null,
+        userMessageId,
+        modelMessageId,
+      });
+      return {
+        status: 'ok',
+        htmlText: escapeHtml(POST_MUTATION_SAFE_REPLY),
+        plainText: POST_MUTATION_SAFE_REPLY,
+        toolCalls: executedTools,
+      };
+    }
+
+    if (executedTools.length > 0) {
+      await persistTurnSafe(supabase, user.id, text, MAX_ITERATIONS_AFTER_TOOL_REPLY, {
+        replyToMessageId: replyTarget?.id ?? null,
+        userMessageId,
+        modelMessageId,
+      });
+      return {
+        status: 'ok',
+        htmlText: escapeHtml(MAX_ITERATIONS_AFTER_TOOL_REPLY),
+        plainText: MAX_ITERATIONS_AFTER_TOOL_REPLY,
+        toolCalls: executedTools,
+      };
+    }
+
     return {
       status: 'fallback',
       reason: 'max_iterations',
@@ -1219,6 +1385,14 @@ export async function runAiAgent(params: {
       errorName,
       errorMessage,
     });
+    if (hasMutated) {
+      return {
+        status: 'ok',
+        htmlText: escapeHtml(POST_MUTATION_SAFE_REPLY),
+        plainText: POST_MUTATION_SAFE_REPLY,
+        toolCalls: executedTools,
+      };
+    }
     return {
       status: 'fallback',
       reason: 'exception',

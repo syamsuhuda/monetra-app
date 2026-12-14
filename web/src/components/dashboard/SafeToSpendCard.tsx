@@ -141,7 +141,7 @@ export function SafeToSpendCard({
           <span className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
             {safeToSpend.committedBillsRemaining > 0
               ? mask(`-${formatRupiah(safeToSpend.committedBillsRemaining)}`)
-              : "Rp0"}
+              : mask("Rp0")}
           </span>
         </div>
       </div>

@@ -326,14 +326,11 @@ export async function processWebReceiptUpload(
     if (!ocr.is_valid_receipt || ocr.total_amount <= 0) {
       const invalidMsg =
         '⚠️ Gambar ini sepertinya bukan struk belanja atau total pembayarannya tidak terbaca jelas.\n\nCoba foto di tempat yang lebih terang, atau catat langsung lewat pesan teks.';
-      const nonReceiptMemory = buildReceiptMemoryFromOcr({
-        ocr,
-        caption,
-      });
+      // HIGH-04: Never persist untrusted free-form OCR text from rejected/non-receipt images into receipt_memory
       await persistUserImageTurn(
         invalidMsg,
         `Foto gambar dikirim${caption ? ` (${caption})` : ''} (bukan struk atau total tidak terbaca).`,
-        nonReceiptMemory
+        null
       );
       return {
         status: 200,
@@ -352,7 +349,7 @@ export async function processWebReceiptUpload(
       categories,
     });
 
-    const items: PendingReceiptItem[] = ocr.items.slice(0, 20).map((it) => {
+    const items: PendingReceiptItem[] = ocr.items.slice(0, 50).map((it) => {
       const qty = it.qty || 1;
       const unitPrice =
         it.unit_price && it.unit_price > 0

@@ -28,6 +28,14 @@ const TelegramDocumentSchema = z.object({
   file_size: z.number().optional(),
 });
 
+const TelegramReplyMessageSchema = z.object({
+  message_id: z.number(),
+  from: TelegramUserSchema.optional(),
+  date: z.number().optional(),
+  text: z.string().optional(),
+  caption: z.string().optional(),
+});
+
 const TelegramMessageSchema = z.object({
   message_id: z.number(),
   from: TelegramUserSchema.optional(),
@@ -35,6 +43,7 @@ const TelegramMessageSchema = z.object({
   date: z.number(),
   text: z.string().optional(),
   caption: z.string().optional(),
+  reply_to_message: TelegramReplyMessageSchema.optional(),
   photo: z.array(TelegramPhotoSizeSchema).optional(),
   document: TelegramDocumentSchema.optional(),
 });

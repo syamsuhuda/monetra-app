@@ -313,6 +313,7 @@ export function validateWalletSelection(params: {
   wallets: WalletRecord[];
   defaultWallet: WalletRecord | null;
   isTransfer?: boolean;
+  isBatchItem?: boolean;
   contextualWalletText?: string | null;
 }): WalletGuardrailResult {
   const {
@@ -321,6 +322,7 @@ export function validateWalletSelection(params: {
     wallets,
     defaultWallet,
     isTransfer = false,
+    isBatchItem = false,
     contextualWalletText = null,
   } = params;
   const validWalletNames = wallets.map((w) => w.name);
@@ -341,13 +343,14 @@ export function validateWalletSelection(params: {
     wallets
   );
 
-  // Merge contextual wallet mentions (e.g. replyTarget or Turn-1/Turn-2 clarification context)
+  // Merge contextual wallet mentions (e.g. replyTarget or Turn-1/Turn-2 clarification context).
+  // For non-transfer transactions, ONLY inherit context when unambiguous (length === 1).
   if (contextualWalletText && contextualWalletText.trim()) {
     const contextExtracted = extractExplicitWalletMentions(
       contextualWalletText,
       wallets
     );
-    if (matchedWallets.length === 0 && contextExtracted.matchedWallets.length > 0) {
+    if (matchedWallets.length === 0 && contextExtracted.matchedWallets.length === 1) {
       matchedWallets = contextExtracted.matchedWallets;
     } else if (isTransfer && contextExtracted.matchedWallets.length > 0) {
       const seen = new Set(matchedWallets.map((w) => w.id));
@@ -428,14 +431,22 @@ export function validateWalletSelection(params: {
   }
 
   if (matchedWallets.length > 1) {
-    if (resolvedLlmWallet && matchedWallets.some((w) => w.id === resolvedLlmWallet!.id)) {
+    // Only multi-item batches may reference distinct wallets in a single message
+    if (
+      isBatchItem &&
+      resolvedLlmWallet &&
+      matchedWallets.some((w) => w.id === resolvedLlmWallet!.id)
+    ) {
       return {
         ok: true,
         wallet: resolvedLlmWallet,
         usedDefaultWallet: false,
       };
     }
-    if (resolvedLlmWallet) {
+    if (
+      isBatchItem &&
+      resolvedLlmWallet
+    ) {
       return {
         ok: false,
         code: 'WALLET_MISMATCH',
@@ -575,32 +586,57 @@ function parseNumericLiteral(numStr: string, unitRaw?: string): number | null {
   const multiplier = unit ? (UNIT_MULTIPLIERS[unit] ?? 1) : 1;
 
   if (multiplier > 1) {
-    // Decimal with Indonesian unit: "1,5jt", "1.5 juta", "2,5 juta", "1,5k", "25.5rb"
+    // Decimal with Indonesian unit: "1,5jt", "1.5 juta", "1,255 juta", "2,5 juta", "1,5k", "25.5rb"
     // Also supports thousand-grouped numbers with unit like "1.500rb" -> 1_500_000
-    const isThousandGrouped = /^\d{1,3}(?:\.\d{3})+$/.test(numStr);
-    const normalized = isThousandGrouped
-      ? numStr.replace(/\./g, '')
-      : numStr.replace(',', '.');
+    const isThousandGroupedDot = /^\d{1,3}(?:\.\d{3})+$/.test(numStr);
+    const isMillionOrBillion = multiplier >= 1_000_000;
+    const treatAsDecimal =
+      (isMillionOrBillion && /^\d{1,2}[.,]\d{1,3}$/.test(numStr)) ||
+      !isThousandGroupedDot;
+    const normalized = treatAsDecimal
+      ? numStr.replace(',', '.')
+      : numStr.replace(/\./g, '');
     const val = Number.parseFloat(normalized);
     if (!Number.isFinite(val) || val <= 0) return null;
     return Math.round(val * multiplier);
   }
 
-  // No scaling unit: strip Indonesian trailing zero cents (",00") before thousand-separator check
-  const strippedCents = numStr.replace(/,00$/, '');
-  if (/^\d{1,3}(?:\.\d{3})+$/.test(strippedCents) || /^\d{1,3}(?:,\d{3})+$/.test(strippedCents)) {
-    const intVal = Number.parseInt(strippedCents.replace(/[.,]/g, ''), 10);
-    return Number.isFinite(intVal) && intVal > 0 ? intVal : null;
+  // Without a scaling unit:
+  // 1. Indonesian thousand-grouped with optional cents: "25.000", "25.000,50", "1.500.000,00"
+  const idGroupedMatch = numStr.match(/^(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/);
+  if (idGroupedMatch) {
+    const intPart = Number.parseInt(idGroupedMatch[1].replace(/\./g, ''), 10);
+    const fracPart = idGroupedMatch[2] ? Number.parseFloat(`0.${idGroupedMatch[2]}`) : 0;
+    const val = Math.round(intPart + fracPart);
+    return Number.isFinite(val) && val > 0 ? val : null;
   }
 
-  const cleaned = strippedCents.replace(',', '.');
-  const val = Number.parseFloat(cleaned);
-  if (!Number.isFinite(val) || val <= 0) return null;
-  return Math.round(val);
+  // 2. English thousand-grouped with optional cents: "25,000", "1,500,000.50"
+  const enGroupedMatch = numStr.match(/^(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/);
+  if (enGroupedMatch) {
+    const intPart = Number.parseInt(enGroupedMatch[1].replace(/,/g, ''), 10);
+    const fracPart = enGroupedMatch[2] ? Number.parseFloat(`0.${enGroupedMatch[2]}`) : 0;
+    const val = Math.round(intPart + fracPart);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+
+  // 3. Reject ambiguous bare dot decimals without unit ("5.5", "2.5") to avoid 5.5 -> 55 corruption
+  if (/^\d+\.\d+$/.test(numStr)) {
+    return null;
+  }
+
+  // 4. Plain integer or Indonesian comma-decimal ("25000", "25000,50")
+  if (/^\d+(?:,\d{1,2})?$/.test(numStr)) {
+    const val = Number.parseFloat(numStr.replace(',', '.'));
+    if (!Number.isFinite(val) || val <= 0) return null;
+    return Math.round(val);
+  }
+
+  return null;
 }
 
 /**
- * Strips calendar dates (YYYY-MM-DD, DD/MM/YYYY, "12 Jan 2025", "jam 14:30")
+ * Strips calendar dates (YYYY-MM-DD, DD/MM/YYYY, "12 Jan 2025", "tgl 18", "3 hari lalu", "jam 14:30")
  * so date/time digits don't masquerade as Rupiah amounts.
  */
 function stripDatesAndTimes(rawText: string): string {
@@ -608,9 +644,11 @@ function stripDatesAndTimes(rawText: string): string {
     .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, ' ')
     .replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, ' ')
     .replace(
-      /\b\d{1,2}\s+(?:jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|agt|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?|january|february|march|may|june|july|august|october|december)(?:\s+\d{4})?\b/gi,
+      /\b(?:(?:tgl|tanggal)\s+)?\d{1,2}\s+(?:jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|agt|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?|january|february|march|may|june|july|august|october|december)(?:\s+\d{4})?\b/gi,
       ' '
     )
+    .replace(/\b(?:tgl|tanggal)\s+\d{1,2}\b/gi, ' ')
+    .replace(/\b\d+\s+hari\s+(?:yang\s+|yg\s+)?lalu\b/gi, ' ')
     .replace(/\b(?:jam|pukul)\s+\d{1,2}[:.]\d{2}\b/gi, ' ')
     .replace(/\b\d{1,2}:\d{2}\b/g, ' ');
 }
@@ -622,6 +660,8 @@ export function extractNumericCandidatesFromText(rawUserText: string): {
   const cleanedText = stripDatesAndTimes(rawUserText);
   const extractedNumbers: number[] = [];
   const validDerivedAmounts = new Set<number>();
+  const monetaryTokens: number[] = [];
+  const bareSmallQtys: number[] = [];
 
   // 1. Explicit multiplication expressions: "2x 15rb", "2 x 15.000", "2 kopi @ 25rb", "3 @ 12k"
   const multRegex =
@@ -638,29 +678,46 @@ export function extractNumericCandidatesFromText(rawUserText: string): {
 
   // 2. All standalone / unit-suffixed numeric literals
   const tokenRegex =
-    /(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?(?=$|[\s,.;:!?()[\]{}/+-])/gi;
+    /(rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?(?=$|[\s,.;:!?()[\]{}/+-])/gi;
   while ((m = tokenRegex.exec(cleanedText)) !== null) {
-    const val = parseNumericLiteral(m[1], m[2]);
+    const hasRpOrUnit = Boolean((m[1] && m[1].trim()) || (m[3] && m[3].trim()));
+    const val = parseNumericLiteral(m[2], m[3]);
     if (val !== null && val > 0) {
+      if (!hasRpOrUnit && val <= 50) {
+        bareSmallQtys.push(val);
+        continue;
+      }
       extractedNumbers.push(val);
+      monetaryTokens.push(val);
       validDerivedAmounts.add(val);
     }
   }
 
-  // 3. Reasonable total sum & pairwise sums (e.g. "kopi 25rb + roti 15rb" -> 40000)
-  if (extractedNumbers.length >= 2 && extractedNumbers.length <= 12) {
-    const totalSum = extractedNumbers.reduce((a, b) => a + b, 0);
+  // 3. Reasonable total sum & pairwise sums ONLY among monetary tokens (never bare qty + price)
+  if (monetaryTokens.length >= 2 && monetaryTokens.length <= 12) {
+    const totalSum = monetaryTokens.reduce((a, b) => a + b, 0);
     validDerivedAmounts.add(totalSum);
-    for (let i = 0; i < extractedNumbers.length; i++) {
-      for (let j = i + 1; j < extractedNumbers.length; j++) {
-        validDerivedAmounts.add(extractedNumbers[i] + extractedNumbers[j]);
-        // Also allow simple qty * unitPrice when qty <= 50 and price >= 500
-        if (extractedNumbers[i] <= 50 && extractedNumbers[j] >= 500) {
-          validDerivedAmounts.add(extractedNumbers[i] * extractedNumbers[j]);
-        }
-        if (extractedNumbers[j] <= 50 && extractedNumbers[i] >= 500) {
-          validDerivedAmounts.add(extractedNumbers[j] * extractedNumbers[i]);
-        }
+    for (let i = 0; i < monetaryTokens.length; i++) {
+      for (let j = i + 1; j < monetaryTokens.length; j++) {
+        validDerivedAmounts.add(monetaryTokens[i] + monetaryTokens[j]);
+      }
+    }
+  }
+
+  // If there were NO explicit monetary tokens at all (e.g. "kopi 25"), treat small bare numbers
+  // as the literal extracted numbers so x1000 hallucination ("kopi 25" -> 25000) is still caught!
+  if (monetaryTokens.length === 0 && bareSmallQtys.length > 0) {
+    for (const q of bareSmallQtys) {
+      extractedNumbers.push(q);
+      validDerivedAmounts.add(q);
+    }
+  }
+
+  // 4. Allow simple qty * unitPrice when bareSmallQty <= 50 and price >= 500 (never qty + price)
+  for (const qty of bareSmallQtys) {
+    for (const price of monetaryTokens) {
+      if (price >= 500) {
+        validDerivedAmounts.add(qty * price);
       }
     }
   }
@@ -674,7 +731,7 @@ export function extractNumericCandidatesFromText(rawUserText: string): {
 export function validateAmountAgainstRawText(
   rawUserText: string,
   llmAmount: number,
-  context: { hasReplyOrReceiptContext?: boolean } = {}
+  context: { hasReplyOrReceiptContext?: boolean; requireNumericInRawText?: boolean } = {}
 ): AmountGuardrailResult {
   if (context.hasReplyOrReceiptContext) {
     return { ok: true };
@@ -684,6 +741,16 @@ export function validateAmountAgainstRawText(
     extractNumericCandidatesFromText(rawUserText);
 
   if (extractedNumbers.length === 0) {
+    if (context.requireNumericInRawText) {
+      return {
+        ok: false,
+        code: 'AMOUNT_MISMATCH',
+        extractedNumbers: [],
+        llmAmount: Math.round(llmAmount),
+        message:
+          'Nominal transaksi tidak ditemukan pada pesan user. DILARANG menebak atau mengarang nominal; tanyakan nominal yang benar ke user.',
+      };
+    }
     return { ok: true };
   }
 
@@ -911,7 +978,11 @@ export function findCorrectionCandidateTransactions(params: {
     walletTokens.add(w.slug.toLowerCase());
   }
 
-  const rawTokens = `${rawUserText} ${proposedDescription}`
+  const textWithoutNominalTokens = `${rawUserText} ${proposedDescription}`.replace(
+    /(?:rp\.?\s*)?\d+(?:[.,]\d+)*\s*(?:perak|rupiah|rp|miliar|milyar|ribu|juta|rb|jt|k|m)?\b/gi,
+    ' '
+  );
+  const rawTokens = textWithoutNominalTokens
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
@@ -993,15 +1064,8 @@ export function findCorrectionCandidateTransactions(params: {
   }
 
   // Generic correction without item/amount ("salah maksud saya tunai", "salah dompet harusnya gopay")
+  // Never silently narrow when freshTxs.length > 1 (ask user to clarify instead of guessing one transaction)
   if (freshTxs.length > 0 && rawTokens.length === 0) {
-    if (targetWalletMentions.length === 1) {
-      const movable = freshTxs.filter(
-        (tx) => tx.walletId !== targetWalletMentions[0].id
-      );
-      if (movable.length > 0) {
-        return movable.length === 1 ? [movable[0]] : movable.slice(0, 5);
-      }
-    }
     return freshTxs.length === 1 ? [freshTxs[0]] : freshTxs.slice(0, 5);
   }
 
@@ -1066,7 +1130,15 @@ function extractDistinctBillTokens(name: string): string[] {
     .filter((tok) => tok.length >= 2 && !RECURRING_BILL_STOPWORDS.has(tok));
 }
 
-function matchBillsInText(text: string, bills: RecurringBillItem[]): RecurringBillItem[] {
+const REMINDER_REPLY_MARKER_REGEX = /pengingat\s+tagihan|jatuh\s+tempo/i;
+const MAX_REMINDER_REPLY_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+function matchBillsInText(
+  text: string,
+  bills: RecurringBillItem[],
+  options: { allowTokenOverlap?: boolean } = {}
+): RecurringBillItem[] {
+  const { allowTokenOverlap = true } = options;
   const trimmed = text.trim();
   if (!trimmed || bills.length === 0) return [];
 
@@ -1099,6 +1171,8 @@ function matchBillsInText(text: string, bills: RecurringBillItem[]): RecurringBi
       continue;
     }
 
+    if (!allowTokenOverlap) continue;
+
     const distinctTokens = extractDistinctBillTokens(bill.name);
     if (distinctTokens.length === 0) continue;
 
@@ -1120,7 +1194,7 @@ function matchBillsInText(text: string, bills: RecurringBillItem[]): RecurringBi
     return exactPhraseMatches;
   }
 
-  if (tokenMatches.length > 0) {
+  if (allowTokenOverlap && tokenMatches.length > 0) {
     tokenMatches.sort((a, b) => b.score - a.score);
     const topScore = tokenMatches[0].score;
     return tokenMatches
@@ -1139,19 +1213,29 @@ export type RecurringBillTargetResolution =
 /**
  * Strict Anti-Ambiguity Guardrail for `pay_recurring_bill`.
  * NEVER trusts an LLM-guessed `bill_id` when the user only sent a generic confirmation
- * like "sudah bayar" or "oke sudah" without naming the bill or replying to a specific reminder.
+ * like "sudah bayar" or "oke sudah" without naming the bill or replying to a recent specific reminder.
  */
 export function resolveRecurringBillTargetForPayment(params: {
   rawUserText: string;
   replyTargetContent?: string | null;
+  replyTargetCreatedAt?: string | null;
   activeBills: RecurringBillItem[];
+  now?: Date;
 }): RecurringBillTargetResolution {
-  const { rawUserText, replyTargetContent, activeBills } = params;
+  const {
+    rawUserText,
+    replyTargetContent,
+    replyTargetCreatedAt = null,
+    activeBills,
+    now = new Date(),
+  } = params;
   if (activeBills.length === 0) {
     return { status: 'not_found', candidates: [] };
   }
 
-  const directMatches = matchBillsInText(rawUserText, activeBills);
+  const directMatches = matchBillsInText(rawUserText, activeBills, {
+    allowTokenOverlap: true,
+  });
   if (directMatches.length === 1) {
     return { status: 'resolved', bill: directMatches[0], source: 'user_text' };
   }
@@ -1159,13 +1243,29 @@ export function resolveRecurringBillTargetForPayment(params: {
     return { status: 'ambiguous', candidates: directMatches };
   }
 
-  if (replyTargetContent && replyTargetContent.trim()) {
-    const replyMatches = matchBillsInText(replyTargetContent, activeBills);
-    if (replyMatches.length === 1) {
-      return { status: 'resolved', bill: replyMatches[0], source: 'reply_target' };
+  if (
+    replyTargetContent &&
+    replyTargetContent.trim() &&
+    REMINDER_REPLY_MARKER_REGEX.test(replyTargetContent)
+  ) {
+    let isStaleReminder = false;
+    if (replyTargetCreatedAt) {
+      const createdMs = Date.parse(replyTargetCreatedAt);
+      if (!Number.isNaN(createdMs) && now.getTime() - createdMs > MAX_REMINDER_REPLY_AGE_MS) {
+        isStaleReminder = true;
+      }
     }
-    if (replyMatches.length > 1) {
-      return { status: 'ambiguous', candidates: replyMatches };
+
+    if (!isStaleReminder) {
+      const replyMatches = matchBillsInText(replyTargetContent, activeBills, {
+        allowTokenOverlap: false,
+      });
+      if (replyMatches.length === 1) {
+        return { status: 'resolved', bill: replyMatches[0], source: 'reply_target' };
+      }
+      if (replyMatches.length > 1) {
+        return { status: 'ambiguous', candidates: replyMatches };
+      }
     }
   }
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Loader2, ShieldCheck, SlidersHorizontal, Wallet } from "lucide-react";
 import {
   ApiError,
@@ -54,6 +54,12 @@ export function EmergencyFundCard({
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isEditingTarget) {
+      setTargetInput(String(emergencyFund.targetMonths));
+    }
+  }, [emergencyFund.targetMonths, isEditingTarget]);
+
   const mask = (value: string) => (isBalanceHidden ? "•••••••" : value);
 
   const handleSaveTarget = async (nextMonths: number) => {
@@ -76,6 +82,15 @@ export function EmergencyFundCard({
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleSubmitCustomTarget = () => {
+    const trimmed = targetInput.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setSaveError("Target harus angka bulat antara 1 sampai 60 bulan.");
+      return;
+    }
+    void handleSaveTarget(Number.parseInt(trimmed, 10));
   };
 
   if (emergencyFund.emergencyWalletCount === 0) {
@@ -161,7 +176,9 @@ export function EmergencyFundCard({
         </div>
         <span className="shrink-0 text-xs font-bold tabular-nums text-sky-700 dark:text-sky-300">
           {emergencyFund.runwayMonths !== null
-            ? `${emergencyFund.progressPercent}% dari target`
+            ? isBalanceHidden
+              ? "••% dari target"
+              : `${emergencyFund.progressPercent}% dari target`
             : "Butuh data pengeluaran"}
         </span>
       </div>
@@ -219,9 +236,7 @@ export function EmergencyFundCard({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() =>
-                  void handleSaveTarget(Number.parseInt(targetInput, 10))
-                }
+                onClick={handleSubmitCustomTarget}
                 className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60"
               >
                 {isSaving ? (

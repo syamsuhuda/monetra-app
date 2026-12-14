@@ -452,6 +452,7 @@ export interface ExecuteReconciliationPayload {
   categoryId?: string | null;
   note?: string | null;
   idempotencyKey?: string;
+  expectedRecordedBalance?: number | null;
 }
 
 export interface ExecuteReconciliationResult {

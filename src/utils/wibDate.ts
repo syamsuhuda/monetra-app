@@ -34,6 +34,9 @@ export function getWibMonthRange(month: string): WibMonthRange {
   }
 
   const year = Number.parseInt(match[1], 10);
+  if (year < 2000 || year > 2100) {
+    throw new Error(`Year out of supported range (2000-2100): "${month}".`);
+  }
   const monthNum = Number.parseInt(match[2], 10);
 
   const nextYear = monthNum === 12 ? year + 1 : year;

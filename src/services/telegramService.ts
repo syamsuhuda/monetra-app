@@ -397,6 +397,9 @@ export function buildReceiptWalletPickerKeyboard(
   return { inline_keyboard: rows };
 }
 
+const TELEGRAM_API_TIMEOUT_MS = 15_000;
+const MAX_TELEGRAM_FILE_DOWNLOAD_BYTES = 4 * 1024 * 1024; // 4 MB
+
 export async function sendTelegramMessage(
   env: Pick<Env, 'TELEGRAM_BOT_TOKEN'>,
   chatId: number | string,
@@ -418,6 +421,7 @@ export async function sendTelegramMessage(
       disable_web_page_preview: options?.disable_web_page_preview ?? true,
       ...(options?.reply_markup ? { reply_markup: options.reply_markup } : {}),
     }),
+    signal: AbortSignal.timeout(TELEGRAM_API_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -444,7 +448,9 @@ export async function getFilePath(
   }
 
   const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`;
-  const response = await fetch(url);
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(TELEGRAM_API_TIMEOUT_MS),
+  });
   if (!response.ok) {
     const errBody = await response.text().catch(() => '');
     console.error('[telegram] getFile failed:', {
@@ -476,7 +482,9 @@ export async function downloadFileAsBuffer(
   }
 
   const url = `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`;
-  const response = await fetch(url);
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(TELEGRAM_API_TIMEOUT_MS),
+  });
   if (!response.ok) {
     const errBody = await response.text().catch(() => '');
     console.error('[telegram] file download failed:', {
@@ -487,7 +495,20 @@ export async function downloadFileAsBuffer(
     throw new Error(`Telegram file download HTTP ${response.status}`);
   }
 
-  return response.arrayBuffer();
+  const contentLength = response.headers?.get?.('content-length');
+  if (contentLength) {
+    const declared = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(declared) && declared > MAX_TELEGRAM_FILE_DOWNLOAD_BYTES) {
+      throw new Error('Telegram file exceeds 4 MB limit');
+    }
+  }
+
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength > MAX_TELEGRAM_FILE_DOWNLOAD_BYTES) {
+    throw new Error('Telegram file exceeds 4 MB limit');
+  }
+
+  return buffer;
 }
 
 export async function editTelegramMessageText(
@@ -513,6 +534,7 @@ export async function editTelegramMessageText(
       disable_web_page_preview: options?.disable_web_page_preview ?? true,
       ...(options?.reply_markup ? { reply_markup: options.reply_markup } : {}),
     }),
+    signal: AbortSignal.timeout(TELEGRAM_API_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -537,6 +559,7 @@ export async function answerCallbackQuery(
       callback_query_id: callbackQueryId,
       ...(text ? { text } : {}),
     }),
+    signal: AbortSignal.timeout(TELEGRAM_API_TIMEOUT_MS),
   });
 
   if (!response.ok) {

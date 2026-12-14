@@ -82,7 +82,7 @@ describe("BackupRestoreSheet", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
 
-    render(
+    const { unmount } = render(
       <BackupRestoreSheet
         isOpen
         onClose={vi.fn()}
@@ -122,13 +122,16 @@ describe("BackupRestoreSheet", () => {
     });
 
     expect(createObjectUrlSpy).toHaveBeenCalled();
+    const downloadedBlob = createObjectUrlSpy.mock.calls[0]?.[0] as Blob;
+    expect(downloadedBlob.type).toBe("application/octet-stream");
     expect(anchorClickSpy).toHaveBeenCalled();
-    await waitFor(
-      () => {
-        expect(revokeObjectUrlSpy).toHaveBeenCalled();
-      },
-      { timeout: 2500 },
-    );
+    // Delay revoke to 60s so mobile browsers can finish downloading, and clean up on unmount
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: /Unduh Ulang/i }),
+    ).toBeInTheDocument();
+    unmount();
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
     expect(onBackupCompleted).toHaveBeenCalledTimes(1);
   });
 

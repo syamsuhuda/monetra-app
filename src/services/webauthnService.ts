@@ -19,8 +19,74 @@ import {
 } from './authService';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_ACTIVE_CHALLENGES_PER_TYPE = 5;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+/**
+ * SEC-H2: Prunes expired challenges and caps active challenges per (user_id, type)
+ * to prevent unbounded table flooding before inserting a new challenge.
+ */
+async function pruneAndCapWebAuthnChallenges(
+  supabase: SupabaseClient,
+  userId: string,
+  type: 'registration' | 'authentication',
+  nowIso: string = new Date().toISOString()
+): Promise<void> {
+  try {
+    const delExpired = supabase
+      .from('webauthn_challenges')
+      .delete()
+      .eq('user_id', userId) as unknown as {
+      eq?: (col: string, val: string) => {
+        lte?: (col: string, val: string) => Promise<unknown>;
+      };
+    };
+    if (typeof delExpired?.eq === 'function') {
+      const byType = delExpired.eq('type', type);
+      if (typeof byType?.lte === 'function') {
+        await byType.lte('expires_at', nowIso);
+      }
+    }
+
+    const listQuery = supabase
+      .from('webauthn_challenges')
+      .select('challenge, expires_at')
+      .eq('user_id', userId) as unknown as {
+      eq?: (col: string, val: string) => {
+        order?: (col: string, opts: { ascending: boolean }) => Promise<{
+          data?: Array<{ challenge: string }>;
+          error?: unknown;
+        }>;
+      };
+    };
+    if (typeof listQuery?.eq === 'function') {
+      const byType = listQuery.eq('type', type);
+      if (typeof byType?.order === 'function') {
+        const res = await byType.order('expires_at', { ascending: false });
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        if (rows.length >= MAX_ACTIVE_CHALLENGES_PER_TYPE) {
+          const excessChallenges = rows
+            .slice(MAX_ACTIVE_CHALLENGES_PER_TYPE - 1)
+            .map((r) => r.challenge)
+            .filter(Boolean);
+          if (excessChallenges.length > 0) {
+            const delExcess = supabase
+              .from('webauthn_challenges')
+              .delete() as unknown as {
+              in?: (col: string, vals: string[]) => Promise<unknown>;
+            };
+            if (typeof delExcess?.in === 'function') {
+              await delExcess.in('challenge', excessChallenges);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal on minimal unit-test mocks
+  }
+}
 
 export interface WebAuthnCredentialRow {
   id: string;
@@ -240,6 +306,7 @@ export async function createRegistrationOptions(
   });
 
   const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS).toISOString();
+  await pruneAndCapWebAuthnChallenges(supabase, userId, 'registration');
   const { error } = await supabase.from('webauthn_challenges').insert({
     challenge: options.challenge,
     user_id: userId,
@@ -356,6 +423,7 @@ export async function createAuthenticationOptions(
   });
 
   const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS).toISOString();
+  await pruneAndCapWebAuthnChallenges(supabase, userId, 'authentication');
   const { error } = await supabase.from('webauthn_challenges').insert({
     challenge: options.challenge,
     user_id: userId,

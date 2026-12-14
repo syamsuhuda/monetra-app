@@ -677,8 +677,8 @@ export class BotOrchestrator {
     const affectedWalletNames = new Set<string>();
     const batchPrefix = `${input.externalMessageId}_`;
 
-    // Clarify wallet once upfront if >= 2 wallets exist and transaction lines omit wallet;
-    // or propagate a trailing shared wallet on single-line comma batches (e.g. "tv 2jt, kopi 50k pakai bca")
+    // Clarify wallet once upfront if >= 2 wallets exist and ANY transaction line omits wallet
+    // (after propagating a trailing shared wallet on single-line comma batches, e.g. "tv 2jt, kopi 50k pakai bca")
     const parsedLines = lines.map((l) => parseFlexibleSingleTransaction(l));
     const txLines = parsedLines.filter(
       (p): p is Extract<ParsedMessage, { kind: 'transaction' }> =>
@@ -687,14 +687,27 @@ export class BotOrchestrator {
     const explicitSlugs = Array.from(
       new Set(txLines.map((t) => t.walletSlug).filter((s): s is string => Boolean(s)))
     );
-    if (explicitSlugs.length === 0 && txLines.length > 0) {
+
+    const lastParsed = parsedLines[parsedLines.length - 1];
+    const sharedTrailingWalletSlug =
+      !input.text.includes('\n') &&
+      explicitSlugs.length === 1 &&
+      lastParsed?.kind === 'transaction' &&
+      lastParsed.walletSlug === explicitSlugs[0]
+        ? explicitSlugs[0]
+        : null;
+
+    const linesMissingWallet = txLines.filter(
+      (t) => !t.walletSlug && !sharedTrailingWalletSlug
+    );
+    if (linesMissingWallet.length > 0) {
       const { availableWallets } = await this.txService.resolveWallet(
         input.user,
         null
       );
       if (availableWallets.length >= 2) {
-        const totalAmt = txLines.reduce((sum, t) => sum + t.amount, 0);
-        const itemSummary = `${txLines
+        const totalAmt = linesMissingWallet.reduce((sum, t) => sum + t.amount, 0);
+        const itemSummary = `${linesMissingWallet
           .map((t) => `${t.description} ${formatRupiah(t.amount)}`)
           .join(', ')} (Total ${formatRupiah(totalAmt)})`;
         const replyText = buildWalletClarificationPrompt({
@@ -713,15 +726,6 @@ export class BotOrchestrator {
         };
       }
     }
-
-    const lastParsed = parsedLines[parsedLines.length - 1];
-    const sharedTrailingWalletSlug =
-      !input.text.includes('\n') &&
-      explicitSlugs.length === 1 &&
-      lastParsed?.kind === 'transaction' &&
-      lastParsed.walletSlug === explicitSlugs[0]
-        ? explicitSlugs[0]
-        : null;
 
     const effectiveLines = sharedTrailingWalletSlug
       ? lines.map((l, idx) =>
@@ -827,7 +831,135 @@ export class BotOrchestrator {
       }
     }
 
-    for (let i = 0; i < effectiveLines.length; i++) {
+    // CONC-H3: Route pure local expense/income batches to atomic `recordTransactionsBatch` RPC (0 partial commits)
+    let handledAtomically = false;
+    if (
+      effectiveLines.length > 0 &&
+      typeof this.txService.recordTransactionsBatch === 'function'
+    ) {
+      const parsedEffective = effectiveLines.map((l) => parseMessage(l));
+      const allPureTx = parsedEffective.every((p) => p.kind === 'transaction');
+      if (allPureTx) {
+        const resolvedBatch: Array<{
+          lineNumber: number;
+          parsed: Extract<ParsedMessage, { kind: 'transaction' }>;
+          wallet: WalletRecord;
+          category: CategoryRecord;
+          externalMessageId: string;
+        }> = [];
+        let canRunAtomic = true;
+
+        for (let i = 0; i < parsedEffective.length; i++) {
+          const p = parsedEffective[i] as Extract<ParsedMessage, { kind: 'transaction' }>;
+          const { wallet: resolvedW, availableWallets } = await this.txService.resolveWallet(
+            input.user,
+            p.walletSlug
+          );
+          if (!p.walletSlug && availableWallets.length >= 2) {
+            canRunAtomic = false;
+            break;
+          }
+          const wallet =
+            resolvedW ?? (availableWallets.length === 1 ? availableWallets[0] : null);
+          if (!wallet) {
+            canRunAtomic = false;
+            break;
+          }
+          const rawCategory = await this.txService.resolveCategory(
+            input.user.id,
+            p.type,
+            p.type === 'expense' && p.categorySlug
+              ? normalizeExpenseCategory(p.categorySlug)
+              : p.categorySlug,
+            p.description
+          );
+          const canonicalCatName =
+            p.type === 'expense'
+              ? normalizeExpenseCategory(rawCategory.name)
+              : rawCategory.name;
+          const category =
+            canonicalCatName === rawCategory.name
+              ? rawCategory
+              : { ...rawCategory, name: canonicalCatName };
+
+          resolvedBatch.push({
+            lineNumber: i + 1,
+            parsed: p,
+            wallet,
+            category,
+            externalMessageId: `${batchPrefix}${i + 1}`,
+          });
+        }
+
+        if (canRunAtomic && resolvedBatch.length > 0) {
+          try {
+            const batchRes = await this.txService.recordTransactionsBatch(
+              resolvedBatch.map((entry) => ({
+                userId: input.user.id,
+                walletId: entry.wallet.id,
+                categoryId: entry.category.id,
+                type: entry.parsed.type,
+                amount: entry.parsed.amount,
+                description: entry.parsed.description,
+                source: input.source,
+                externalMessageId: entry.externalMessageId,
+                transactionDate: entry.parsed.occurredAt ?? undefined,
+              }))
+            );
+
+            for (let i = 0; i < resolvedBatch.length; i++) {
+              const entry = resolvedBatch[i];
+              const rpcItem = batchRes.items[i];
+              if (rpcItem?.duplicate) continue;
+              affectedWalletNames.add(entry.wallet.name);
+              items.push({
+                lineNumber: entry.lineNumber,
+                kind: 'transaction',
+                transactionId: rpcItem?.transaction_id,
+                summaryText: `${entry.category.icon} ${entry.parsed.description} (${entry.parsed.type === 'income' ? '+' : '-'}${formatRupiah(entry.parsed.amount)} • ${entry.wallet.name})`,
+                icon: entry.category.icon,
+                description: entry.parsed.description,
+                amount: entry.parsed.amount,
+                walletName: entry.wallet.name,
+                isBackdated: Boolean(entry.parsed.isBackdated),
+                occurredAt:
+                  rpcItem?.transaction_date
+                    ? new Date(rpcItem.transaction_date)
+                    : entry.parsed.occurredAt
+                      ? new Date(entry.parsed.occurredAt)
+                      : undefined,
+              });
+            }
+            handledAtomically = true;
+          } catch (err) {
+            if (err instanceof InsufficientBalanceError) {
+              const msg = formatInsufficientBalanceText(err.details, 'markdown');
+              const htmlMsg = formatInsufficientBalanceText(err.details, 'html');
+              return {
+                kind: 'reply',
+                text: msg,
+                htmlText: htmlMsg,
+                transactionRecorded: false,
+                event: { type: 'agent_reply', htmlText: htmlMsg },
+              };
+            }
+            if (err instanceof WalletArchivedError) {
+              const msg = `⚠️ ${err.message}`;
+              return {
+                kind: 'reply',
+                text: msg,
+                htmlText: msg,
+                transactionRecorded: false,
+                event: { type: 'agent_reply', htmlText: msg },
+              };
+            }
+            throw err;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; !handledAtomically && i < effectiveLines.length; i++) {
       const lineText = effectiveLines[i];
       const lineNumber = i + 1;
       const lineExternalId = `${batchPrefix}${lineNumber}`;
@@ -1327,6 +1459,29 @@ export class BotOrchestrator {
       );
     }
 
+    // Case C: Debt payment / receivable settlement wallet clarification follow-up
+    const parsedDebtTurn1 = parseMessage(prevUserText);
+    if (parsedDebtTurn1.kind === 'pay_debt') {
+      return this.handleDebtPaymentFromChat({
+        counterpartyQuery: parsedDebtTurn1.counterpartyQuery,
+        direction: parsedDebtTurn1.direction,
+        amount: parsedDebtTurn1.amount,
+        walletSlug: chosenWallet.slug,
+        input,
+        allowLegacyReceivableFallback: parsedDebtTurn1.direction === 'receivable',
+      });
+    }
+    if (parsedDebtTurn1.kind === 'settle_receivable') {
+      return this.handleDebtPaymentFromChat({
+        counterpartyQuery: parsedDebtTurn1.debtorQuery,
+        direction: 'receivable',
+        amount: parsedDebtTurn1.amount,
+        walletSlug: chosenWallet.slug,
+        input,
+        allowLegacyReceivableFallback: true,
+      });
+    }
+
     return null;
   }
 
@@ -1543,10 +1698,34 @@ export class BotOrchestrator {
       allowLegacyReceivableFallback,
     } = params;
 
-    const { wallet, availableWallets } = await this.txService.resolveWallet(
-      input.user,
-      walletSlug
-    );
+    const { wallet: resolvedWallet, availableWallets } =
+      await this.txService.resolveWallet(input.user, walletSlug);
+
+    // CRIT-01: Mandatory wallet clarification when >= 2 active wallets and user omitted wallet
+    if (!walletSlug && availableWallets.length >= 2) {
+      const actionLabel =
+        direction === 'payable'
+          ? `pembayaran utang ke ${counterpartyQuery}`
+          : `pelunasan piutang dari ${counterpartyQuery}`;
+      const amountLabel = amount ? ` ${formatRupiah(amount)}` : '';
+      const replyText = buildWalletClarificationPrompt({
+        itemSummary: `${actionLabel}${amountLabel}`,
+        wallets: availableWallets,
+      });
+      const persisted = await this.persistClarificationTurnSafe(input, replyText);
+      const htmlReply = formatClarificationHtml(replyText);
+      return {
+        kind: 'reply',
+        text: replyText,
+        htmlText: htmlReply,
+        persistedByAgent: persisted,
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: htmlReply },
+      };
+    }
+
+    const wallet =
+      resolvedWallet ?? (availableWallets.length === 1 ? availableWallets[0] : null);
     if (!wallet) {
       if (walletSlug) {
         return {

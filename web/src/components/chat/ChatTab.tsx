@@ -9,6 +9,7 @@ import { ArrowDown, Check, Loader2, X } from "lucide-react";
 import { useFinancialData } from "../../context/FinancialDataContext";
 import { useChatSession } from "../../hooks/useChatSession";
 import {
+  ApiError,
   ackDebtReminders,
   deleteTransaction,
   fetchSecurityStatus,
@@ -607,6 +608,14 @@ export function ChatTab({
         }));
         notifyDataChanged();
       } catch (err) {
+        if (
+          err instanceof ApiError &&
+          [400, 404, 409, 422].includes(err.status) &&
+          err.code !== "REQUEST_IN_PROGRESS" &&
+          err.code !== "DUPLICATE_TRANSACTION_DETECTED"
+        ) {
+          notifyDataChanged();
+        }
         setErrorBanner(
           toFriendlyErrorMessage(err, "Gagal membatalkan transaksi."),
         );
