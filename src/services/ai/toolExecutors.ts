@@ -28,14 +28,25 @@ import type {
   WalletRecord,
 } from '../../types/domain';
 import {
+  buildRecurringBillClarificationMessage,
+  buildWalletClarificationPrompt,
   detectTransactionCorrectionIntent,
+  extractExplicitWalletMentions,
   findCorrectionCandidateTransactions,
   matchWalletStrictly,
+  resolveRecurringBillTargetForPayment,
   validateAmountAgainstRawText,
   validateCategoryForType,
   validateTransactionDateWib,
   validateWalletSelection,
 } from './semanticGuardrails';
+import {
+  type RecurringBillItem,
+  RecurringBillServiceError,
+  formatIndonesianDateYmd,
+  listRecurringBills,
+  payRecurringBill,
+} from '../recurringBillService';
 import { validateActualBalance } from '../reconciliationService';
 import type { TelegramReplyMarkup } from '../../types/telegram';
 import { buildSplitBillSharePayloadFromDraft } from '../../utils/splitBillMath';
@@ -192,6 +203,9 @@ export async function executeAgentTool(params: {
   contextualWalletText?: string | null;
   contextualAmountText?: string | null;
   recentTransactions?: RecentContextTransactionItem[];
+  activeRecurringBills?: RecurringBillItem[];
+  replyTargetContent?: string | null;
+  source?: 'whatsapp' | 'telegram' | 'web';
   now?: Date;
 }): Promise<ToolExecutionOutcome> {
   const {
@@ -209,6 +223,9 @@ export async function executeAgentTool(params: {
     contextualWalletText = null,
     contextualAmountText = null,
     recentTransactions,
+    activeRecurringBills,
+    replyTargetContent = null,
+    source = 'web',
     now = new Date(),
   } = params;
 
@@ -3271,6 +3288,318 @@ export async function executeAgentTool(params: {
             error: 'DELETE_TRANSACTION_FAILED',
             message:
               err instanceof Error ? err.message : 'Gagal membatalkan transaksi.',
+          },
+        };
+      }
+    }
+
+    case 'list_recurring_bills': {
+      const supabase =
+        typeof txService.getSupabaseClient === 'function'
+          ? txService.getSupabaseClient()
+          : typeof txService.getClient === 'function'
+            ? txService.getClient()
+            : null;
+      const activeOnly = fnArgs.active_only !== false;
+
+      let bills: RecurringBillItem[] = [];
+      let dueThisMonthTotal = 0;
+      let dueThisMonthCount = 0;
+
+      if (supabase && typeof supabase.from === 'function') {
+        try {
+          const res = await listRecurringBills(supabase, user.id, {
+            activeOnly,
+            now,
+          });
+          bills = res.bills;
+          dueThisMonthTotal = res.summary.dueThisMonthTotal;
+          dueThisMonthCount = res.summary.dueThisMonthCount;
+        } catch {
+          bills = activeRecurringBills ?? [];
+        }
+      } else {
+        bills = activeRecurringBills ?? [];
+      }
+
+      if (bills.length === 0) {
+        const emptyText =
+          'Belum ada tagihan rutin yang aktif.\n\nAnda dapat menambahkannya melalui tab Riwayat -> Tagihan.';
+        return {
+          mutated: false,
+          responsePayload: { ok: true, bills: [], dueThisMonthTotal: 0 },
+          shortCircuit: {
+            htmlText: escapeHtml(emptyText),
+            plainText: emptyText,
+          },
+        };
+      }
+
+      const plainLines = [
+        '📅 **Daftar Tagihan Rutin**',
+        '',
+        ...bills.map((b, idx) => {
+          const walletSuffix = b.defaultWalletName ? ` • ${b.defaultWalletName}` : '';
+          const pausedSuffix = b.isActive ? '' : ' [Dijeda]';
+          return `${idx + 1}. **${b.name}** — ${formatRupiah(b.amount)} (${b.cycleLabel}, ${b.dueStatusLabel} / ${formatIndonesianDateYmd(b.nextDueDate)}${walletSuffix})${pausedSuffix}`;
+        }),
+      ];
+      const htmlLines = [
+        '📅 <b>Daftar Tagihan Rutin</b>',
+        '',
+        ...bills.map((b, idx) => {
+          const walletSuffix = b.defaultWalletName
+            ? ` • ${escapeHtml(b.defaultWalletName)}`
+            : '';
+          const pausedSuffix = b.isActive ? '' : ' [Dijeda]';
+          return `${idx + 1}. <b>${escapeHtml(b.name)}</b> — ${escapeHtml(formatRupiah(b.amount))} (${escapeHtml(b.cycleLabel)}, ${escapeHtml(b.dueStatusLabel)} / ${escapeHtml(formatIndonesianDateYmd(b.nextDueDate))}${walletSuffix})${pausedSuffix}`;
+        }),
+      ];
+
+      if (dueThisMonthCount > 0) {
+        plainLines.push(
+          '',
+          `Total komitmen bulan ini (${dueThisMonthCount} tagihan): **${formatRupiah(dueThisMonthTotal)}**`
+        );
+        htmlLines.push(
+          '',
+          `Total komitmen bulan ini (${dueThisMonthCount} tagihan): <b>${escapeHtml(formatRupiah(dueThisMonthTotal))}</b>`
+        );
+      }
+
+      return {
+        mutated: false,
+        responsePayload: {
+          ok: true,
+          bills: bills.map((b) => ({
+            id: b.id,
+            name: b.name,
+            amount: b.amount,
+            nextDueDate: b.nextDueDate,
+            cycleLabel: b.cycleLabel,
+            dueStatusLabel: b.dueStatusLabel,
+            defaultWalletName: b.defaultWalletName,
+          })),
+          dueThisMonthCount,
+          dueThisMonthTotal,
+        },
+        shortCircuit: {
+          htmlText: htmlLines.join('\n'),
+          plainText: plainLines.join('\n'),
+        },
+      };
+    }
+
+    case 'pay_recurring_bill': {
+      const supabase =
+        typeof txService.getSupabaseClient === 'function'
+          ? txService.getSupabaseClient()
+          : typeof txService.getClient === 'function'
+            ? txService.getClient()
+            : null;
+      let liveBills = activeRecurringBills;
+      if (!liveBills && supabase && typeof supabase.from === 'function') {
+        try {
+          const res = await listRecurringBills(supabase, user.id, {
+            activeOnly: true,
+            now,
+          });
+          liveBills = res.bills;
+        } catch {
+          liveBills = [];
+        }
+      }
+      const activeBills = (liveBills ?? []).filter((b) => b.isActive);
+
+      // Strict anti-ambiguity guardrail: NEVER allow blind payment on generic "sudah bayar"
+      const targetRes = resolveRecurringBillTargetForPayment({
+        rawUserText,
+        replyTargetContent,
+        activeBills,
+      });
+
+      if (targetRes.status !== 'resolved') {
+        const clarification = buildRecurringBillClarificationMessage(
+          targetRes.candidates
+        );
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'RECURRING_BILL_CLARIFICATION_REQUIRED',
+            candidates: targetRes.candidates.map((b) => ({
+              id: b.id,
+              name: b.name,
+              amount: b.amount,
+              nextDueDate: b.nextDueDate,
+              dueStatusLabel: b.dueStatusLabel,
+            })),
+          },
+          shortCircuit: {
+            htmlText: clarification.htmlText,
+            plainText: clarification.plainText,
+          },
+        };
+      }
+
+      const targetBill = targetRes.bill;
+      const activeWallets = wallets.filter((w) => !w.is_archived);
+      const rawWalletArg =
+        typeof fnArgs.wallet_name === 'string' ? fnArgs.wallet_name.trim() : '';
+      const explicitWalletRes = extractExplicitWalletMentions(
+        rawUserText,
+        activeWallets
+      );
+
+      let chosenWallet: WalletRecord | null = null;
+      if (explicitWalletRes.matchedWallets.length === 1) {
+        chosenWallet = explicitWalletRes.matchedWallets[0];
+      } else if (rawWalletArg) {
+        chosenWallet = matchWalletStrictly(rawWalletArg, activeWallets);
+      }
+      if (!chosenWallet && targetBill.defaultWalletId) {
+        chosenWallet =
+          activeWallets.find((w) => w.id === targetBill.defaultWalletId) ?? null;
+      }
+      if (!chosenWallet && activeWallets.length === 1) {
+        chosenWallet = activeWallets[0];
+      }
+
+      if (!chosenWallet) {
+        const itemSummary = `tagihan ${targetBill.name} ${formatRupiah(targetBill.amount)}`;
+        const clarificationText = buildWalletClarificationPrompt({
+          itemSummary,
+          wallets: activeWallets,
+        });
+        const clarificationHtml = escapeHtml(clarificationText).replace(
+          /\*\*([^*\n]+?)\*\*/g,
+          '<b>$1</b>'
+        );
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            code: 'WALLET_CLARIFICATION_REQUIRED',
+            billName: targetBill.name,
+            availableWallets: activeWallets.map((w) => w.name),
+          },
+          shortCircuit: {
+            htmlText: clarificationHtml,
+            plainText: clarificationText,
+          },
+        };
+      }
+
+      // Optional actual amount override (only if user explicitly mentioned a numeric amount)
+      let actualAmount: number | null = null;
+      if (fnArgs.actual_amount !== undefined && fnArgs.actual_amount !== null) {
+        const validatedAmt = validatePositiveRupiahAmount(fnArgs.actual_amount);
+        if (validatedAmt !== null) {
+          const amtCheck = validateAmountAgainstRawText(
+            rawUserText,
+            validatedAmt,
+            { hasReplyOrReceiptContext: false }
+          );
+          if (amtCheck.ok) {
+            actualAmount = validatedAmt;
+          } else if (validatedAmt === targetBill.amount) {
+            actualAmount = targetBill.amount;
+          }
+        }
+      }
+
+      let paidDateYmd: string | null = null;
+      if (typeof fnArgs.paid_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fnArgs.paid_date.trim())) {
+        paidDateYmd = fnArgs.paid_date.trim();
+      }
+
+      if (!supabase) {
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            error: 'DATABASE_UNAVAILABLE',
+            message: 'Koneksi database tidak tersedia saat ini.',
+          },
+        };
+      }
+
+      try {
+        const paid = await payRecurringBill(supabase, user.id, {
+          billId: targetBill.id,
+          walletId: chosenWallet.id,
+          actualAmount,
+          paidDate: paidDateYmd,
+          source,
+          externalMessageId: externalMessageId ? `bill_${externalMessageId}` : null,
+        });
+
+        const plainText = [
+          `✅ Tagihan **${paid.billName}** berhasil ditandai dibayar.`,
+          '',
+          `• Nominal dibayar: **${formatRupiah(paid.amountPaid)}**`,
+          `• Dompet: **${paid.walletName}**`,
+          `• Sisa saldo ${paid.walletName}: **${formatRupiah(paid.walletBalance)}**`,
+          `• Jatuh tempo berikutnya: **${formatIndonesianDateYmd(paid.nextDueDate)}**`,
+        ].join('\n');
+
+        const htmlText = [
+          `✅ Tagihan <b>${escapeHtml(paid.billName)}</b> berhasil ditandai dibayar.`,
+          '',
+          `• Nominal dibayar: <b>${escapeHtml(formatRupiah(paid.amountPaid))}</b>`,
+          `• Dompet: <b>${escapeHtml(paid.walletName)}</b>`,
+          `• Sisa saldo ${escapeHtml(paid.walletName)}: <b>${escapeHtml(formatRupiah(paid.walletBalance))}</b>`,
+          `• Jatuh tempo berikutnya: <b>${escapeHtml(formatIndonesianDateYmd(paid.nextDueDate))}</b>`,
+        ].join('\n');
+
+        return {
+          mutated: true,
+          responsePayload: {
+            ok: true,
+            payment: paid,
+          },
+          shortCircuit: {
+            htmlText,
+            plainText,
+            txMeta: {
+              transactionId: paid.transactionId,
+              description: `Bayar tagihan ${paid.billName}`,
+              amount: paid.amountPaid,
+              type: 'expense',
+              categoryId: targetBill.categoryId,
+              categoryName: targetBill.categoryName ?? 'Tagihan',
+              walletId: paid.walletId,
+              walletName: paid.walletName,
+              transactionDate: paid.transactionDate || now.toISOString(),
+            },
+          },
+        };
+      } catch (err) {
+        if (err instanceof InsufficientBalanceError) {
+          return buildInsufficientBalanceOutcome(err.details);
+        }
+        if (err instanceof WalletArchivedError) {
+          return buildWalletArchivedOutcome(err);
+        }
+        if (err instanceof RecurringBillServiceError) {
+          return {
+            mutated: false,
+            responsePayload: { ok: false, code: err.code, error: err.message },
+            shortCircuit: {
+              htmlText: `⚠️ ${escapeHtml(err.message)}`,
+              plainText: `⚠️ ${err.message}`,
+            },
+          };
+        }
+        return {
+          mutated: false,
+          responsePayload: {
+            ok: false,
+            error: 'PAY_RECURRING_BILL_FAILED',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Gagal mencatat pembayaran tagihan rutin.',
           },
         };
       }

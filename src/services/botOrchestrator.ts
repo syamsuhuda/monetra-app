@@ -319,6 +319,7 @@ export class BotOrchestrator {
         },
         user: input.user,
         text: trimmedText,
+        source: input.source,
         externalMessageId: input.externalMessageId,
         txService: this.txService,
         replyTarget: input.replyTarget ?? null,
@@ -2251,7 +2252,7 @@ function formatClarificationHtml(text: string): string {
 }
 
 const CONVERSATIONAL_OR_AMBIGUOUS_CUES =
-  /\b(?:ralat|ubah|ganti|edit|koreksi|revisi|maksud|maksudnya|maksudku|harusnya|seharusnya|hapus|batal|yang\s+tadi|barusan|sebelumnya|kemarin\s+yang|bagi\s*rata|dibagi|split|patungan|talang|talangan|utang|hutang|piutang|pinjam|berapa|apa|kenapa|siapa|gimana)\b|\bsalah\b|\bitu\s+(?:dari|pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b|\?/i;
+  /\b(?:ralat|ubah|ganti|edit|koreksi|revisi|maksud|maksudnya|maksudku|harusnya|seharusnya|hapus|batal|yang\s+tadi|barusan|sebelumnya|kemarin\s+yang|bagi\s*rata|dibagi|split|patungan|talang|talangan|utang|hutang|piutang|pinjam|berapa|apa|kenapa|siapa|gimana|tagihan|langganan|berlangganan|sudah\s+bayar|udah\s+bayar|telah\s+bayar|lunasin|lunasi)\b|^\s*(?:sudah|udah|baru|telah)?\s*bayar\b|\bsalah\b|\bitu\s+(?:dari|pakai|pake|via|lewat)\b|\bbukan\b[\s\S]{1,35}\btapi\b|\?/i;
 
 function isSafeDirectTransactionFastPath(
   trimmedText: string,

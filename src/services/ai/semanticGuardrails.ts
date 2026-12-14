@@ -9,6 +9,7 @@ import { resolveWalletAlias } from '../../parser/messageParser';
 import type { WalletRecord } from '../../types/domain';
 import { formatWibDateAndTime, getCurrentWibDate } from '../../utils/wibDate';
 import type { RecentContextTransactionItem } from '../transactionService';
+import type { RecurringBillItem } from '../recurringBillService';
 
 export type SemanticGuardrailCode =
   | 'WALLET_MISMATCH'
@@ -1005,4 +1006,212 @@ export function findCorrectionCandidateTransactions(params: {
   }
 
   return [];
+}
+
+const RECURRING_BILL_STOPWORDS = new Set([
+  'tagihan',
+  'langganan',
+  'berlangganan',
+  'rutin',
+  'bulanan',
+  'tahunan',
+  'sewa',
+  'biaya',
+  'iuran',
+  'cicilan',
+  'bayar',
+  'dibayar',
+  'pembayaran',
+  'perpanjangan',
+  'sudah',
+  'udah',
+  'telah',
+  'oke',
+  'ok',
+  'siap',
+  'done',
+  'beres',
+  'lunas',
+  'pakai',
+  'pake',
+  'via',
+  'dari',
+  'lewat',
+  'yang',
+  'ini',
+  'itu',
+  'ya',
+  'iya',
+  'dong',
+  'bos',
+  'kak',
+  'nya',
+  'rp',
+]);
+
+function normalizeBillSearchText(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[*_`~]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractDistinctBillTokens(name: string): string[] {
+  const norm = normalizeBillSearchText(name);
+  if (!norm) return [];
+  return norm
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !RECURRING_BILL_STOPWORDS.has(tok));
+}
+
+function matchBillsInText(text: string, bills: RecurringBillItem[]): RecurringBillItem[] {
+  const trimmed = text.trim();
+  if (!trimmed || bills.length === 0) return [];
+
+  // 1. Exact reminder header match ("Pengingat Tagihan — Spotify")
+  const headerMatch = trimmed.match(/pengingat\s+tagihan\s*(?:—|--|-|:)\s*([^\n*]+)/i);
+  if (headerMatch?.[1]) {
+    const headerBillName = normalizeBillSearchText(headerMatch[1]);
+    const exactHeader = bills.filter(
+      (b) => normalizeBillSearchText(b.name) === headerBillName
+    );
+    if (exactHeader.length === 1) {
+      return exactHeader;
+    }
+  }
+
+  const normText = normalizeBillSearchText(trimmed);
+  if (!normText) return [];
+  const textTokenSet = new Set(normText.split(' ').filter(Boolean));
+
+  const exactPhraseMatches: RecurringBillItem[] = [];
+  const tokenMatches: Array<{ bill: RecurringBillItem; score: number }> = [];
+
+  for (const bill of bills) {
+    const normBillName = normalizeBillSearchText(bill.name);
+    if (!normBillName) continue;
+
+    const escapedFull = normBillName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|\\s)${escapedFull}(?:$|\\s)`).test(normText)) {
+      exactPhraseMatches.push(bill);
+      continue;
+    }
+
+    const distinctTokens = extractDistinctBillTokens(bill.name);
+    if (distinctTokens.length === 0) continue;
+
+    let hitCount = 0;
+    for (const tok of distinctTokens) {
+      if (textTokenSet.has(tok)) {
+        hitCount += 1;
+      }
+    }
+    if (hitCount > 0) {
+      const ratio = hitCount / distinctTokens.length;
+      if (hitCount === distinctTokens.length || ratio >= 0.5) {
+        tokenMatches.push({ bill, score: hitCount * 10 + Math.round(ratio * 10) });
+      }
+    }
+  }
+
+  if (exactPhraseMatches.length > 0) {
+    return exactPhraseMatches;
+  }
+
+  if (tokenMatches.length > 0) {
+    tokenMatches.sort((a, b) => b.score - a.score);
+    const topScore = tokenMatches[0].score;
+    return tokenMatches
+      .filter((m) => m.score >= topScore)
+      .map((m) => m.bill);
+  }
+
+  return [];
+}
+
+export type RecurringBillTargetResolution =
+  | { status: 'resolved'; bill: RecurringBillItem; source: 'user_text' | 'reply_target' }
+  | { status: 'ambiguous'; candidates: RecurringBillItem[] }
+  | { status: 'not_found'; candidates: RecurringBillItem[] };
+
+/**
+ * Strict Anti-Ambiguity Guardrail for `pay_recurring_bill`.
+ * NEVER trusts an LLM-guessed `bill_id` when the user only sent a generic confirmation
+ * like "sudah bayar" or "oke sudah" without naming the bill or replying to a specific reminder.
+ */
+export function resolveRecurringBillTargetForPayment(params: {
+  rawUserText: string;
+  replyTargetContent?: string | null;
+  activeBills: RecurringBillItem[];
+}): RecurringBillTargetResolution {
+  const { rawUserText, replyTargetContent, activeBills } = params;
+  if (activeBills.length === 0) {
+    return { status: 'not_found', candidates: [] };
+  }
+
+  const directMatches = matchBillsInText(rawUserText, activeBills);
+  if (directMatches.length === 1) {
+    return { status: 'resolved', bill: directMatches[0], source: 'user_text' };
+  }
+  if (directMatches.length > 1) {
+    return { status: 'ambiguous', candidates: directMatches };
+  }
+
+  if (replyTargetContent && replyTargetContent.trim()) {
+    const replyMatches = matchBillsInText(replyTargetContent, activeBills);
+    if (replyMatches.length === 1) {
+      return { status: 'resolved', bill: replyMatches[0], source: 'reply_target' };
+    }
+    if (replyMatches.length > 1) {
+      return { status: 'ambiguous', candidates: replyMatches };
+    }
+  }
+
+  return { status: 'ambiguous', candidates: activeBills };
+}
+
+export function buildRecurringBillClarificationMessage(
+  candidates: RecurringBillItem[]
+): { plainText: string; htmlText: string } {
+  if (candidates.length === 0) {
+    const msg =
+      'Belum ada tagihan rutin aktif yang tercatat.\n\nTambahkan tagihan rutin terlebih dahulu di tab Riwayat -> Tagihan.';
+    return { plainText: msg, htmlText: msg };
+  }
+
+  const sorted = [...candidates]
+    .sort((a, b) => a.daysUntilDue - b.daysUntilDue)
+    .slice(0, 8);
+
+  const escapeSafe = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const plainLines = [
+    'Tagihan rutin mana yang sudah dibayar?',
+    '',
+    ...sorted.map(
+      (b, idx) =>
+        `${idx + 1}. **${b.name}** — ${formatRupiah(b.amount)} (${b.dueStatusLabel}, ${b.cycleLabel})`
+    ),
+    '',
+    `Sebutkan nama tagihannya (contoh: **sudah bayar tagihan ${sorted[0].name}**) atau balas langsung pesan pengingatnya agar saldo tidak salah terpotong.`,
+  ];
+
+  const htmlLines = [
+    'Tagihan rutin mana yang sudah dibayar?',
+    '',
+    ...sorted.map(
+      (b, idx) =>
+        `${idx + 1}. <b>${escapeSafe(b.name)}</b> — ${escapeSafe(formatRupiah(b.amount))} (${escapeSafe(b.dueStatusLabel)}, ${escapeSafe(b.cycleLabel)})`
+    ),
+    '',
+    `Sebutkan nama tagihannya (contoh: <b>sudah bayar tagihan ${escapeSafe(sorted[0].name)}</b>) atau balas langsung pesan pengingatnya agar saldo tidak salah terpotong.`,
+  ];
+
+  return {
+    plainText: plainLines.join('\n'),
+    htmlText: htmlLines.join('\n'),
+  };
 }

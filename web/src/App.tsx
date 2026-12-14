@@ -77,9 +77,9 @@ function AuthenticatedShell({
   const { dataVersion } = useFinancialData();
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [queuedPrompt, setQueuedPrompt] = useState<string | null>(null);
-  const [historySubTab, setHistorySubTab] = useState<"transactions" | "debts">(
-    "transactions",
-  );
+  const [historySubTab, setHistorySubTab] = useState<
+    "transactions" | "bills" | "debts"
+  >("transactions");
   const [payDebtId, setPayDebtId] = useState<string | null>(null);
   const [reminders, setReminders] = useState<DebtRemindersResponse | null>(
     null,

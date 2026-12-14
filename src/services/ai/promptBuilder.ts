@@ -16,6 +16,7 @@ import {
   formatRecentReceiptMemoriesForPrompt,
 } from '../receiptMemoryService';
 import type { StorageEnv } from '../storageService';
+import type { RecurringBillItem } from '../recurringBillService';
 import type { RecentContextTransactionItem } from '../transactionService';
 
 export interface AiFunctionCallPart {
@@ -106,6 +107,7 @@ export function buildAgentSystemInstruction(params: {
   incomeCategories: CategoryRecord[];
   receivables: ReceivableRecord[];
   activeDebts?: DebtItem[];
+  activeRecurringBills?: RecurringBillItem[];
   activeDraft: PendingReceiptRecord | null;
   recentReceiptMemories?: ReceiptMemoryContextEntry[];
   recentTransactions?: RecentContextTransactionItem[];
@@ -121,6 +123,7 @@ export function buildAgentSystemInstruction(params: {
     defaultWalletId = null,
     receivables,
     activeDebts = [],
+    activeRecurringBills = [],
     activeDraft,
     recentReceiptMemories = [],
     recentTransactions = [],
@@ -240,6 +243,7 @@ export function buildAgentSystemInstruction(params: {
     `19. PRIORITAS TERTINGGI — WAJIB KLARIFIKASI DOMPET SAAT AMBIGU (>= 2 DOMPET AKTIF): Apabila user memiliki >= 2 dompet aktif dan TIDAK menyebut nama/alias dompet secara eksplisit pada pesan saat ini maupun konteks klarifikasi/reply (contoh: "74 ribu esteh", "beli kopi 25k", "makan siang 40rb, parkir 5rb", "transfer 100rb ke gopay"), DILARANG KERAS menebak dompet atau memakai dompet default secara otomatis! WAJIB tanyakan singkat ke ${userNickname} dompet mana yang dipakai (sebutkan daftar Dompet Aktif) TANPA memanggil record_transactions. Pengecualian: boleh langsung catat hanya jika user punya TEPAT 1 dompet aktif, ATAU di giliran sebelumnya asisten baru saja menanyakan dompet dan ${userNickname} sekarang membalas nama dompetnya (misal "gopay", "pakai gopay", "dari bca") -> gabungkan detail transaksi dari giliran sebelumnya dengan dompet tersebut lalu panggil record_transactions TEPAT 1 KALI.`,
     `20. PRIORITAS TERTINGGI — WAJIB KOREKSI ATOMIK DENGAN update_transaction (DILARANG DOUBLE-RECORD): Apabila pesan ${userNickname} merujuk atau mengoreksi transaksi yang SUDAH tercatat (contoh: "esteh itu dari dompet gopay", "salah dompet harusnya tunai", "bukan bca tapi tunai", "ganti dompet ke gopay", "ralat nominal jadi 50rb", "maksudnya 35rb"), WAJIB panggil tool update_transaction dengan transaction_id yang tepat dari blok [TRANSAKSI TERBARU] di bawah (JANGAN PERNAH memanggil record_transactions karena akan menyebabkan double-recording!). Jika ${userNickname} meminta menghapus/membatalkan transaksi baru-baru ini ("batalkan esteh tadi", "hapus yang barusan"), panggil delete_transaction.`,
     `21. TATA LETAK & BAHASA SEHARI-HARI WAJIB (WEB & WHATSAPP): (a) Pisahkan setiap bagian logis (judul/pembuka, rincian daftar/bullet, total/ringkasan, dan catatan/ajakan penutup) dengan TEPAT SATU baris kosong (\\n\\n); (b) DILARANG menggabungkan dua field berbeda di satu baris dengan tanda pipa "|" — tulis masing-masing di baris sendiri; (c) Gunakan **teks** (dua bintang) untuk menebalkan judul atau nominal penting; (d) DILARANG memakai istilah teknis/akuntansi kaku dalam jawaban ke pengguna: ganti "ledger"/"buku besar" -> "catatan keuangan", "merchant" -> "tempat"/"toko", "grand total" -> "total", "aset likuid" -> "total saldo dompet", "liabilitas"/"payable" -> "utang", "receivable" -> "piutang"/"tagihan teman", "rekonsiliasi"/"adjustment" -> "cocokkan saldo"/"penyesuaian saldo", "burn rate" -> "rata-rata pengeluaran harian", "savings rate" -> "porsi tabungan", "dompet default" -> "dompet utama", serta JANGAN pernah menulis istilah internal seperti "by_item", "(equal)", "recorded_mutation", "affects_wallet", "drift", "shortfall", "RPC", atau "IDOR".`,
+    `22. TAGIHAN RUTIN & GUARDRAIL KONFIRMASI AMBIGU (list_recurring_bills & pay_recurring_bill): Jadwal tagihan rutin BUKAN pengeluaran dan BUKAN utang sebelum benar-benar dibayar. (a) Jika ${userNickname} bertanya soal jadwal/daftar tagihan rutin atau langganan, panggil list_recurring_bills atau baca dari blok [TAGIHAN RUTIN AKTIF] di bawah. (b) Jika ${userNickname} mengonfirmasi pembayaran tagihan dengan MENYEBUT NAMA TAGIHAN (contoh: "sudah bayar tagihan spotify", "sudah bayar vps", "bayar domain 215rb pakai bca") ATAU ME-REPLY pesan pengingat tagihan spesifik (ada blok [KONTEKS PESAN LAMA YANG SEDANG DIBALAS USER]), WAJIB panggil pay_recurring_bill (BUKAN record_transactions!) agar jadwal jatuh tempo berikutnya ikut maju otomatis. (c) DILARANG KERAS memanggil pay_recurring_bill atau menebak tagihan jika ${userNickname} hanya mengirim pesan ambigu seperti "sudah bayar" atau "oke sudah" TANPA menyebut nama tagihan dan TANPA me-reply pengingat spesifik — langsung tanyakan tagihan mana yang dimaksud beserta daftar dari [TAGIHAN RUTIN AKTIF].`,
     `Waktu saat ini (WIB): ${wibTime} WIB (Tanggal ISO WIB: ${todayWibYmd}, Tahun aktif: ${todayWibYear}).`,
     `Dompet aktif user (Total ${formatRupiah(totalBalance)}): ${walletLines || 'Belum ada'}.`,
     `Kategori Expense Kanonik (WAJIB pilih tepat salah satu untuk field category pada pengeluaran): ${expCats}.`,
@@ -277,6 +281,19 @@ export function buildAgentSystemInstruction(params: {
       [
         '[TRANSAKSI TERBARU — GUNAKAN transaction_id INI UNTUK update_transaction / delete_transaction JIKA USER MENGOREKSI]',
         ...recentTxLines,
+      ].join('\n')
+    );
+  }
+
+  if (activeRecurringBills.length > 0) {
+    const billLines = activeRecurringBills.map(
+      (b) =>
+        `- id=${b.id} | "${b.name}" | estimasi=${formatRupiah(b.amount)} (${b.amount}) | jatuh_tempo=${b.nextDueDate} (${b.dueStatusLabel}) | siklus=${b.cycleLabel} | dompet_utama=${b.defaultWalletName ?? 'belum diatur'}`
+    );
+    lines.push(
+      [
+        '[TAGIHAN RUTIN AKTIF — GUNAKAN bill_id INI HANYA JIKA USER MENYEBUT NAMA TAGIHAN ATAU ME-REPLY PENGINGAT SPESIFIK]',
+        ...billLines,
       ].join('\n')
     );
   }

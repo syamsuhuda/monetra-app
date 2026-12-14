@@ -9,6 +9,7 @@ import { webDebtRoutes } from './debts';
 import { webExportRoutes } from './export';
 import { webPaymentAccountRoutes } from './paymentAccounts';
 import { webReconciliationRoutes } from './reconciliations';
+import { webRecurringBillRoutes } from './recurringBills';
 import { webTransactionRoutes } from './transactions';
 import { webWalletRoutes } from './wallets';
 
@@ -27,4 +28,5 @@ webRoutes.route('/web', webDebtRoutes);
 webRoutes.route('/web', webExportRoutes);
 webRoutes.route('/web', webPaymentAccountRoutes);
 webRoutes.route('/web', webReconciliationRoutes);
+webRoutes.route('/web', webRecurringBillRoutes);
 webRoutes.route('/web', webWalletRoutes);

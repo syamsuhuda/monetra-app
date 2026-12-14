@@ -546,3 +546,61 @@ export interface DebtRemindersResponse {
   dueSoon: DebtReminderItem[];
   upcoming: DebtReminderItem[];
 }
+
+export interface RecurringBillItem {
+  id: string;
+  userId: string;
+  name: string;
+  amount: number;
+  categoryId: string | null;
+  categoryName: string | null;
+  defaultWalletId: string | null;
+  defaultWalletName: string | null;
+  intervalMonths: number;
+  dueDay: number;
+  nextDueDate: string;
+  reminderDaysBefore: number[];
+  isActive: boolean;
+  notes: string | null;
+  daysUntilDue: number;
+  cycleLabel: string;
+  dueStatusLabel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecurringBillsSummary {
+  activeCount: number;
+  pausedCount: number;
+  dueThisMonthCount: number;
+  dueThisMonthTotal: number;
+  overdueCount: number;
+  dueTodayCount: number;
+  urgentCount: number;
+  todayWib: string;
+  currentMonthWib: string;
+}
+
+export interface RecurringBillsListResponse {
+  bills: RecurringBillItem[];
+  summary: RecurringBillsSummary;
+}
+
+export interface PayRecurringBillResponse {
+  ok: true;
+  payment: {
+    paymentId: string;
+    transactionId: string;
+    billId: string;
+    billName: string;
+    cycleDueDate: string;
+    nextDueDate: string;
+    paidDate: string;
+    amountPaid: number;
+    walletId: string;
+    walletName: string;
+    walletBalance: number;
+    totalBalance: number;
+    transactionDate: string;
+  };
+}

@@ -445,4 +445,48 @@ export const AI_AGENT_TOOLS = [
       required: ['transaction_id'],
     },
   },
+  {
+    name: 'list_recurring_bills',
+    description:
+      'Menampilkan daftar tagihan rutin aktif/jeda beserta nominal estimasi, siklus, tanggal jatuh tempo WIB, dan total komitmen bulan ini. Panggil saat user bertanya soal tagihan rutin, langganan, atau tagihan jatuh tempo.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        active_only: {
+          type: 'BOOLEAN',
+          description: 'Jika true hanya tampilkan tagihan aktif (default true).',
+        },
+      },
+    },
+  },
+  {
+    name: 'pay_recurring_bill',
+    description:
+      'Menandai 1 tagihan rutin spesifik sebagai sudah dibayar secara atomik: mencatat pengeluaran organik sebesar nominal bayar aktual, memotong saldo dompet, dan memajukan jadwal jatuh tempo berikutnya. HANYA panggil saat user secara eksplisit menyebut nama tagihan (misal "sudah bayar tagihan spotify", "bayar domain 215rb pakai bca") ATAU me-reply pesan pengingat tagihan spesifik. JANGAN menebak tagihan jika pesan hanya "sudah bayar" tanpa konteks.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        bill_id: {
+          type: 'STRING',
+          description: 'UUID tagihan rutin dari [TAGIHAN RUTIN AKTIF] (opsional jika bill_name diberikan).',
+        },
+        bill_name: {
+          type: 'STRING',
+          description: 'Nama tagihan rutin yang dibayar (misal "Spotify", "Sewa VPS", "Domain").',
+        },
+        wallet_name: {
+          type: 'STRING',
+          description: 'Opsional nama dompet yang dipakai membayar (kosongkan jika user tidak menyebut dompet agar memakai dompet utama tagihan).',
+        },
+        actual_amount: {
+          type: 'NUMBER',
+          description: 'Opsional nominal bayar aktual jika user menyebut nominal berbeda dari estimasi template (angka bulat Rupiah > 0).',
+        },
+        paid_date: {
+          type: 'STRING',
+          description: 'Opsional tanggal bayar YYYY-MM-DD (WIB). Kosongkan untuk hari ini.',
+        },
+      },
+    },
+  },
 ];

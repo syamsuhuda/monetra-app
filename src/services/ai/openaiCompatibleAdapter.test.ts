@@ -121,10 +121,10 @@ describe('OpenAI-Compatible Fallback Adapter', () => {
     vi.unstubAllGlobals();
   });
 
-  it('converts all 17 Gemini AI_AGENT_TOOLS deterministically into lowercase OpenAI JSON Schema without losing required, enum, or nested items', () => {
-    expect(AI_AGENT_TOOLS).toHaveLength(17);
+  it('converts all 19 Gemini AI_AGENT_TOOLS deterministically into lowercase OpenAI JSON Schema without losing required, enum, or nested items', () => {
+    expect(AI_AGENT_TOOLS).toHaveLength(19);
     const converted = convertGeminiToolsToOpenAi(AI_AGENT_TOOLS);
-    expect(converted).toHaveLength(17);
+    expect(converted).toHaveLength(19);
 
     const reconcileTool = converted.find(
       (t) => t.function.name === 'prepare_wallet_reconciliation'

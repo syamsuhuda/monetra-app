@@ -112,7 +112,7 @@ describe('Full AI Agent Service', () => {
 
     expect(res.status).toBe('ok');
     const reqBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    expect(reqBody.tools?.[0]?.functionDeclarations).toHaveLength(17);
+    expect(reqBody.tools?.[0]?.functionDeclarations).toHaveLength(19);
     expect(reqBody.generationConfig).toEqual({
       maxOutputTokens: 2048,
     });
@@ -958,5 +958,449 @@ describe('AI Agent Resilience (503/502/504 Retry + Fallback Chain & Non-Retry on
         hasExternalFallback: true,
       })
     );
+  });
+});
+
+describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI parity)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const BILL_SPOTIFY_ID = '55555555-5555-4555-8555-555555555551';
+  const BILL_VPS_ID = '55555555-5555-4555-8555-555555555552';
+
+  function createRecurringBillsTxService(rpcMock: ReturnType<typeof vi.fn>) {
+    const billsRows = [
+      {
+        id: BILL_SPOTIFY_ID,
+        user_id: USER.id,
+        name: 'Spotify',
+        amount: 55000,
+        category_id: 'c-makanan',
+        default_wallet_id: 'w-bca',
+        interval_months: 1,
+        due_day: 16,
+        next_due_date: '2026-05-16',
+        reminder_days_before: [1, 0],
+        is_active: true,
+        notes: null,
+        created_at: '2026-04-01T00:00:00.000Z',
+        updated_at: '2026-04-01T00:00:00.000Z',
+      },
+      {
+        id: BILL_VPS_ID,
+        user_id: USER.id,
+        name: 'Sewa VPS',
+        amount: 150000,
+        category_id: 'c-makanan',
+        default_wallet_id: 'w-bca',
+        interval_months: 3,
+        due_day: 20,
+        next_due_date: '2026-05-20',
+        reminder_days_before: [7, 1, 0],
+        is_active: true,
+        notes: null,
+        created_at: '2026-04-01T00:00:00.000Z',
+        updated_at: '2026-04-01T00:00:00.000Z',
+      },
+    ];
+
+    const fakeSupabase = {
+      rpc: rpcMock,
+      from: (table: string) => {
+        if (table === 'recurring_bills') {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            order: () => chain,
+            then: (resolve: (val: unknown) => void) =>
+              resolve({ data: billsRows, error: null }),
+          };
+          return chain;
+        }
+        if (table === 'wallets') {
+          return {
+            select: () => ({
+              eq: async () => ({
+                data: WALLETS.map((w) => ({ id: w.id, name: w.name })),
+                error: null,
+              }),
+            }),
+          };
+        }
+        if (table === 'categories') {
+          return {
+            select: () => ({
+              or: async () => ({
+                data: EXPENSE_CATS.map((c) => ({ id: c.id, name: c.name })),
+                error: null,
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => {
+            const fallbackChain = {
+              eq: () => fallbackChain,
+              order: () => fallbackChain,
+              limit: async () => ({ data: [], error: null }),
+              maybeSingle: async () => ({ data: null, error: null }),
+              then: (resolve: (val: unknown) => void) =>
+                resolve({ data: [], error: null }),
+            };
+            return fallbackChain;
+          },
+          insert: async () => ({ data: null, error: null }),
+          update: () => ({
+            eq: async () => ({ data: null, error: null }),
+          }),
+        };
+      },
+    };
+
+    return createMockTxService({
+      getClient: () => fakeSupabase as never,
+      getActiveReceiptDraft: vi.fn().mockResolvedValue(null),
+    });
+  }
+
+  it('pays recurring bill atomically with actual amount variance when user names bill explicitly', async () => {
+    const rpcMock = vi.fn().mockResolvedValue({
+      data: {
+        payment_id: 'pay-1',
+        transaction_id: 'tx-1',
+        bill_id: BILL_VPS_ID,
+        bill_name: 'Sewa VPS',
+        cycle_due_date: '2026-05-20',
+        next_due_date: '2026-08-20',
+        paid_date: '2026-05-15',
+        amount_paid: 165000,
+        wallet_id: 'w-bca',
+        wallet_name: 'BCA',
+        wallet_balance: 1835000,
+        total_balance: 1835000,
+        transaction_date: '2026-05-15T05:00:00.000Z',
+      },
+      error: null,
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: {
+                      name: 'pay_recurring_bill',
+                      args: {
+                        bill_name: 'Sewa VPS',
+                        wallet_name: 'BCA',
+                        actual_amount: 165000,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await runAiAgent({
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_PROVIDER: 'google',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        DEFAULT_TIMEZONE: 'Asia/Jakarta',
+      },
+      user: USER,
+      text: 'sudah bayar tagihan vps 165rb pakai bca',
+      externalMessageId: 'wa_bill_pay_1',
+      source: 'whatsapp',
+      txService: createRecurringBillsTxService(rpcMock),
+      historyOverride: [],
+    });
+
+    expect(res.status).toBe('ok');
+    if (res.status !== 'ok') return;
+    expect(res.toolCalls).toContain('pay_recurring_bill');
+    expect(rpcMock).toHaveBeenCalledWith(
+      'pay_recurring_bill_atomic',
+      expect.objectContaining({
+        p_bill_id: BILL_VPS_ID,
+        p_wallet_id: 'w-bca',
+        p_actual_amount: 165000,
+        p_source: 'whatsapp',
+      })
+    );
+    expect(res.plainText).toContain('Sewa VPS');
+    expect(res.plainText).toContain('Rp165.000');
+    expect(res.plainText).toContain('Rp1.835.000');
+  });
+
+  it('resolves recurring bill 1:1 when user replies "sudah bayar" directly to a reminder message', async () => {
+    const rpcMock = vi.fn().mockResolvedValue({
+      data: {
+        payment_id: 'pay-2',
+        transaction_id: 'tx-2',
+        bill_id: BILL_SPOTIFY_ID,
+        bill_name: 'Spotify',
+        cycle_due_date: '2026-05-16',
+        next_due_date: '2026-06-16',
+        paid_date: '2026-05-15',
+        amount_paid: 55000,
+        wallet_id: 'w-bca',
+        wallet_name: 'BCA',
+        wallet_balance: 1945000,
+        total_balance: 1945000,
+        transaction_date: '2026-05-15T05:00:00.000Z',
+      },
+      error: null,
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: {
+                      name: 'pay_recurring_bill',
+                      args: {
+                        bill_name: 'Spotify',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await runAiAgent({
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_PROVIDER: 'google',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        DEFAULT_TIMEZONE: 'Asia/Jakarta',
+      },
+      user: USER,
+      text: 'sudah bayar',
+      replyTarget: {
+        id: 'msg-reminder-1',
+        role: 'model',
+        content:
+          '🔔 *Pengingat Tagihan — Spotify*\n\n• Nominal estimasi: *Rp55.000*\n• Jatuh tempo: *Besok* (16 Mei 2026)',
+        created_at: '2026-05-15T01:00:00.000Z',
+        image_path: null,
+        receipt_memory: null,
+      },
+      externalMessageId: 'wa_bill_reply_1',
+      source: 'whatsapp',
+      txService: createRecurringBillsTxService(rpcMock),
+      historyOverride: [],
+    });
+
+    expect(res.status).toBe('ok');
+    if (res.status !== 'ok') return;
+    expect(res.toolCalls).toContain('pay_recurring_bill');
+    expect(rpcMock).toHaveBeenCalledWith(
+      'pay_recurring_bill_atomic',
+      expect.objectContaining({ p_bill_id: BILL_SPOTIFY_ID, p_wallet_id: 'w-bca' })
+    );
+    expect(res.plainText).toContain('Spotify');
+  });
+
+  it('BLOCKS ambiguous "sudah bayar" without bill name or reminder reply (0 RPC call) and asks for clarification', async () => {
+    const rpcMock = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: {
+                      name: 'pay_recurring_bill',
+                      args: {
+                        bill_id: BILL_SPOTIFY_ID,
+                        bill_name: 'Spotify',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await runAiAgent({
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_PROVIDER: 'google',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        DEFAULT_TIMEZONE: 'Asia/Jakarta',
+      },
+      user: USER,
+      text: 'sudah bayar',
+      externalMessageId: 'wa_bill_ambig_1',
+      source: 'whatsapp',
+      txService: createRecurringBillsTxService(rpcMock),
+      historyOverride: [],
+    });
+
+    expect(res.status).toBe('ok');
+    if (res.status !== 'ok') return;
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(res.plainText).toContain('Spotify');
+    expect(res.plainText).toContain('Sewa VPS');
+  });
+
+  it('enforces the exact same anti-ambiguity & pay_recurring_bill guardrails on OpenAI-compatible fallback', async () => {
+    const rpcMock = vi.fn();
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE' } }),
+          { status: 503 }
+        );
+      }
+      if (String(url).includes('openrouter.ai')) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_bill_1',
+                      type: 'function',
+                      function: {
+                        name: 'pay_recurring_bill',
+                        arguments: JSON.stringify({
+                          bill_id: BILL_SPOTIFY_ID,
+                          bill_name: 'Spotify',
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await runAiAgent({
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_PROVIDER: 'google',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        DEFAULT_TIMEZONE: 'Asia/Jakarta',
+        FALLBACK_AI_BASE_URL: 'https://openrouter.ai/api/v1',
+        FALLBACK_AI_API_KEY: 'sk-or-test',
+        FALLBACK_AI_TEXT_MODEL: 'qwen/qwen3-32b:free',
+        FALLBACK_AI_PROVIDER_NAME: 'openrouter',
+      },
+      user: USER,
+      text: 'oke sudah',
+      externalMessageId: 'wa_bill_openrouter_ambig',
+      source: 'whatsapp',
+      txService: createRecurringBillsTxService(rpcMock),
+      historyOverride: [],
+      sleepFn: async () => {},
+      geminiChainBudgetMs: 1,
+    });
+
+    expect(res.status).toBe('ok');
+    if (res.status !== 'ok') return;
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(res.plainText).toContain('Spotify');
+    expect(res.plainText).toContain('Sewa VPS');
+  });
+
+  it('rejects INSUFFICIENT_BALANCE on pay_recurring_bill with shortfall message and zero mutation', async () => {
+    const rpcMock = vi.fn().mockResolvedValue({
+      data: null,
+      error: {
+        message:
+          'INSUFFICIENT_BALANCE|wallet=BCA|current=10000|required=55000|shortfall=45000|op=outflow',
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: {
+                      name: 'pay_recurring_bill',
+                      args: {
+                        bill_name: 'Spotify',
+                        wallet_name: 'BCA',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await runAiAgent({
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_PROVIDER: 'google',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        DEFAULT_TIMEZONE: 'Asia/Jakarta',
+      },
+      user: USER,
+      text: 'sudah bayar tagihan spotify pakai bca',
+      externalMessageId: 'wa_bill_low_bal',
+      source: 'whatsapp',
+      txService: createRecurringBillsTxService(rpcMock),
+      historyOverride: [],
+    });
+
+    expect(res.status).toBe('ok');
+    if (res.status !== 'ok') return;
+    expect(res.plainText).toMatch(/tidak cukup|belum cukup|saldo/i);
+    expect(res.plainText).toContain('Rp45.000');
   });
 });

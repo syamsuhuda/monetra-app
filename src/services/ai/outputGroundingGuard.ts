@@ -1,6 +1,7 @@
 import { escapeHtml } from '../telegramService';
 import type { DebtItem } from '../debtService';
 import type { ReceiptMemoryContextEntry } from '../receiptMemoryService';
+import type { RecurringBillItem } from '../recurringBillService';
 import type { RecentContextTransactionItem } from '../transactions/financialQueryService';
 import type {
   PendingReceiptRecord,
@@ -284,6 +285,7 @@ export interface GroundingVerificationParams {
   wallets: WalletRecord[];
   activeDebts: DebtItem[];
   receivables: ReceivableRecord[];
+  activeRecurringBills?: RecurringBillItem[];
   activeDraft: PendingReceiptRecord | null;
   recentReceiptMemories: ReceiptMemoryContextEntry[];
   recentTransactions: RecentContextTransactionItem[];
@@ -373,6 +375,17 @@ export function verifyNumericGrounding(
   }
   dbGrounded.add(Math.abs(Math.round(totalReceivable)));
   dbGrounded.add(Math.abs(Math.round(totalPayable)));
+
+  // 2b. Active recurring bills (amounts + monthly commitment sum)
+  if (params.activeRecurringBills && params.activeRecurringBills.length > 0) {
+    let totalBillsAmount = 0;
+    for (const bill of params.activeRecurringBills) {
+      const amt = Math.abs(Math.round(Number(bill.amount || 0)));
+      dbGrounded.add(amt);
+      totalBillsAmount += amt;
+    }
+    dbGrounded.add(totalBillsAmount);
+  }
   dbGrounded.add(Math.abs(Math.round(totalLiquid + totalReceivable - totalPayable)));
   dbGrounded.add(Math.abs(Math.round(totalReceivable - totalPayable)));
 

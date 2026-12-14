@@ -3,6 +3,10 @@ import { createSupabaseAdmin } from './lib/supabase';
 import { pruneExpiredIdempotencyKeys } from './services/idempotencyService';
 import { runSupabaseKeepAlive } from './services/keepAliveService';
 import {
+  RECURRING_BILL_REMINDER_CRON_EXPRESSION,
+  runRecurringBillReminders,
+} from './services/recurringBillReminderService';
+import {
   WA_WATCHDOG_CRON_EXPRESSION,
   runEcosystemWatchdog,
 } from './services/waWatchdogService';
@@ -30,6 +34,11 @@ export default {
   ): Promise<void> {
     if (controller?.cron === WA_WATCHDOG_CRON_EXPRESSION) {
       ctx.waitUntil(runEcosystemWatchdog(env));
+      return;
+    }
+
+    if (controller?.cron === RECURRING_BILL_REMINDER_CRON_EXPRESSION) {
+      ctx.waitUntil(runRecurringBillReminders(env));
       return;
     }
 

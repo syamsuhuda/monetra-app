@@ -16,6 +16,8 @@ export interface Env {
   WA_GATEWAY_HEALTH_URL?: string;
   WA_GATEWAY_API_KEY?: string;
   WA_GATEWAY_INTERNAL_HEALTH_URL?: string;
+  WA_GATEWAY_SEND_URL?: string;
+  RECURRING_BILL_WA_PHONE?: string;
   TANDA_HEALTH_URL?: string;
   TANDA_HEALTH_TOKEN?: string;
   WA_WATCHDOG_FAIL_THRESHOLD?: string;

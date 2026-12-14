@@ -174,6 +174,33 @@ const BackupWalletReconciliationSchema = z.object({
   reconciled_at: NullableString,
 });
 
+const BackupRecurringBillSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).max(120),
+  amount: SafePositiveIntAmount,
+  category_id: NullableUuid,
+  default_wallet_id: NullableUuid,
+  interval_months: z.number().int().min(1).max(120),
+  due_day: z.number().int().min(1).max(31),
+  next_due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reminder_days_before: z.array(z.number().int().min(0).max(60)).optional().default([1, 0]),
+  is_active: z.boolean().optional().default(true),
+  notes: NullableString,
+  created_at: NullableString,
+  updated_at: NullableString,
+});
+
+const BackupRecurringBillPaymentSchema = z.object({
+  id: z.string().uuid(),
+  recurring_bill_id: z.string().uuid(),
+  cycle_due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  paid_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  amount_paid: SafePositiveIntAmount,
+  wallet_id: z.string().uuid(),
+  transaction_id: NullableUuid,
+  created_at: NullableString,
+});
+
 export const BackupCountsSchema = z.object({
   wallets: z.number().int().min(0),
   categories: z.number().int().min(0),
@@ -185,6 +212,8 @@ export const BackupCountsSchema = z.object({
   transactions: z.number().int().min(0),
   debtPayments: z.number().int().min(0),
   walletReconciliations: z.number().int().min(0),
+  recurringBills: z.number().int().min(0).optional(),
+  recurringBillPayments: z.number().int().min(0).optional(),
 });
 
 export const BackupSnapshotSchema = z.object({
@@ -209,6 +238,8 @@ export const BackupSnapshotSchema = z.object({
     transactions: z.array(BackupTransactionSchema).default([]),
     debtPayments: z.array(BackupDebtPaymentSchema).default([]),
     walletReconciliations: z.array(BackupWalletReconciliationSchema).default([]),
+    recurringBills: z.array(BackupRecurringBillSchema).optional(),
+    recurringBillPayments: z.array(BackupRecurringBillPaymentSchema).optional(),
   }),
 });
 
@@ -436,6 +467,8 @@ export function computeSnapshotCounts(snapshot: ValidatedBackupSnapshot): Backup
     transactions: snapshot.data.transactions.length,
     debtPayments: snapshot.data.debtPayments.length,
     walletReconciliations: snapshot.data.walletReconciliations.length,
+    recurringBills: (snapshot.data.recurringBills ?? []).length,
+    recurringBillPayments: (snapshot.data.recurringBillPayments ?? []).length,
   };
 }
 
@@ -481,6 +514,10 @@ export function validateBackupReferentialIntegrity(snapshot: ValidatedBackupSnap
   assertUniqueIds(snapshot.data.transactions, 'transaksi');
   assertUniqueIds(snapshot.data.debtPayments, 'pembayaran utang');
   assertUniqueIds(snapshot.data.walletReconciliations, 'rekonsiliasi dompet');
+  const recurringBills = snapshot.data.recurringBills ?? [];
+  const recurringBillPayments = snapshot.data.recurringBillPayments ?? [];
+  const recurringBillIds = assertUniqueIds(recurringBills, 'tagihan rutin');
+  assertUniqueIds(recurringBillPayments, 'riwayat bayar tagihan rutin');
 
   for (const tx of snapshot.data.transactions) {
     if (!walletIds.has(tx.wallet_id)) {
@@ -560,6 +597,33 @@ export function validateBackupReferentialIntegrity(snapshot: ValidatedBackupSnap
     }
   }
 
+  for (const rb of recurringBills) {
+    if (rb.default_wallet_id && !walletIds.has(rb.default_wallet_id)) {
+      throw new BackupServiceError(
+        'INVALID_WALLET_REFERENCE',
+        'Ada tagihan rutin yang merujuk ke dompet yang tidak ditemukan di file backup.',
+        422
+      );
+    }
+  }
+
+  for (const rbp of recurringBillPayments) {
+    if (!recurringBillIds.has(rbp.recurring_bill_id)) {
+      throw new BackupServiceError(
+        'INVALID_BACKUP_RECURRING_BILL_REFERENCE',
+        'Ada riwayat pembayaran tagihan yang merujuk ke tagihan rutin yang tidak ada.',
+        422
+      );
+    }
+    if (!walletIds.has(rbp.wallet_id)) {
+      throw new BackupServiceError(
+        'INVALID_WALLET_REFERENCE',
+        'Ada riwayat pembayaran tagihan yang merujuk ke dompet yang tidak ditemukan di file backup.',
+        422
+      );
+    }
+  }
+
   const defaultWalletId = snapshot.userPreferences?.defaultWalletId;
   if (defaultWalletId && !activeWallets.some((w) => w.id === defaultWalletId)) {
     warnings.push('Dompet utama pada backup tidak aktif dan akan direset otomatis saat pemulihan.');
@@ -608,6 +672,8 @@ export async function fetchCurrentBackupCounts(
     txRes,
     debtPaymentsRes,
     reconsRes,
+    recurringBillsRes,
+    recurringBillPaymentsRes,
   ] = await Promise.all([
     supabase.from('wallets').select('id', { count: 'exact', head: true }).eq('user_id', userId),
     supabase.from('categories').select('id', { count: 'exact', head: true }).eq('user_id', userId),
@@ -637,6 +703,14 @@ export async function fetchCurrentBackupCounts(
       .from('wallet_reconciliations')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', userId),
+    supabase
+      .from('recurring_bills')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId),
+    supabase
+      .from('recurring_bill_payments')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId),
   ]);
 
   const failedQuery = [
@@ -650,6 +724,8 @@ export async function fetchCurrentBackupCounts(
     ['transactions', txRes.error],
     ['debt_payments', debtPaymentsRes.error],
     ['wallet_reconciliations', reconsRes.error],
+    ['recurring_bills', recurringBillsRes.error],
+    ['recurring_bill_payments', recurringBillPaymentsRes.error],
   ].find(([, err]) => Boolean(err));
 
   if (failedQuery) {
@@ -676,6 +752,8 @@ export async function fetchCurrentBackupCounts(
     transactions: txRes.count ?? 0,
     debtPayments: debtPaymentsRes.count ?? 0,
     walletReconciliations: reconsRes.count ?? 0,
+    recurringBills: recurringBillsRes.count ?? 0,
+    recurringBillPayments: recurringBillPaymentsRes.count ?? 0,
   };
 }
 

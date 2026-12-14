@@ -23,6 +23,7 @@ import {
   prepareAiContextHistory,
 } from '../chatHistoryService';
 import { type DebtItem, listDebts } from '../debtService';
+import { type RecurringBillItem, listRecurringBills } from '../recurringBillService';
 import { MAX_GEMINI_RECEIPT_MEMORIES } from '../receiptMemoryService';
 import { buildAdaptiveThinkingConfig } from '../receiptOcrService';
 import type { StorageEnv } from '../storageService';
@@ -100,6 +101,7 @@ const MUTATING_TOOL_NAMES = new Set([
   'pay_debt',
   'set_category_budget',
   'cancel_pending_receipt',
+  'pay_recurring_bill',
 ]);
 
 const WALLET_CLARIFICATION_PROMPT_REGEX =
@@ -331,6 +333,7 @@ export async function runAiAgent(params: {
   StorageEnv;
   user: UserRecord;
   text: string;
+  source?: 'whatsapp' | 'telegram' | 'web';
   externalMessageId: string;
   txService: TransactionService;
   historyOverride?: ChatMessageEntry[];
@@ -346,6 +349,7 @@ export async function runAiAgent(params: {
     env,
     user,
     text,
+    source = 'web',
     externalMessageId,
     txService,
     replyTarget = null,
@@ -402,6 +406,7 @@ export async function runAiAgent(params: {
       activeDraft,
       history,
       activeDebtsRes,
+      activeRecurringBillsRes,
       recentReceiptMemories,
       recentTransactions,
     ] = await Promise.all([
@@ -421,6 +426,11 @@ export async function runAiAgent(params: {
             }
           )
         : Promise.resolve({ debts: [] as DebtItem[] }),
+      typeof supabase?.from === 'function'
+        ? listRecurringBills(supabase, user.id, { activeOnly: true }).catch(
+            () => ({ bills: [] as RecurringBillItem[] })
+          )
+        : Promise.resolve({ bills: [] as RecurringBillItem[] }),
       getRecentReceiptMemories(supabase, user.id, MAX_GEMINI_RECEIPT_MEMORIES),
       typeof txService.getRecentTransactionsForContext === 'function'
         ? txService.getRecentTransactionsForContext(user.id, 8, 24).catch(
@@ -444,6 +454,7 @@ export async function runAiAgent(params: {
         incomeCategories,
         receivables,
         activeDebts: activeDebtsRes.debts,
+        activeRecurringBills: activeRecurringBillsRes.bills,
         activeDraft,
         recentReceiptMemories,
         recentTransactions,
@@ -497,6 +508,7 @@ export async function runAiAgent(params: {
         wallets,
         activeDebts: activeDebtsRes.debts,
         receivables,
+        activeRecurringBills: activeRecurringBillsRes.bills,
         activeDraft,
         recentReceiptMemories,
         recentTransactions,
@@ -557,6 +569,9 @@ export async function runAiAgent(params: {
           contextualWalletText,
           contextualAmountText,
           recentTransactions,
+          activeRecurringBills: activeRecurringBillsRes.bills,
+          replyTargetContent: replyTarget?.content ?? null,
+          source,
         });
       } catch (toolErr) {
         if (toolErr instanceof InsufficientBalanceError) {

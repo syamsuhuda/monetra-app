@@ -37,12 +37,13 @@ import type {
 import { DebtsSubTab } from "./DebtsSubTab";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
 import { QuickAddSheet } from "./QuickAddSheet";
+import { RecurringBillsSubTab } from "./RecurringBillsSubTab";
 
 interface HistoryTabProps {
   token: string;
   onUnauthorized: () => void;
   onGoToChatWithPrompt: (prompt: string) => void;
-  initialSubTab?: "transactions" | "debts";
+  initialSubTab?: "transactions" | "bills" | "debts";
   initialPayDebtId?: string | null;
   urgentDebtCount?: number;
   onConsumedPayIntent?: () => void;
@@ -179,7 +180,7 @@ export function HistoryTab({
   const currentWibMonth = getCurrentWibMonth();
   const currentWibDate = getCurrentWibDate();
 
-  const [subTab, setSubTab] = useState<"transactions" | "debts">(
+  const [subTab, setSubTab] = useState<"transactions" | "bills" | "debts">(
     initialSubTab ?? "transactions",
   );
   useEffect(() => {
@@ -445,8 +446,8 @@ export function HistoryTab({
           </div>
         )}
 
-        {/* Segmented Pill Switch: Catatan | Pinjaman */}
-        <div className="mt-3 grid grid-cols-2 gap-1 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
+        {/* Segmented Pill Switch: Catatan | Tagihan | Pinjaman */}
+        <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
           <button
             type="button"
             onClick={() => setSubTab("transactions")}
@@ -457,6 +458,17 @@ export function HistoryTab({
             }`}
           >
             Catatan
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("bills")}
+            className={`rounded-xl py-2 text-xs font-bold transition-colors ${
+              subTab === "bills"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            Tagihan
           </button>
           <button
             type="button"
@@ -618,6 +630,12 @@ export function HistoryTab({
           initialPayDebtId={initialPayDebtId}
           onConsumedInitialPayDebtId={onConsumedPayIntent}
           onRemindersChanged={onRemindersChanged}
+        />
+      ) : subTab === "bills" ? (
+        <RecurringBillsSubTab
+          token={token}
+          wallets={wallets}
+          onUnauthorized={onUnauthorized}
         />
       ) : (
         <>
