@@ -545,7 +545,6 @@ export async function analyzeReceiptImage(
               },
             ],
             generationConfig: {
-              temperature: 0.1,
               maxOutputTokens: 2048,
               responseMimeType: 'application/json',
               ...(thinkingConfig ? { thinkingConfig } : {}),
@@ -967,25 +966,55 @@ export async function mapSplitInstructions(
 
   const userPrompt = `Daftar Item Struk (Grand Total Rp${grandTotal}):\n${numberedItems}\n\nInstruksi user: "${userInstruction}"`;
 
-  const requestSplit = async (model: string) => {
+  const requestSplit = async (
+    model: string
+  ): Promise<{ response: Response; errorBody: string }> => {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    return fetch(url, {
-      method: 'POST',
-      headers: {
-        'x-goog-api-key': env.AI_API_KEY!,
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(20_000),
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 2048,
-          responseMimeType: 'application/json',
+    const adaptiveThinking = buildAdaptiveThinkingConfig(model);
+    const thinkingVariants = adaptiveThinking
+      ? [adaptiveThinking, undefined]
+      : [undefined];
+
+    let lastResponse!: Response;
+    let lastErrorBody = '';
+
+    for (let t = 0; t < thinkingVariants.length; t++) {
+      const thinkingConfig = thinkingVariants[t];
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': env.AI_API_KEY!,
+          'Content-Type': 'application/json',
         },
-      }),
-    });
+        signal: AbortSignal.timeout(20_000),
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            maxOutputTokens: 2048,
+            responseMimeType: 'application/json',
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
+        }),
+      });
+
+      if (res.ok) {
+        return { response: res, errorBody: '' };
+      }
+
+      const bodyText = await res.text().catch(() => '');
+      lastResponse = res;
+      lastErrorBody = bodyText;
+
+      const isThinkingErr = res.status === 400 && /thinking/i.test(bodyText);
+      if (isThinkingErr && t < thinkingVariants.length - 1) {
+        continue;
+      }
+
+      return { response: res, errorBody: bodyText };
+    }
+
+    return { response: lastResponse, errorBody: lastErrorBody };
   };
 
   let lastStatus: number | null = null;
@@ -1007,17 +1036,15 @@ export async function mapSplitInstructions(
     let errorBody = '';
 
     try {
-      response = await requestSplit(model);
-      if (!response.ok) {
-        errorBody = await response.text().catch(() => '');
-        if (isPrimary && shouldRetrySameModelOnStatus(response.status)) {
-          const delayMs = computeTransientRetryDelayMs();
-          await sleepFn(delayMs);
-          response = await requestSplit(model);
-          if (!response.ok) {
-            errorBody = await response.text().catch(() => '');
-          }
-        }
+      const firstAttempt = await requestSplit(model);
+      response = firstAttempt.response;
+      errorBody = firstAttempt.errorBody;
+      if (!response.ok && isPrimary && shouldRetrySameModelOnStatus(response.status)) {
+        const delayMs = computeTransientRetryDelayMs();
+        await sleepFn(delayMs);
+        const retryAttempt = await requestSplit(model);
+        response = retryAttempt.response;
+        errorBody = retryAttempt.errorBody;
       }
     } catch (err) {
       if (isTransientException(err)) {

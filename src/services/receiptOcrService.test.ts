@@ -18,6 +18,7 @@ import {
   arrayBufferToBase64,
   buildAdaptiveThinkingConfig,
   hasSplitCaptionIntent,
+  mapSplitInstructions,
   parseIndonesianReceiptAmount,
   parseReceiptOcrJson,
   reconcileReceiptOcrMath,
@@ -289,10 +290,10 @@ describe('analyzeReceiptImage URL normalization & error logging', () => {
 
     const req1 = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(req1.generationConfig).toEqual({
-      temperature: 0.1,
       maxOutputTokens: 2048,
       responseMimeType: 'application/json',
     });
+    expect(req1.generationConfig.temperature).toBeUndefined();
 
     expect(logSpy).toHaveBeenCalledWith(
       '[ai-vision] start',
@@ -327,15 +328,95 @@ describe('hasSplitCaptionIntent', () => {
 });
 
 describe('buildAdaptiveThinkingConfig', () => {
-  it('returns thinkingLevel: low for non-lite models and undefined for lite models', () => {
+  it('returns thinkingLevel: low for non-lite models (including gemini-4-hydrogen) and undefined for lite models', () => {
+    expect(buildAdaptiveThinkingConfig('gemini-4-hydrogen')).toEqual({
+      thinkingLevel: 'low',
+    });
     expect(buildAdaptiveThinkingConfig('gemini-3.8-flash')).toEqual({
       thinkingLevel: 'low',
     });
     expect(buildAdaptiveThinkingConfig('gemini-flash-latest')).toEqual({
       thinkingLevel: 'low',
     });
+    expect(buildAdaptiveThinkingConfig('gemini-3.5-flash-lite')).toBeUndefined();
     expect(buildAdaptiveThinkingConfig('gemini-flash-lite-latest')).toBeUndefined();
     expect(buildAdaptiveThinkingConfig('gemini-3.8-flash-lite')).toBeUndefined();
+  });
+});
+
+describe('mapSplitInstructions thinkingConfig & defensive retry', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('sends thinkingLevel: low without deprecated sampling params on gemini-4-hydrogen and retries without thinkingConfig on HTTP 400 thinking error', async () => {
+    const validSplitPayload = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  mode: 'equal',
+                  equal_count: 2,
+                  people: [],
+                  unparsed_warning: '',
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { code: 400, message: 'thinkingConfig is not supported by this model' },
+          }),
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validSplitPayload), { status: 200 })
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await mapSplitInstructions(
+      {
+        AI_API_KEY: 'test-key',
+        AI_VISION_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_FALLBACK_MODEL: 'gemini-3.8-flash',
+      },
+      [{ name: 'Gelato Medium', qty: 2, unit_price: 50000, subtotal: 100000 }],
+      100000,
+      'bagi rata 2'
+    );
+
+    expect(res.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-4-hydrogen:generateContent');
+    expect(fetchMock.mock.calls[1][0]).toContain('/models/gemini-4-hydrogen:generateContent');
+
+    const firstBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(firstBody.generationConfig).toEqual({
+      maxOutputTokens: 2048,
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingLevel: 'low' },
+    });
+    expect(firstBody.generationConfig.temperature).toBeUndefined();
+
+    const retryBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+    expect(retryBody.generationConfig).toEqual({
+      maxOutputTokens: 2048,
+      responseMimeType: 'application/json',
+    });
+    expect(retryBody.generationConfig.thinkingConfig).toBeUndefined();
   });
 });
 
@@ -497,12 +578,24 @@ describe('AI Vision Resilience (Retry + Multimodal Fallback Chain)', () => {
     expect(fetchMock.mock.calls[3][0]).toContain('/models/gemini-3.8-flash:generateContent');
   });
 
-  it('uses gemini-3.8-flash (never gemini-2.5-flash) in default fallback chain and parses GEMINI_FALLBACK_MODELS override', () => {
+  it('uses gemini-3.8-flash and gemini-3.5-flash-lite (never deprecated models) in default fallback chain and parses GEMINI_FALLBACK_MODELS override', () => {
     expect(DEFAULT_GEMINI_FALLBACK_MODELS).toEqual([
-      'gemini-flash-latest',
       'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
     ]);
     expect(DEFAULT_GEMINI_FALLBACK_MODELS).not.toContain('gemini-2.5-flash');
+    expect(DEFAULT_GEMINI_FALLBACK_MODELS).not.toContain('gemini-4-argon');
+
+    expect(
+      buildGeminiModelChain({
+        primaryModel: 'gemini-4-hydrogen',
+        configuredFallbackModel: 'gemini-3.8-flash',
+      })
+    ).toEqual([
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+    ]);
 
     expect(
       buildGeminiModelChain({

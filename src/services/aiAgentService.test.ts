@@ -114,10 +114,10 @@ describe('Full AI Agent Service', () => {
     const reqBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(reqBody.tools?.[0]?.functionDeclarations).toHaveLength(17);
     expect(reqBody.generationConfig).toEqual({
-      temperature: 0.15,
-      topP: 0.85,
       maxOutputTokens: 2048,
     });
+    expect(reqBody.generationConfig.temperature).toBeUndefined();
+    expect(reqBody.generationConfig.topP).toBeUndefined();
     expect(reqBody.generationConfig.thinkingConfig).toBeUndefined();
     expect(reqBody.generationConfig.responseMimeType).toBeUndefined();
   });
@@ -466,11 +466,51 @@ describe('Dual-Model & Auto-Fallback (AI_AGENT_MODEL -> AI_FALLBACK_MODEL)', () 
     expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-3.8-flash:generateContent');
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(body.generationConfig).toEqual({
-      temperature: 0.15,
-      topP: 0.85,
       maxOutputTokens: 2048,
       thinkingConfig: { thinkingLevel: 'low' },
     });
+    expect(body.generationConfig.temperature).toBeUndefined();
+    expect(body.generationConfig.topP).toBeUndefined();
+    expect(body.generationConfig.responseMimeType).toBeUndefined();
+  });
+
+  it('sends thinkingLevel: "low" on gemini-4-hydrogen without deprecated sampling params or responseMimeType', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { role: 'model', parts: [{ text: 'Halo dari 4 Hydrogen!' }] } },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await runAiAgent({
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_PROVIDER: 'google',
+        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_FALLBACK_MODEL: 'gemini-3.8-flash',
+        DEFAULT_TIMEZONE: 'Asia/Jakarta',
+      },
+      user: USER,
+      text: 'halo',
+      externalMessageId: 'tg_1_30_h4',
+      txService: createMockTxService(),
+      historyOverride: [],
+    });
+
+    expect(res.status).toBe('ok');
+    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-4-hydrogen:generateContent');
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.generationConfig).toEqual({
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: 'low' },
+    });
+    expect(body.generationConfig.temperature).toBeUndefined();
+    expect(body.generationConfig.topP).toBeUndefined();
     expect(body.generationConfig.responseMimeType).toBeUndefined();
   });
 

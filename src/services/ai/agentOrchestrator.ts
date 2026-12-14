@@ -223,8 +223,6 @@ async function callProviderModel(params: {
           contents,
           tools: [{ functionDeclarations: AI_AGENT_TOOLS }],
           generationConfig: {
-            temperature: 0.15,
-            topP: 0.85,
             maxOutputTokens: 2048,
             ...(thinkingConfig ? { thinkingConfig } : {}),
           },

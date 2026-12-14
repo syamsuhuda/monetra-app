@@ -16,8 +16,8 @@ export const AI_FAST_RETRY_MAX_DELAY_MS = 400;
 export const MAX_GEMINI_MODEL_CHAIN_LENGTH = 3;
 
 export const DEFAULT_GEMINI_FALLBACK_MODELS = [
-  'gemini-flash-latest',
   'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 
 const TRANSIENT_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
@@ -189,7 +189,7 @@ export function sleepMs(ms: number): Promise<void> {
  * 1) primary model
  * 2) If GEMINI_FALLBACK_MODELS CSV override is provided, use its models in order;
  *    otherwise use configured AI_FALLBACK_MODEL + default verified fallbacks
- *    (gemini-flash-latest, gemini-3.8-flash).
+ *    (gemini-3.8-flash, gemini-3.5-flash-lite).
  */
 export function buildGeminiModelChain(params: {
   primaryModel: string;
