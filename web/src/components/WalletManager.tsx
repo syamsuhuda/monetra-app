@@ -7,6 +7,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  ShieldCheck,
   Star,
   Wallet,
   X,
@@ -52,6 +53,7 @@ export function WalletManager({
   const [newName, setNewName] = useState<string>("");
   const [newBalanceDigits, setNewBalanceDigits] = useState<string>("");
   const [newType, setNewType] = useState<ManagedWalletType>("bank");
+  const [newIsEmergencyFund, setNewIsEmergencyFund] = useState<boolean>(false);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState<string>("");
@@ -59,6 +61,7 @@ export function WalletManager({
     name: string;
     initialBalance: number;
     type: ManagedWalletType;
+    isEmergencyFund?: boolean;
   } | null>(null);
   const requestSeqRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -119,9 +122,15 @@ export function WalletManager({
       prev &&
       prev.name === cleanName &&
       prev.initialBalance === parsedBalance &&
-      prev.type === newType
+      prev.type === newType &&
+      Boolean(prev.isEmergencyFund) === newIsEmergencyFund
         ? prev
-        : { name: cleanName, initialBalance: parsedBalance, type: newType };
+        : {
+            name: cleanName,
+            initialBalance: parsedBalance,
+            type: newType,
+            ...(newIsEmergencyFund ? { isEmergencyFund: true } : {}),
+          };
     createPayloadRef.current = payload;
 
     setIsMutating(true);
@@ -131,6 +140,7 @@ export function WalletManager({
       createPayloadRef.current = null;
       setNewName("");
       setNewBalanceDigits("");
+      setNewIsEmergencyFund(false);
       setShowAddForm(false);
       await loadWallets();
       onWalletsChanged?.();
@@ -179,6 +189,29 @@ export function WalletManager({
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal mengatur dompet utama."));
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleToggleEmergencyFund = async (wallet: ManagedWalletItem) => {
+    if (isMutating || wallet.isArchived) return;
+    setIsMutating(true);
+    setErrorMsg(null);
+    try {
+      await updateWallet(
+        token,
+        wallet.id,
+        { isEmergencyFund: !wallet.isEmergencyFund },
+        onUnauthorized,
+      );
+      await loadWallets();
+      onWalletsChanged?.();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setErrorMsg(
+        toFriendlyErrorMessage(err, "Gagal mengubah status Dana Darurat dompet."),
+      );
     } finally {
       setIsMutating(false);
     }
@@ -282,6 +315,23 @@ export function WalletManager({
               <option value="investment">Investasi</option>
             </select>
           </div>
+          <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900">
+            <input
+              type="checkbox"
+              checked={newIsEmergencyFund}
+              onChange={(e) => setNewIsEmergencyFund(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+            />
+            <span className="min-w-0">
+              <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                Tandai sebagai Dana Darurat
+              </span>
+              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                Saldo tetap masuk Total Kekayaan, namun dipisahkan dari hitungan
+                aman belanja harian.
+              </span>
+            </span>
+          </label>
           <button
             type="submit"
             disabled={isMutating}
@@ -365,6 +415,12 @@ export function WalletManager({
                             Utama
                           </span>
                         )}
+                        {w.isEmergencyFund && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/70 dark:text-sky-300">
+                            <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                            Dana Darurat
+                          </span>
+                        )}
                       </div>
                       <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
                         {formatRupiah(w.currentBalance)}
@@ -389,6 +445,28 @@ export function WalletManager({
                           Utama
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        aria-label={
+                          w.isEmergencyFund
+                            ? `Lepas Dana Darurat ${w.name}`
+                            : `Tandai ${w.name} sebagai Dana Darurat`
+                        }
+                        title={
+                          w.isEmergencyFund
+                            ? "Lepas tanda Dana Darurat"
+                            : "Tandai sebagai Dana Darurat"
+                        }
+                        onClick={() => void handleToggleEmergencyFund(w)}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-50 ${
+                          w.isEmergencyFund
+                            ? "bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-sky-950/70 dark:text-sky-300"
+                            : "text-slate-400 hover:bg-slate-200/70 hover:text-sky-600 dark:hover:bg-slate-700"
+                        }`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                       <button
                         type="button"
                         disabled={isMutating}

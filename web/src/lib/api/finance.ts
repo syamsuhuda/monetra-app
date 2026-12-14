@@ -124,6 +124,7 @@ export async function createWallet(
     name: string;
     initialBalance?: number;
     type?: ManagedWalletType;
+    isEmergencyFund?: boolean;
   },
   onUnauthorized: () => void,
   idempotencyKey?: string,
@@ -146,7 +147,7 @@ export async function createWallet(
 export async function updateWallet(
   token: string,
   walletId: string,
-  payload: { name?: string; isArchived?: boolean },
+  payload: { name?: string; isArchived?: boolean; isEmergencyFund?: boolean },
   onUnauthorized: () => void,
 ): Promise<{ wallet: ManagedWalletItem }> {
   return authedRequest<{ wallet: ManagedWalletItem }>(
@@ -243,6 +244,23 @@ export async function fetchDashboardAnalytics(
     `/api/v1/web/dashboard/analytics?${qs.toString()}`,
     token,
     { method: "GET", signal },
+    onUnauthorized,
+  );
+}
+
+export async function updateEmergencyFundTarget(
+  token: string,
+  targetMonths: number,
+  onUnauthorized: () => void,
+): Promise<{ ok: boolean; targetMonths: number }> {
+  return authedRequest<{ ok: boolean; targetMonths: number }>(
+    "/api/v1/web/dashboard/emergency-fund-target",
+    token,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetMonths }),
+    },
     onUnauthorized,
   );
 }

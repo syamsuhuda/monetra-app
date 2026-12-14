@@ -78,6 +78,7 @@ export interface UserRecord {
   telegram_chat_id?: number | null;
   full_name: string | null;
   default_wallet_id: string | null;
+  emergency_fund_target_months?: number;
   currency: string;
   timezone: string;
 }
@@ -91,6 +92,7 @@ export interface WalletRecord {
   initial_balance: number;
   current_balance: number;
   is_archived: boolean;
+  is_emergency_fund?: boolean;
   last_reconciled_at?: string | null;
 }
 

@@ -36,6 +36,7 @@ const CreateWalletSchema = z.object({
     .optional()
     .default(0),
   type: z.enum(['cash', 'bank', 'ewallet', 'investment']).optional().default('bank'),
+  isEmergencyFund: z.boolean().optional(),
 });
 
 const UpdateWalletSchema = z
@@ -47,10 +48,18 @@ const UpdateWalletSchema = z
       .max(50, 'Nama dompet maksimal 50 karakter.')
       .optional(),
     isArchived: z.boolean().optional(),
+    isEmergencyFund: z.boolean().optional(),
   })
-  .refine((v) => v.name !== undefined || v.isArchived !== undefined, {
-    message: 'Minimal satu perubahan (name atau isArchived) wajib diisi.',
-  });
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.isArchived !== undefined ||
+      v.isEmergencyFund !== undefined,
+    {
+      message:
+        'Minimal satu perubahan (name, isArchived, atau isEmergencyFund) wajib diisi.',
+    }
+  );
 
 function handleWalletServiceError(
   c: { json: (data: unknown, status?: number) => Response },

@@ -52,6 +52,7 @@ const BackupWalletSchema = z.object({
   initial_balance: SafeIntAmount,
   current_balance: SafeNonNegativeIntAmount,
   is_archived: z.boolean(),
+  is_emergency_fund: z.boolean().optional(),
   archived_at: NullableString,
   last_reconciled_at: NullableString,
   ledger_baseline_synced: z.boolean().optional(),
@@ -222,6 +223,7 @@ export const BackupSnapshotSchema = z.object({
   userPreferences: z
     .object({
       defaultWalletId: NullableUuid,
+      emergencyFundTargetMonths: z.number().int().min(1).max(60).optional(),
     })
     .optional()
     .default({ defaultWalletId: null }),

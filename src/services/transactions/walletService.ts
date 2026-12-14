@@ -22,6 +22,7 @@ export interface ManagedWalletItem {
   initialBalance: number;
   currentBalance: number;
   isArchived: boolean;
+  isEmergencyFund: boolean;
   archivedAt: string | null;
   lastReconciledAt: string | null;
   isDefault: boolean;
@@ -62,7 +63,7 @@ export class WalletService {
     const { data, error } = await this.supabase
       .from('wallets')
       .select(
-        'id, user_id, name, slug, type, initial_balance, current_balance, is_archived, last_reconciled_at'
+        'id, user_id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund, last_reconciled_at'
       )
       .eq('user_id', userId)
       .eq('is_archived', false)
@@ -78,7 +79,7 @@ export class WalletService {
   async getAllUserWallets(userId: string): Promise<WalletRecord[]> {
     const { data, error } = await this.supabase
       .from('wallets')
-      .select('id, user_id, name, slug, type, initial_balance, current_balance, is_archived')
+      .select('id, user_id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund')
       .eq('user_id', userId)
       .order('created_at', { ascending: true });
 
@@ -96,7 +97,7 @@ export class WalletService {
     let walletQuery = this.supabase
       .from('wallets')
       .select(
-        'id, name, slug, type, initial_balance, current_balance, is_archived, archived_at, last_reconciled_at, created_at'
+        'id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund, archived_at, last_reconciled_at, created_at'
       )
       .eq('user_id', userId)
       .order('is_archived', { ascending: true })
@@ -130,6 +131,7 @@ export class WalletService {
       initial_balance: number;
       current_balance: number;
       is_archived: boolean;
+      is_emergency_fund?: boolean;
       archived_at?: string | null;
       last_reconciled_at?: string | null;
     }>;
@@ -150,6 +152,7 @@ export class WalletService {
         initialBalance: Number(r.initial_balance ?? 0),
         currentBalance: Number(r.current_balance ?? 0),
         isArchived: Boolean(r.is_archived),
+        isEmergencyFund: Boolean(r.is_emergency_fund),
         archivedAt: r.archived_at ?? null,
         lastReconciledAt: r.last_reconciled_at ?? null,
         isDefault: String(r.id) === effectiveDefaultId && !r.is_archived,
@@ -163,6 +166,7 @@ export class WalletService {
       name: string;
       initialBalance?: number;
       type?: 'cash' | 'bank' | 'ewallet' | 'investment';
+      isEmergencyFund?: boolean;
     }
   ): Promise<ManagedWalletItem> {
     const cleanName = input.name.trim();
@@ -214,10 +218,13 @@ export class WalletService {
         initial_balance: initialBalance,
         current_balance: initialBalance,
         is_archived: false,
+        ...(input.isEmergencyFund !== undefined
+          ? { is_emergency_fund: Boolean(input.isEmergencyFund) }
+          : {}),
         ledger_baseline_synced: true,
       })
       .select(
-        'id, name, slug, type, initial_balance, current_balance, is_archived, archived_at, last_reconciled_at'
+        'id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund, archived_at, last_reconciled_at'
       )
       .single();
 
@@ -240,6 +247,7 @@ export class WalletService {
       initial_balance: number;
       current_balance: number;
       is_archived: boolean;
+      is_emergency_fund?: boolean;
       archived_at?: string | null;
       last_reconciled_at?: string | null;
     };
@@ -261,6 +269,7 @@ export class WalletService {
       initialBalance: Number(created.initial_balance ?? initialBalance),
       currentBalance: Number(created.current_balance ?? initialBalance),
       isArchived: Boolean(created.is_archived),
+      isEmergencyFund: Boolean(created.is_emergency_fund ?? input.isEmergencyFund),
       archivedAt: created.archived_at ?? null,
       lastReconciledAt: created.last_reconciled_at ?? null,
       isDefault,
@@ -273,12 +282,13 @@ export class WalletService {
     patch: {
       name?: string;
       isArchived?: boolean;
+      isEmergencyFund?: boolean;
     }
   ): Promise<ManagedWalletItem> {
     const { data: existing, error: findErr } = await this.supabase
       .from('wallets')
       .select(
-        'id, user_id, name, slug, type, initial_balance, current_balance, is_archived, archived_at, last_reconciled_at'
+        'id, user_id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund, archived_at, last_reconciled_at'
       )
       .eq('id', walletId)
       .eq('user_id', userId)
@@ -299,6 +309,7 @@ export class WalletService {
       initial_balance: number;
       current_balance: number;
       is_archived: boolean;
+      is_emergency_fund?: boolean;
       archived_at?: string | null;
       last_reconciled_at?: string | null;
     };
@@ -337,6 +348,19 @@ export class WalletService {
     }
 
     const shouldArchiveAtomically = patch.isArchived === true && !row.is_archived;
+    const willBeArchived =
+      patch.isArchived !== undefined ? patch.isArchived : row.is_archived;
+
+    if (patch.isEmergencyFund !== undefined) {
+      if (willBeArchived && patch.isEmergencyFund) {
+        throw new WalletServiceError(
+          'WALLET_ARCHIVED',
+          'Dompet yang diarsipkan tidak dapat ditandai sebagai Dana Darurat.',
+          400
+        );
+      }
+      updates.is_emergency_fund = Boolean(patch.isEmergencyFund);
+    }
 
     if (patch.isArchived === false && row.is_archived) {
       const dup = activeWallets.find(
@@ -363,7 +387,7 @@ export class WalletService {
         .eq('id', walletId)
         .eq('user_id', userId)
         .select(
-          'id, name, slug, type, initial_balance, current_balance, is_archived, archived_at, last_reconciled_at'
+          'id, name, slug, type, initial_balance, current_balance, is_archived, is_emergency_fund, archived_at, last_reconciled_at'
         )
         .single();
 
@@ -443,6 +467,7 @@ export class WalletService {
       initialBalance: Number(updatedRow.initial_balance ?? 0),
       currentBalance: Number(updatedRow.current_balance ?? 0),
       isArchived: Boolean(updatedRow.is_archived),
+      isEmergencyFund: Boolean(updatedRow.is_emergency_fund),
       archivedAt: updatedRow.archived_at ?? null,
       lastReconciledAt: updatedRow.last_reconciled_at ?? null,
       isDefault:

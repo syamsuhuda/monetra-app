@@ -10,11 +10,25 @@ import {
 
 export type DashboardTrendMode = '6m' | '7d';
 export type BudgetAlertStatus = 'safe' | 'warning' | 'over';
+export type SafeToSpendBasis = 'hybrid_budget' | 'operational_balance';
+export type EmergencyFundBaselineSource =
+  | 'historical_avg'
+  | 'monthly_budget'
+  | 'current_month'
+  | 'none';
 
 export interface DashboardAnalyticsWalletRow {
   id: string;
   name: string;
   current_balance: number;
+  is_emergency_fund?: boolean;
+  is_archived?: boolean;
+}
+
+export interface DashboardAnalyticsRecurringBillRow {
+  amount: number;
+  next_due_date: string;
+  is_active?: boolean;
 }
 
 export interface DashboardAnalyticsTransactionRow {
@@ -103,10 +117,43 @@ export interface DashboardWalletBalanceItem {
   percent: number;
 }
 
+export interface DashboardSafeToSpendSummary {
+  isCurrentMonth: boolean;
+  todayWib: string;
+  remainingDaysInMonth: number;
+  basis: SafeToSpendBasis;
+  operationalBalance: number;
+  emergencyFundBalance: number;
+  totalMonthlyBudget: number;
+  currentMonthOrganicExpense: number;
+  remainingBudget: number | null;
+  committedBillsRemaining: number;
+  committedBillsCount: number;
+  availableFreePool: number;
+  safeToSpendPerDay: number | null;
+  isOverCommitted: boolean;
+}
+
+export interface DashboardEmergencyFundSummary {
+  emergencyFundBalance: number;
+  emergencyWalletCount: number;
+  emergencyWalletNames: string[];
+  targetMonths: number;
+  monthlyExpenseBaseline: number;
+  baselineSource: EmergencyFundBaselineSource;
+  baselineMonthsCount: number;
+  runwayMonths: number | null;
+  targetAmount: number;
+  shortfallAmount: number;
+  progressPercent: number;
+}
+
 export interface DashboardAnalyticsResponse {
   month: string;
   trendMode: DashboardTrendMode;
   kpis: DashboardAnalyticsKpis;
+  safeToSpend: DashboardSafeToSpendSummary;
+  emergencyFund: DashboardEmergencyFundSummary;
   cashflowTrend: DashboardCashflowTrendPoint[];
   expenseByCategory: {
     totalExpense: number;
@@ -195,6 +242,270 @@ function resolve7DayAnchorYmd(month: string, now: Date): string {
   return `${month}-${String(totalDays).padStart(2, '0')}`;
 }
 
+function clampEmergencyTargetMonths(raw: number | undefined | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 6;
+  const rounded = Math.round(raw);
+  if (rounded < 1) return 1;
+  if (rounded > 60) return 60;
+  return rounded;
+}
+
+function sumCurrentMonthOrganicExpenseStrict(
+  transactions: DashboardAnalyticsTransactionRow[],
+  currentWibMonth: string
+): number {
+  const currentRange = getWibMonthRange(currentWibMonth);
+  const startMs = Date.parse(currentRange.startIso);
+  const endExclusiveMs = Date.parse(currentRange.endExclusiveIso);
+  let total = 0;
+
+  for (const tx of transactions) {
+    if (tx.type !== 'expense') continue;
+    const amount = Number(tx.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const txMs = Date.parse(tx.transaction_date);
+    if (Number.isNaN(txMs)) continue;
+    if (txMs >= startMs && txMs < endExclusiveMs) {
+      total += Math.round(amount);
+    }
+  }
+  return total;
+}
+
+/**
+ * Pure, zero-tolerance Daily Safe-to-Spend calculator (WIB calendar).
+ * - Excludes archived wallets (`is_archived === true`).
+ * - Separates operational wallets (`is_emergency_fund !== true`) from emergency fund wallets.
+ * - Counts only active recurring bills with `next_due_date <= endOfCurrentMonthWIB`.
+ * - Uses strict `[currentMonthStart, currentMonthEndExclusive)` organic expense.
+ * - Returns `safeToSpendPerDay: null` and `remainingDaysInMonth: 0` when viewing non-current month.
+ */
+export function computeSafeToSpend(params: {
+  selectedMonth: string;
+  wallets: DashboardAnalyticsWalletRow[];
+  transactions: DashboardAnalyticsTransactionRow[];
+  budgets: DashboardAnalyticsBudgetRow[];
+  recurringBills?: DashboardAnalyticsRecurringBillRow[];
+  now?: Date;
+}): DashboardSafeToSpendSummary {
+  const now = params.now ?? new Date();
+  const currentWibMonth = getCurrentWibMonth(now);
+  const todayWib = getCurrentWibDate(now);
+  const isCurrentMonth = params.selectedMonth === currentWibMonth;
+
+  const daysInCurrentMonth = getTotalDaysInMonth(currentWibMonth);
+  const currentDayWib = Math.min(
+    daysInCurrentMonth,
+    Math.max(1, Number.parseInt(todayWib.slice(8, 10), 10))
+  );
+  const remainingDaysInMonth = isCurrentMonth
+    ? Math.max(1, daysInCurrentMonth - currentDayWib + 1)
+    : 0;
+  const endOfCurrentMonthWib = `${currentWibMonth}-${String(daysInCurrentMonth).padStart(2, '0')}`;
+
+  // Exclude archived wallets strictly
+  const activeWallets = params.wallets.filter((w) => w.is_archived !== true);
+  let operationalBalance = 0;
+  let emergencyFundBalance = 0;
+  for (const w of activeWallets) {
+    const bal = Math.round(Number(w.current_balance ?? 0));
+    if (!Number.isFinite(bal)) continue;
+    if (w.is_emergency_fund === true) {
+      emergencyFundBalance += bal;
+    } else {
+      operationalBalance += bal;
+    }
+  }
+
+  let totalMonthlyBudget = 0;
+  for (const b of params.budgets) {
+    const limit = Math.round(Number(b.monthly_limit ?? 0));
+    if (Number.isFinite(limit) && limit > 0) {
+      totalMonthlyBudget += limit;
+    }
+  }
+
+  const currentMonthOrganicExpense = sumCurrentMonthOrganicExpenseStrict(
+    params.transactions,
+    currentWibMonth
+  );
+
+  let committedBillsRemaining = 0;
+  let committedBillsCount = 0;
+  for (const bill of params.recurringBills ?? []) {
+    if (bill.is_active === false) continue;
+    const amt = Math.round(Number(bill.amount ?? 0));
+    if (!Number.isFinite(amt) || amt <= 0) continue;
+    const dueDate = typeof bill.next_due_date === 'string' ? bill.next_due_date.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) continue;
+    if (dueDate <= endOfCurrentMonthWib) {
+      committedBillsRemaining += amt;
+      committedBillsCount += 1;
+    }
+  }
+
+  const basis: SafeToSpendBasis =
+    totalMonthlyBudget > 0 ? 'hybrid_budget' : 'operational_balance';
+  const remainingBudget =
+    basis === 'hybrid_budget'
+      ? Math.max(0, totalMonthlyBudget - currentMonthOrganicExpense)
+      : null;
+
+  const baseBeforeBills =
+    basis === 'hybrid_budget'
+      ? Math.min(remainingBudget ?? 0, operationalBalance)
+      : operationalBalance;
+
+  const isOverCommitted = baseBeforeBills < committedBillsRemaining;
+  const availableFreePool = Math.max(0, baseBeforeBills - committedBillsRemaining);
+  const safeToSpendPerDay = isCurrentMonth
+    ? Math.floor(availableFreePool / remainingDaysInMonth)
+    : null;
+
+  return {
+    isCurrentMonth,
+    todayWib,
+    remainingDaysInMonth,
+    basis,
+    operationalBalance,
+    emergencyFundBalance,
+    totalMonthlyBudget,
+    currentMonthOrganicExpense,
+    remainingBudget,
+    committedBillsRemaining,
+    committedBillsCount,
+    availableFreePool,
+    safeToSpendPerDay,
+    isOverCommitted,
+  };
+}
+
+/**
+ * Pure, zero-tolerance Emergency Fund & Financial Runway calculator (WIB calendar).
+ * - Excludes archived wallets (`is_archived === true`).
+ * - Computes historical average across up to 6 completed calendar months BEFORE `currentMonthWIB`
+ *   (strictly excluding the unfinished current month to prevent early-month bias).
+ * - Falls back cleanly: historical_avg -> monthly_budget -> current_month -> none (never Infinity/NaN).
+ * - Floors runway to 1 decimal conservatively (`5.99 -> 5.9`).
+ */
+export function computeEmergencyFundRunway(params: {
+  wallets: DashboardAnalyticsWalletRow[];
+  transactions: DashboardAnalyticsTransactionRow[];
+  budgets: DashboardAnalyticsBudgetRow[];
+  targetMonths?: number | null;
+  now?: Date;
+}): DashboardEmergencyFundSummary {
+  const now = params.now ?? new Date();
+  const currentWibMonth = getCurrentWibMonth(now);
+  const targetMonths = clampEmergencyTargetMonths(params.targetMonths);
+
+  // Exclude archived wallets strictly
+  const activeEmergencyWallets = params.wallets.filter(
+    (w) => w.is_archived !== true && w.is_emergency_fund === true
+  );
+  const emergencyFundBalance = activeEmergencyWallets.reduce((sum, w) => {
+    const bal = Math.round(Number(w.current_balance ?? 0));
+    return Number.isFinite(bal) ? sum + bal : sum;
+  }, 0);
+  const emergencyWalletCount = activeEmergencyWallets.length;
+  const emergencyWalletNames = activeEmergencyWallets.map((w) => String(w.name));
+
+  // Build exact 6 completed calendar months strictly BEFORE currentWibMonth
+  const completedMonthKeys = new Set<string>();
+  for (let i = 1; i <= 6; i++) {
+    completedMonthKeys.add(shiftWibMonth(currentWibMonth, -i));
+  }
+  const historicalExpenseByMonth = new Map<string, number>();
+
+  for (const tx of params.transactions) {
+    if (tx.type !== 'expense') continue;
+    const amount = Number(tx.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const { date: txYmd } = formatWibDateAndTime(tx.transaction_date);
+    if (!txYmd || txYmd.length < 10) continue;
+    const txMonth = txYmd.slice(0, 7);
+    if (completedMonthKeys.has(txMonth)) {
+      historicalExpenseByMonth.set(
+        txMonth,
+        (historicalExpenseByMonth.get(txMonth) ?? 0) + Math.round(amount)
+      );
+    }
+  }
+
+  const completedMonthsWithExpense = Array.from(historicalExpenseByMonth.values()).filter(
+    (exp) => exp > 0
+  );
+
+  let totalMonthlyBudget = 0;
+  for (const b of params.budgets) {
+    const limit = Math.round(Number(b.monthly_limit ?? 0));
+    if (Number.isFinite(limit) && limit > 0) {
+      totalMonthlyBudget += limit;
+    }
+  }
+
+  const currentMonthOrganicExpense = sumCurrentMonthOrganicExpenseStrict(
+    params.transactions,
+    currentWibMonth
+  );
+
+  let baselineSource: EmergencyFundBaselineSource = 'none';
+  let baselineMonthsCount = 0;
+  let monthlyExpenseBaseline = 0;
+
+  if (completedMonthsWithExpense.length >= 1) {
+    baselineSource = 'historical_avg';
+    baselineMonthsCount = completedMonthsWithExpense.length;
+    const totalHistorical = completedMonthsWithExpense.reduce((sum, v) => sum + v, 0);
+    monthlyExpenseBaseline = Math.round(totalHistorical / completedMonthsWithExpense.length);
+  } else if (totalMonthlyBudget > 0) {
+    baselineSource = 'monthly_budget';
+    monthlyExpenseBaseline = totalMonthlyBudget;
+  } else if (currentMonthOrganicExpense > 0) {
+    baselineSource = 'current_month';
+    monthlyExpenseBaseline = currentMonthOrganicExpense;
+  }
+
+  if (monthlyExpenseBaseline <= 0) {
+    return {
+      emergencyFundBalance,
+      emergencyWalletCount,
+      emergencyWalletNames,
+      targetMonths,
+      monthlyExpenseBaseline: 0,
+      baselineSource: 'none',
+      baselineMonthsCount: 0,
+      runwayMonths: null,
+      targetAmount: 0,
+      shortfallAmount: 0,
+      progressPercent: 0,
+    };
+  }
+
+  const safeEfBalance = Math.max(0, emergencyFundBalance);
+  const runwayMonths = Math.floor((safeEfBalance * 10) / monthlyExpenseBaseline) / 10;
+  const targetAmount = monthlyExpenseBaseline * targetMonths;
+  const shortfallAmount = Math.max(0, targetAmount - safeEfBalance);
+  const progressPercent =
+    targetAmount > 0
+      ? Math.min(100, Math.floor((safeEfBalance * 100) / targetAmount))
+      : 0;
+
+  return {
+    emergencyFundBalance,
+    emergencyWalletCount,
+    emergencyWalletNames,
+    targetMonths,
+    monthlyExpenseBaseline,
+    baselineSource,
+    baselineMonthsCount,
+    runwayMonths,
+    targetAmount,
+    shortfallAmount,
+    progressPercent,
+  };
+}
+
 /**
  * Pure, deterministic aggregation for Monetra Dashboard Analytics (WIB timezone).
  * - Strictly excludes `transfer` transactions from income, expense, trends, and category breakdown.
@@ -208,6 +519,8 @@ export function computeDashboardAnalytics(params: {
   transactions: DashboardAnalyticsTransactionRow[];
   budgets: DashboardAnalyticsBudgetRow[];
   debts: DashboardAnalyticsDebtRow[];
+  recurringBills?: DashboardAnalyticsRecurringBillRow[];
+  emergencyFundTargetMonths?: number | null;
   now?: Date;
 }): DashboardAnalyticsResponse {
   const { month, trendMode, wallets, transactions, budgets, debts } = params;
@@ -359,8 +672,9 @@ export function computeDashboardAnalytics(params: {
     ? Math.round(dailyBurnRate * totalDaysInMonth)
     : null;
 
-  // Wallets & balance distribution
-  const normalizedWallets = wallets.map((w) => ({
+  // Wallets & balance distribution (strictly active wallets)
+  const activeWallets = wallets.filter((w) => w.is_archived !== true);
+  const normalizedWallets = activeWallets.map((w) => ({
     walletId: String(w.id),
     walletName: String(w.name),
     balance: Number(w.current_balance ?? 0),
@@ -474,6 +788,23 @@ export function computeDashboardAnalytics(params: {
       transactionCount: entry.count,
     }));
 
+  const safeToSpend = computeSafeToSpend({
+    selectedMonth: month,
+    wallets,
+    transactions,
+    budgets,
+    recurringBills: params.recurringBills,
+    now,
+  });
+
+  const emergencyFund = computeEmergencyFundRunway({
+    wallets,
+    transactions,
+    budgets,
+    targetMonths: params.emergencyFundTargetMonths,
+    now,
+  });
+
   return {
     month,
     trendMode,
@@ -502,6 +833,8 @@ export function computeDashboardAnalytics(params: {
       },
       topBudgetAlerts,
     },
+    safeToSpend,
+    emergencyFund,
     cashflowTrend,
     expenseByCategory: {
       totalExpense: monthlyExpense,
@@ -585,52 +918,80 @@ export async function getDashboardAnalytics(
   }
 ): Promise<DashboardAnalyticsResponse> {
   const now = options?.now ?? new Date();
-  const month = options?.month?.trim() || getCurrentWibMonth(now);
+  const currentWibMonth = getCurrentWibMonth(now);
+  const month = options?.month?.trim() || currentWibMonth;
   const trendMode: DashboardTrendMode =
     options?.trendMode === '7d' ? '7d' : '6m';
 
   const selectedRange = getWibMonthRange(month);
+  const currentMonthRange = getWibMonthRange(currentWibMonth);
   const earliestSixMonth = shiftWibMonth(month, -5);
   const earliestSixMonthRange = getWibMonthRange(earliestSixMonth);
+  const earliestRunwayMonth = shiftWibMonth(currentWibMonth, -6);
+  const earliestRunwayRange = getWibMonthRange(earliestRunwayMonth);
 
   const anchor7dYmd = resolve7DayAnchorYmd(month, now);
   const earliest7dYmd = shiftYmdDate(anchor7dYmd, -6);
   const earliest7dRange = getWibDayRange(earliest7dYmd);
 
-  const queryStartIso =
-    Date.parse(earliest7dRange.startIso) <
-    Date.parse(earliestSixMonthRange.startIso)
-      ? earliest7dRange.startIso
-      : earliestSixMonthRange.startIso;
+  const candidateStarts = [
+    earliest7dRange.startIso,
+    earliestSixMonthRange.startIso,
+    earliestRunwayRange.startIso,
+  ];
+  const queryStartIso = candidateStarts.reduce((minIso, iso) =>
+    Date.parse(iso) < Date.parse(minIso) ? iso : minIso
+  );
 
-  const [walletsRes, txRes, budgetsRes, debtsRes] = await Promise.all([
-    supabase
-      .from('wallets')
-      .select('id, name, current_balance')
-      .eq('user_id', userId)
-      .eq('is_archived', false)
-      .order('created_at', { ascending: true }),
-    fetchAllPaginatedRows<DashboardAnalyticsTransactionRow>(() =>
+  const queryEndExclusiveIso =
+    Date.parse(currentMonthRange.endExclusiveIso) >
+    Date.parse(selectedRange.endExclusiveIso)
+      ? currentMonthRange.endExclusiveIso
+      : selectedRange.endExclusiveIso;
+
+  const daysInCurrentMonth = getTotalDaysInMonth(currentWibMonth);
+  const endOfCurrentMonthWib = `${currentWibMonth}-${String(daysInCurrentMonth).padStart(2, '0')}`;
+
+  const [walletsRes, txRes, budgetsRes, debtsRes, recurringBillsRes, userPrefRes] =
+    await Promise.all([
       supabase
-        .from('transactions')
-        .select('type, amount, transaction_date, category_id, categories(id, name)')
+        .from('wallets')
+        .select('id, name, current_balance, is_emergency_fund, is_archived')
         .eq('user_id', userId)
-        .in('type', ['income', 'expense'])
-        .is('deleted_at', null)
-        .gte('transaction_date', queryStartIso)
-        .lt('transaction_date', selectedRange.endExclusiveIso)
-    ),
-    supabase
-      .from('category_budgets')
-      .select('id, category, monthly_limit')
-      .eq('user_id', userId)
-      .order('category', { ascending: true }),
-    supabase
-      .from('debts')
-      .select('direction, total_amount, paid_amount, due_date, status')
-      .eq('user_id', userId)
-      .in('status', ['unpaid', 'partial']),
-  ]);
+        .eq('is_archived', false)
+        .order('created_at', { ascending: true }),
+      fetchAllPaginatedRows<DashboardAnalyticsTransactionRow>(() =>
+        supabase
+          .from('transactions')
+          .select('type, amount, transaction_date, category_id, categories(id, name)')
+          .eq('user_id', userId)
+          .in('type', ['income', 'expense'])
+          .is('deleted_at', null)
+          .gte('transaction_date', queryStartIso)
+          .lt('transaction_date', queryEndExclusiveIso)
+      ),
+      supabase
+        .from('category_budgets')
+        .select('id, category, monthly_limit')
+        .eq('user_id', userId)
+        .order('category', { ascending: true }),
+      supabase
+        .from('debts')
+        .select('direction, total_amount, paid_amount, due_date, status')
+        .eq('user_id', userId)
+        .in('status', ['unpaid', 'partial']),
+      supabase
+        .from('recurring_bills')
+        .select('amount, next_due_date, is_active')
+        .eq('user_id', userId)
+        .eq('is_active', true)
+        .lte('next_due_date', endOfCurrentMonthWib),
+      supabase
+        .from('users')
+        .select('emergency_fund_target_months')
+        .eq('id', userId)
+        .maybeSingle(),
+    ]);
 
   if (walletsRes.error) {
     throw new Error(
@@ -657,6 +1018,21 @@ export async function getDashboardAnalytics(
     );
   }
 
+  if (recurringBillsRes.error) {
+    console.warn('[supabase] dashboard analytics recurring_bills skipped:', {
+      code: recurringBillsRes.error.code,
+    });
+  }
+  if (userPrefRes.error) {
+    console.warn('[supabase] dashboard analytics user target months fallback:', {
+      code: userPrefRes.error.code,
+    });
+  }
+
+  const emergencyFundTargetMonths =
+    (userPrefRes.data as { emergency_fund_target_months?: number | null } | null)
+      ?.emergency_fund_target_months ?? 6;
+
   return computeDashboardAnalytics({
     month,
     trendMode,
@@ -664,6 +1040,41 @@ export async function getDashboardAnalytics(
     transactions: txRes.data ?? [],
     budgets: (budgetsRes.data ?? []) as DashboardAnalyticsBudgetRow[],
     debts: (debtsRes.data ?? []) as DashboardAnalyticsDebtRow[],
+    recurringBills: recurringBillsRes.error
+      ? []
+      : ((recurringBillsRes.data ?? []) as DashboardAnalyticsRecurringBillRow[]),
+    emergencyFundTargetMonths,
     now,
   });
+}
+
+export async function updateEmergencyFundTargetMonths(
+  supabase: SupabaseClient,
+  userId: string,
+  targetMonths: number
+): Promise<number> {
+  if (
+    !Number.isInteger(targetMonths) ||
+    targetMonths < 1 ||
+    targetMonths > 60
+  ) {
+    throw new Error('Target dana darurat harus bilangan bulat antara 1 sampai 60 bulan.');
+  }
+
+  const { data, error } = await supabase
+    .from('users')
+    .update({ emergency_fund_target_months: targetMonths })
+    .eq('id', userId)
+    .select('emergency_fund_target_months')
+    .single();
+
+  if (error || !data) {
+    throw new Error(
+      `Supabase update emergency_fund_target_months failed: ${error?.code ?? 'ERR'}`
+    );
+  }
+
+  return clampEmergencyTargetMonths(
+    (data as { emergency_fund_target_months?: number }).emergency_fund_target_months
+  );
 }

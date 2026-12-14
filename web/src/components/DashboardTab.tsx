@@ -42,6 +42,8 @@ import type {
 import { AuditReconcileSheet } from "./audit/AuditReconcileSheet";
 import { BreakdownDonutChart } from "./dashboard/BreakdownDonutChart";
 import { CashflowBarChart } from "./dashboard/CashflowBarChart";
+import { EmergencyFundCard } from "./dashboard/EmergencyFundCard";
+import { SafeToSpendCard } from "./dashboard/SafeToSpendCard";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
 import { QuickAddSheet } from "./QuickAddSheet";
 import { WalletManagerSheet } from "./WalletManager";
@@ -585,12 +587,16 @@ export function DashboardTab({
                               <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               <span className="truncate">{w.name}</span>
                             </div>
-                            {isDefault && (
+                            {isDefault ? (
                               <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                                 <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                                 Utama
                               </span>
-                            )}
+                            ) : w.isEmergencyFund ? (
+                              <span className="inline-flex shrink-0 items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/70 dark:text-sky-300">
+                                Darurat
+                              </span>
+                            ) : null}
                           </div>
                           <div
                             data-testid={`wallet-card-balance-${w.id}`}
@@ -761,6 +767,26 @@ export function DashboardTab({
                   </button>
                 )}
               </section>
+
+              {/* Daily Safe-to-Spend Allowance Card */}
+              {analytics?.safeToSpend && (
+                <SafeToSpendCard
+                  safeToSpend={analytics.safeToSpend}
+                  isBalanceHidden={isBalanceHidden}
+                />
+              )}
+
+              {/* Emergency Fund & Financial Runway Card */}
+              {analytics?.emergencyFund && (
+                <EmergencyFundCard
+                  token={token}
+                  emergencyFund={analytics.emergencyFund}
+                  isBalanceHidden={isBalanceHidden}
+                  onUnauthorized={onUnauthorized}
+                  onOpenWalletManager={() => setIsWalletManagerOpen(true)}
+                  onTargetUpdated={() => notifyDataChanged()}
+                />
+              )}
 
               {/* Interactive Cashflow Grouped Bar Chart (6m | 7d) */}
               <CashflowBarChart

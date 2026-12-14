@@ -172,6 +172,7 @@ export interface WebTransactionWallet {
   id: string;
   name: string;
   balance: number;
+  isEmergencyFund?: boolean;
   lastReconciledAt?: string | null;
   isDefault?: boolean;
 }
@@ -186,6 +187,7 @@ export interface ManagedWalletItem {
   initialBalance: number;
   currentBalance: number;
   isArchived: boolean;
+  isEmergencyFund?: boolean;
   archivedAt: string | null;
   lastReconciledAt: string | null;
   isDefault: boolean;
@@ -344,10 +346,50 @@ export interface DashboardWalletBalanceItem {
   percent: number;
 }
 
+export type SafeToSpendBasis = "hybrid_budget" | "operational_balance";
+export type EmergencyFundBaselineSource =
+  | "historical_avg"
+  | "monthly_budget"
+  | "current_month"
+  | "none";
+
+export interface DashboardSafeToSpendSummary {
+  isCurrentMonth: boolean;
+  todayWib: string;
+  remainingDaysInMonth: number;
+  basis: SafeToSpendBasis;
+  operationalBalance: number;
+  emergencyFundBalance: number;
+  totalMonthlyBudget: number;
+  currentMonthOrganicExpense: number;
+  remainingBudget: number | null;
+  committedBillsRemaining: number;
+  committedBillsCount: number;
+  availableFreePool: number;
+  safeToSpendPerDay: number | null;
+  isOverCommitted: boolean;
+}
+
+export interface DashboardEmergencyFundSummary {
+  emergencyFundBalance: number;
+  emergencyWalletCount: number;
+  emergencyWalletNames: string[];
+  targetMonths: number;
+  monthlyExpenseBaseline: number;
+  baselineSource: EmergencyFundBaselineSource;
+  baselineMonthsCount: number;
+  runwayMonths: number | null;
+  targetAmount: number;
+  shortfallAmount: number;
+  progressPercent: number;
+}
+
 export interface DashboardAnalyticsResponse {
   month: string;
   trendMode: DashboardTrendMode;
   kpis: DashboardAnalyticsKpis;
+  safeToSpend?: DashboardSafeToSpendSummary;
+  emergencyFund?: DashboardEmergencyFundSummary;
   cashflowTrend: DashboardCashflowTrendPoint[];
   expenseByCategory: {
     totalExpense: number;

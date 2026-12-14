@@ -135,4 +135,117 @@ describe("WalletManager", () => {
     });
     expect(onChanged).toHaveBeenCalledTimes(3);
   });
+
+  it("supports creating and toggling Dana Darurat on active wallets only (not archived wallets)", async () => {
+    vi.spyOn(api, "fetchManagedWallets").mockResolvedValue({
+      defaultWalletId: "w-bca",
+      wallets: [
+        {
+          id: "w-bca",
+          name: "BCA",
+          slug: "bca",
+          type: "bank",
+          initialBalance: 2_000_000,
+          currentBalance: 2_000_000,
+          isArchived: false,
+          isEmergencyFund: false,
+          archivedAt: null,
+          lastReconciledAt: null,
+          isDefault: true,
+        },
+        {
+          id: "w-old",
+          name: "Arsip Lama",
+          slug: "arsip-lama",
+          type: "bank",
+          initialBalance: 0,
+          currentBalance: 0,
+          isArchived: true,
+          isEmergencyFund: false,
+          archivedAt: "2026-01-01T00:00:00.000Z",
+          lastReconciledAt: null,
+          isDefault: false,
+        },
+      ],
+    });
+
+    const createSpy = vi.spyOn(api, "createWallet").mockResolvedValue({
+      wallet: {
+        id: "w-rdpu",
+        name: "Bibit RDPU",
+        slug: "bibit-rdpu",
+        type: "investment",
+        initialBalance: 5_000_000,
+        currentBalance: 5_000_000,
+        isArchived: false,
+        isEmergencyFund: true,
+        archivedAt: null,
+        lastReconciledAt: null,
+        isDefault: false,
+      },
+    });
+    const updateSpy = vi.spyOn(api, "updateWallet").mockResolvedValue({
+      wallet: {
+        id: "w-bca",
+        name: "BCA",
+        slug: "bca",
+        type: "bank",
+        initialBalance: 2_000_000,
+        currentBalance: 2_000_000,
+        isArchived: false,
+        isEmergencyFund: true,
+        archivedAt: null,
+        lastReconciledAt: null,
+        isDefault: true,
+      },
+    });
+
+    const user = userEvent.setup();
+    render(<WalletManager token="test-token" onUnauthorized={vi.fn()} />);
+
+    await screen.findByText("BCA");
+
+    // Toggle active wallet BCA as Dana Darurat
+    await user.click(
+      screen.getByRole("button", { name: "Tandai BCA sebagai Dana Darurat" }),
+    );
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        "test-token",
+        "w-bca",
+        { isEmergencyFund: true },
+        expect.any(Function),
+      );
+    });
+
+    // Expand archived wallets: archived wallet MUST NOT have Dana Darurat toggle
+    await user.click(screen.getByRole("button", { name: /Dompet Diarsipkan/i }));
+    expect(screen.getByText("Arsip Lama")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Arsip Lama.*Dana Darurat/i }),
+    ).not.toBeInTheDocument();
+
+    // Create new wallet with Dana Darurat checked -> sends isEmergencyFund: true
+    await user.click(screen.getByRole("button", { name: "Tambah Dompet" }));
+    await user.type(
+      screen.getByPlaceholderText("Nama dompet (misal: Bank Jago, Blu)"),
+      "Bibit RDPU",
+    );
+    await user.type(screen.getByPlaceholderText("Saldo awal (Rp0)"), "5000000");
+    await user.click(screen.getByLabelText(/Tandai sebagai Dana Darurat/i));
+    await user.click(screen.getByRole("button", { name: "Simpan Dompet" }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(
+        "test-token",
+        {
+          name: "Bibit RDPU",
+          initialBalance: 5_000_000,
+          type: "bank",
+          isEmergencyFund: true,
+        },
+        expect.any(Function),
+      );
+    });
+  });
 });

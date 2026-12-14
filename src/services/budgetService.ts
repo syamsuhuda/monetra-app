@@ -26,6 +26,7 @@ export interface WebDashboardResponse {
     id: string;
     name: string;
     balance: number;
+    isEmergencyFund?: boolean;
     lastReconciledAt?: string | null;
   }>;
   totalBalance: number;
@@ -134,7 +135,7 @@ export async function getWebDashboard(
   const [walletsRes, currTxRes, prevTxRes, budgetsRes, debtsRes] = await Promise.all([
     supabase
       .from('wallets')
-      .select('id, name, current_balance, last_reconciled_at')
+      .select('id, name, current_balance, is_emergency_fund, last_reconciled_at')
       .eq('user_id', userId)
       .eq('is_archived', false)
       .order('created_at', { ascending: true }),
@@ -225,12 +226,16 @@ export async function getWebDashboard(
       id: unknown;
       name: unknown;
       current_balance?: number;
+      is_emergency_fund?: boolean;
       last_reconciled_at?: string | null;
     };
     return {
       id: String(rec.id),
       name: String(rec.name),
       balance: Number(rec.current_balance ?? 0),
+      ...(rec.is_emergency_fund !== undefined
+        ? { isEmergencyFund: Boolean(rec.is_emergency_fund) }
+        : {}),
       ...(rec.last_reconciled_at !== undefined
         ? { lastReconciledAt: rec.last_reconciled_at ?? null }
         : {}),

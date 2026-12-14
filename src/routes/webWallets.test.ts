@@ -48,6 +48,7 @@ interface MockWalletRow {
   initial_balance: number;
   current_balance: number;
   is_archived: boolean;
+  is_emergency_fund?: boolean;
   archived_at: string | null;
   last_reconciled_at: string | null;
   ledger_baseline_synced?: boolean;
@@ -426,5 +427,168 @@ describe('Web Wallets Management API (/api/v1/web/wallets)', () => {
     );
     expect(setDefRes.status).toBe(200);
     expect(mock.getState().currentDefaultId).toBe(W_OVO);
+  });
+
+  it('supports isEmergencyFund on POST/PATCH /wallets, rejects archived emergency flag, and updates PATCH /dashboard/emergency-fund-target', async () => {
+    const W_BCA = '11111111-1111-4111-8111-111111111111';
+    const W_ARCH = '22222222-2222-4222-8222-222222222222';
+    let targetMonthsState = 6;
+
+    const mock = makeStatefulWalletSupabase(
+      [
+        {
+          id: W_BCA,
+          user_id: AUTH_USER_ID,
+          name: 'BCA',
+          slug: 'bca',
+          type: 'bank',
+          initial_balance: 5_000_000,
+          current_balance: 5_000_000,
+          is_archived: false,
+          is_emergency_fund: false,
+          archived_at: null,
+          last_reconciled_at: null,
+        },
+        {
+          id: W_ARCH,
+          user_id: AUTH_USER_ID,
+          name: 'Lama',
+          slug: 'lama',
+          type: 'bank',
+          initial_balance: 0,
+          current_balance: 0,
+          is_archived: true,
+          is_emergency_fund: false,
+          archived_at: '2026-01-01T00:00:00.000Z',
+          last_reconciled_at: null,
+        },
+      ],
+      W_BCA
+    );
+
+    // Extend mock users.update().eq().select().single() for emergency-fund-target endpoint
+    const origSupabase = mock.supabase as unknown as {
+      from: (table: string) => unknown;
+      rpc: unknown;
+    };
+    const extendedSupabase = {
+      ...origSupabase,
+      from: vi.fn((table: string) => {
+        if (table === 'users') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    default_wallet_id: mock.getState().currentDefaultId,
+                    emergency_fund_target_months: targetMonthsState,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+            update: (patch: {
+              default_wallet_id?: string | null;
+              emergency_fund_target_months?: number;
+            }) => ({
+              eq: () => ({
+                select: () => ({
+                  single: async () => {
+                    if (patch.emergency_fund_target_months !== undefined) {
+                      targetMonthsState = patch.emergency_fund_target_months;
+                    }
+                    return {
+                      data: { emergency_fund_target_months: targetMonthsState },
+                      error: null,
+                    };
+                  },
+                }),
+                then: (resolve: (v: { error: null }) => void) =>
+                  resolve({ error: null }),
+              }),
+            }),
+          };
+        }
+        return origSupabase.from(table);
+      }),
+    };
+
+    vi.mocked(supabaseModule.createSupabaseAdmin).mockReturnValue(
+      extendedSupabase as never
+    );
+    vi.spyOn(TransactionService.prototype, 'resolveCanonicalUser').mockResolvedValue(
+      MOCK_USER
+    );
+
+    const { token } = await signAuthToken(AUTH_SECRET, AUTH_USER_ID);
+    const app = createApp();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    };
+
+    // 1. Toggle BCA to isEmergencyFund: true
+    const patchEfRes = await app.request(
+      `/api/v1/web/wallets/${W_BCA}`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ isEmergencyFund: true }),
+      },
+      WEB_ENV
+    );
+    expect(patchEfRes.status).toBe(200);
+    const patchEfBody = (await patchEfRes.json()) as {
+      wallet: { isEmergencyFund: boolean };
+    };
+    expect(patchEfBody.wallet.isEmergencyFund).toBe(true);
+
+    // 2. Reject setting isEmergencyFund: true on archived wallet
+    const archEfRes = await app.request(
+      `/api/v1/web/wallets/${W_ARCH}`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ isEmergencyFund: true }),
+      },
+      WEB_ENV
+    );
+    expect(archEfRes.status).toBe(400);
+
+    // 3. PATCH /dashboard/emergency-fund-target validates 1..60 and persists
+    const badTarget0 = await app.request(
+      '/api/v1/web/dashboard/emergency-fund-target',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ targetMonths: 0 }),
+      },
+      WEB_ENV
+    );
+    expect(badTarget0.status).toBe(400);
+
+    const badTarget61 = await app.request(
+      '/api/v1/web/dashboard/emergency-fund-target',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ targetMonths: 61 }),
+      },
+      WEB_ENV
+    );
+    expect(badTarget61.status).toBe(400);
+
+    const okTarget = await app.request(
+      '/api/v1/web/dashboard/emergency-fund-target',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ targetMonths: 12 }),
+      },
+      WEB_ENV
+    );
+    expect(okTarget.status).toBe(200);
+    expect(await okTarget.json()).toEqual({ ok: true, targetMonths: 12 });
+    expect(targetMonthsState).toBe(12);
   });
 });

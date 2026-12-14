@@ -60,6 +60,7 @@ export {
   savePaymentAccounts,
   setDefaultWallet,
   triggerBlobDownload,
+  updateEmergencyFundTarget,
   updateTransaction,
   updateWallet,
   upsertBudget,

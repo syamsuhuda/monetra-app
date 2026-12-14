@@ -321,4 +321,70 @@ describe("DashboardTab", () => {
       "•••••••",
     );
   });
+
+  it("renders SafeToSpendCard and EmergencyFundCard directly below Ringkasan Kesehatan Keuangan", async () => {
+    vi.mocked(api.fetchDashboard).mockResolvedValue(
+      makeBaseDashboard("2026-11", 5_000_000),
+    );
+    vi.mocked(api.fetchDashboardAnalytics).mockResolvedValue({
+      ...makeAnalytics("2026-11"),
+      safeToSpend: {
+        isCurrentMonth: true,
+        todayWib: "2026-11-15",
+        remainingDaysInMonth: 16,
+        basis: "hybrid_budget",
+        operationalBalance: 5_000_000,
+        emergencyFundBalance: 0,
+        totalMonthlyBudget: 2_900_000,
+        currentMonthOrganicExpense: 1_650_000,
+        remainingBudget: 1_250_000,
+        committedBillsRemaining: 50_000,
+        committedBillsCount: 1,
+        availableFreePool: 1_200_000,
+        safeToSpendPerDay: 75_000,
+        isOverCommitted: false,
+      },
+      emergencyFund: {
+        emergencyFundBalance: 0,
+        emergencyWalletCount: 0,
+        emergencyWalletNames: [],
+        targetMonths: 6,
+        monthlyExpenseBaseline: 2_000_000,
+        baselineSource: "historical_avg",
+        baselineMonthsCount: 3,
+        runwayMonths: 0,
+        targetAmount: 12_000_000,
+        shortfallAmount: 12_000_000,
+        progressPercent: 0,
+      },
+    });
+
+    render(
+      <FinancialDataProvider>
+        <DashboardTab
+          token="test-token"
+          onUnauthorized={vi.fn()}
+          onGoToChatWithPrompt={vi.fn()}
+        />
+      </FinancialDataProvider>,
+    );
+
+    const pulseSection = await screen.findByLabelText(
+      "Ringkasan Kesehatan Keuangan",
+    );
+    const stsCard = await screen.findByTestId("safe-to-spend-card");
+    const efCard = await screen.findByTestId("emergency-fund-card");
+
+    expect(
+      pulseSection.compareDocumentPosition(stsCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      stsCard.compareDocumentPosition(efCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByTestId("safe-to-spend-daily-value")).toHaveTextContent(
+      "Rp75.000/hari",
+    );
+  });
 });
