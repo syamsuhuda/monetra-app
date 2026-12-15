@@ -6,6 +6,7 @@ import {
   ReceiptText,
   X,
 } from "lucide-react";
+import { AppUpdateModal } from "./components/AppUpdateModal";
 import { ChatTab } from "./components/chat/ChatTab";
 import { DashboardTab } from "./components/DashboardTab";
 import { HistoryTab } from "./components/HistoryTab";
@@ -14,6 +15,7 @@ import {
   FinancialDataProvider,
   useFinancialData,
 } from "./context/FinancialDataContext";
+import { useAppUpdate } from "./hooks/useAppUpdate";
 import { useVisualViewportHeight } from "./hooks/useVisualViewportHeight";
 import { clearSession, fetchDebtReminders, getStoredSession } from "./lib/api";
 import type {
@@ -283,6 +285,8 @@ export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() =>
     getStoredSession(),
   );
+  const { isModalOpen, isUpdating, applyUpdate, dismissTemporarily } =
+    useAppUpdate();
 
   const handleUnauthorized = useCallback(() => {
     clearSession();
@@ -294,23 +298,40 @@ export default function App() {
     setSession(null);
   }, []);
 
+  const updateModal = (
+    <AppUpdateModal
+      isOpen={isModalOpen}
+      isUpdating={isUpdating}
+      onUpdate={() => {
+        void applyUpdate();
+      }}
+      onLater={dismissTemporarily}
+    />
+  );
+
   if (!session) {
     return (
-      <PinLoginScreen
-        key="pin-screen"
-        onSuccess={(nextSession) => setSession(nextSession)}
-      />
+      <>
+        <PinLoginScreen
+          key="pin-screen"
+          onSuccess={(nextSession) => setSession(nextSession)}
+        />
+        {updateModal}
+      </>
     );
   }
 
   return (
-    <FinancialDataProvider>
-      <AuthenticatedShell
-        session={session}
-        onUnauthorized={handleUnauthorized}
-        onLogout={handleLogout}
-        onSessionUpdate={(nextSession) => setSession(nextSession)}
-      />
-    </FinancialDataProvider>
+    <>
+      <FinancialDataProvider>
+        <AuthenticatedShell
+          session={session}
+          onUnauthorized={handleUnauthorized}
+          onLogout={handleLogout}
+          onSessionUpdate={(nextSession) => setSession(nextSession)}
+        />
+      </FinancialDataProvider>
+      {updateModal}
+    </>
   );
 }

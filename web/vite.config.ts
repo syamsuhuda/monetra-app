@@ -1,12 +1,47 @@
-import { defineConfig } from "vite";
+import crypto from "node:crypto";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+function createAppBuildId(): string {
+  const stamp = new Date().toISOString().replace(/[-:.]/g, "").slice(0, 15) + "Z";
+  const suffix = crypto.randomBytes(4).toString("hex");
+  return `${stamp}-${suffix}`;
+}
+
+function versionManifestPlugin(buildId: string): Plugin {
+  const payload = JSON.stringify({ buildId }) + "\n";
+  return {
+    name: "monetra-version-manifest",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "version.json",
+        source: payload,
+      });
+    },
+    configureServer(server) {
+      server.middlewares.use("/version.json", (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        res.end(payload);
+      });
+    },
+  };
+}
+
+const APP_BUILD_ID = createAppBuildId();
+
 export default defineConfig({
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+  },
   plugins: [
     react(),
+    versionManifestPlugin(APP_BUILD_ID),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
       includeAssets: [
         "favicon.png",
         "logo.png",
@@ -44,8 +79,10 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cleanupOutdatedCaches: true,
+        globIgnores: ["**/version.json", "version.json"],
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
       },
     }),
   ],
