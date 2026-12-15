@@ -1302,7 +1302,7 @@ export async function runSpotifyVpsWatchdog(
         Accept: 'application/json',
         'x-api-key': apiKey,
       },
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
@@ -1312,6 +1312,20 @@ export async function runSpotifyVpsWatchdog(
       reason: 'gateway_internal_unreachable',
       alertSent: null,
     };
+  }
+
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: SPOTIFY_WATCHDOG_SERVICE_NAME,
+      classification: 'down',
+      reportedStatus: 'unexpected_redirect',
+      detail: `Unexpected redirect (HTTP ${response.status})`,
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
   }
 
   if (response.status >= 500) {
@@ -1480,7 +1494,7 @@ export async function runTandaDashboardWatchdog(
     response = await fetch(healthUrl, {
       method: 'GET',
       headers,
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -1497,6 +1511,20 @@ export async function runTandaDashboardWatchdog(
       classification: 'down',
       reportedStatus: 'network_error',
       detail,
+      cooldownMinutes: cfg.cooldownMinutes,
+      now,
+    });
+  }
+
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
+    return evaluateBinaryServiceState({
+      env,
+      supabase,
+      serviceName: TANDA_WATCHDOG_SERVICE_NAME,
+      classification: 'down',
+      reportedStatus: 'unexpected_redirect',
+      detail: `Unexpected redirect (HTTP ${response.status})`,
       cooldownMinutes: cfg.cooldownMinutes,
       now,
     });

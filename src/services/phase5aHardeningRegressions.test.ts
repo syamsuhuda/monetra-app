@@ -458,9 +458,9 @@ describe('Phase 5A Hardening Regressions — Auth, AppSec, Concurrency & Ledger'
   });
 
   // =========================================================================
-  // 7. SEC-M2, SEC-L1, SEC-L3: Outbound fetch timeout, 4MB limit, redirect:'error'
+  // 7. SEC-M2, SEC-L1, SEC-L3: Outbound fetch timeout, 4MB limit, redirect:'manual' + 3xx reject
   // =========================================================================
-  it('SEC-M2/L1/L3: outbound fetches set AbortSignal.timeout, 4MB download cap, and redirect:error', async () => {
+  it('SEC-M2/L1/L3: outbound fetches set AbortSignal.timeout, 4MB download cap, and redirect:manual (rejecting 3xx)', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal(
       'fetch',
@@ -488,7 +488,34 @@ describe('Phase 5A Hardening Regressions — Auth, AppSec, Concurrency & Ledger'
     for (const c of calls) {
       expect(c.init?.signal).toBeDefined();
     }
-    expect(calls[3].init?.redirect).toBe('error');
+    expect(calls[3].init?.redirect).toBe('manual');
+
+    // Verify 301/302/307/308 redirects are rejected explicitly and body.cancel() is invoked
+    for (const redirectStatus of [301, 302, 307, 308]) {
+      const cancelSpy = vi.fn(async () => undefined);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({
+          ok: false,
+          status: redirectStatus,
+          headers: new Headers({ location: 'https://evil.example/steal' }),
+          body: { cancel: cancelSpy },
+        }))
+      );
+      const redirRes = await sendWaGatewayTextMessage({
+        sendUrl: 'https://wa.msh.my.id/send',
+        apiKey: 'secret-key',
+        to: '6281234567890',
+        message: 'test',
+        env: BASE_ENV,
+      });
+      expect(redirRes).toEqual({
+        ok: false,
+        status: redirectStatus,
+        reason: `Unexpected redirect (HTTP ${redirectStatus})`,
+      });
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    }
 
     // SEC-L1: downloadFileAsBuffer rejects > 4MB Content-Length
     vi.stubGlobal(

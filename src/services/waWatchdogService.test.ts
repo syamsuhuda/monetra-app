@@ -1222,4 +1222,159 @@ describe('Ecosystem Multi-Service Watchdog (spotify-vps-player & tanda-pengingat
     expect(tandaEmail?.html).toContain('Token health Tanda ditolak (HTTP 401)');
     expect(tandaEmail?.html).not.toContain(ECOSYSTEM_ENV.TANDA_HEALTH_TOKEN!);
   });
+
+  it('19. Watchdog probes use redirect:"manual" and explicitly reject 301/302/307/308 while canceling response body', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    for (const redirectStatus of [301, 302, 307, 308]) {
+      const cancelTanda = vi.fn(async () => undefined);
+      const cancelSpotify = vi.fn(async () => undefined);
+      const seenRedirects: Record<string, string | undefined> = {};
+
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === ECOSYSTEM_ENV.TANDA_HEALTH_URL) {
+          seenRedirects.tanda = init?.redirect;
+          return {
+            ok: false,
+            status: redirectStatus,
+            headers: new Headers({ location: 'https://attacker.example/leak' }),
+            body: { cancel: cancelTanda },
+          } as unknown as Response;
+        }
+        if (url === 'https://wa.domainkamu.com/health/internal') {
+          seenRedirects.spotify = init?.redirect;
+          return {
+            ok: false,
+            status: redirectStatus,
+            headers: new Headers({ location: 'https://attacker.example/leak' }),
+            body: { cancel: cancelSpotify },
+          } as unknown as Response;
+        }
+        if (url.includes('api.telegram.org') || url === 'https://api.resend.com/emails') {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected redirect follow or URL: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const store = makeMultiServiceHealthStateSupabase();
+      const tandaRes = await runTandaDashboardWatchdog(ECOSYSTEM_ENV, {
+        supabaseOverride: store.supabaseStub as never,
+        now: new Date('2026-12-15T04:00:00Z'),
+      });
+      const spotifyRes = await runSpotifyVpsWatchdog(ECOSYSTEM_ENV, {
+        supabaseOverride: store.supabaseStub as never,
+        now: new Date('2026-12-15T04:00:00Z'),
+        waGatewayHttpReachable: true,
+      });
+
+      expect(seenRedirects.tanda).toBe('manual');
+      expect(seenRedirects.spotify).toBe('manual');
+      expect(cancelTanda).toHaveBeenCalledTimes(1);
+      expect(cancelSpotify).toHaveBeenCalledTimes(1);
+
+      expect(tandaRes).toMatchObject({
+        skipped: false,
+        currentStatus: 'down',
+        alertSent: 'outage',
+      });
+      expect(store.getRow(TANDA_WATCHDOG_SERVICE_NAME)?.last_error).toBe(
+        `Unexpected redirect (HTTP ${redirectStatus})`
+      );
+
+      expect(spotifyRes).toMatchObject({
+        skipped: false,
+        currentStatus: 'down',
+        alertSent: 'outage',
+      });
+      expect(store.getRow(SPOTIFY_WATCHDOG_SERVICE_NAME)?.last_error).toBe(
+        `Unexpected redirect (HTTP ${redirectStatus})`
+      );
+    }
+  });
+
+  it('20. Watchdog DOWN -> UP recovery resets 26x consecutive failures, down_since, and last_error cleanly to healthy', async () => {
+    const sentEmails: Array<{ subject: string; html: string }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === ECOSYSTEM_ENV.TANDA_HEALTH_URL) {
+        expect(init?.redirect).toBe('manual');
+        return makeGatewayResponse({ ok: true }, 200);
+      }
+      if (url.includes('api.telegram.org')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url === 'https://api.resend.com/emails') {
+        const body = JSON.parse(String(init?.body)) as { subject: string; html: string };
+        sentEmails.push(body);
+        return new Response(JSON.stringify({ id: 'e-recover-26' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const store = makeMultiServiceHealthStateSupabase({
+      initialRows: {
+        [TANDA_WATCHDOG_SERVICE_NAME]: {
+          service_name: TANDA_WATCHDOG_SERVICE_NAME,
+          status: 'down',
+          consecutive_failures: 26,
+          last_reported_gateway_status: 'network_error',
+          last_error: 'Invalid redirect value. Use "follow" or "manual".',
+          last_memory_mb: null,
+          down_since: '2026-12-14T21:30:00.000Z',
+          last_checked_at: '2026-12-15T04:00:00.000Z',
+          last_alerted_at: '2026-12-15T03:30:00.000Z',
+          updated_at: '2026-12-15T04:00:00.000Z',
+        },
+      },
+    });
+
+    const recovered = await runTandaDashboardWatchdog(ECOSYSTEM_ENV, {
+      supabaseOverride: store.supabaseStub as never,
+      now: new Date('2026-12-15T04:15:00.000Z'),
+    });
+
+    expect(recovered).toMatchObject({
+      skipped: false,
+      previousStatus: 'down',
+      currentStatus: 'healthy',
+      consecutiveFailures: 0,
+      alertSent: 'recovery',
+      dispatchResult: { telegramSent: true, emailSent: true },
+    });
+
+    const row = store.getRow(TANDA_WATCHDOG_SERVICE_NAME);
+    expect(row).toMatchObject({
+      status: 'healthy',
+      consecutive_failures: 0,
+      down_since: null,
+      last_error: null,
+      last_reported_gateway_status: 'ok',
+    });
+    expect(sentEmails).toHaveLength(1);
+    expect(sentEmails[0]?.subject).toBe('[PULIH] Tanda Pengingat Dashboard Kembali Normal');
+  });
+
+  it('21. Static regression guard: zero production files under src/ use Cloudflare-incompatible redirect:"error"', () => {
+    const srcRoot = path.resolve(process.cwd(), 'src');
+    const offending: string[] = [];
+
+    function walk(dir: string): void {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath);
+        } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+          const content = fs.readFileSync(fullPath, 'utf8');
+          if (/redirect\s*:\s*['"]error['"]/.test(content)) {
+            offending.push(path.relative(process.cwd(), fullPath));
+          }
+        }
+      }
+    }
+
+    walk(srcRoot);
+    expect(offending).toEqual([]);
+  });
 });

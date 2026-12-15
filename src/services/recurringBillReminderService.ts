@@ -156,13 +156,22 @@ export async function sendWaGatewayTextMessage(params: {
         'x-api-key': params.apiKey,
         'Content-Type': 'application/json',
       },
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         to: params.to,
         message: params.message.slice(0, 4000),
       }),
     });
+
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      return {
+        ok: false,
+        status: response.status,
+        reason: `Unexpected redirect (HTTP ${response.status})`,
+      };
+    }
 
     if (response.ok) {
       return { ok: true, status: response.status };
