@@ -130,28 +130,28 @@ export function DebtsSubTab({
   };
 
   return (
-    <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-28 pt-4">
-      {/* 2 Summary Bento Cards */}
+    <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-24 pt-4 lg:pb-10">
+      {/* 1-Row Clean Metric Strip: Utangku vs Uangku di Teman */}
       {!(errorMsg && !data) && (
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-3xl border border-rose-200/80 bg-rose-50/80 p-4 dark:border-rose-900/50 dark:bg-rose-950/35">
-            <div className="text-[11px] font-bold text-rose-800 dark:text-rose-400">
+        <div className="grid grid-cols-2 divide-x divide-monetra-lightBorder rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:divide-monetra-darkBorder dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="px-4 py-3.5">
+            <div className="text-[11px] font-bold text-[#52525B] dark:text-[#A1A1AA]">
               Harus Kubayar ({data?.summary.activePayableCount ?? 0})
             </div>
             <div
               data-testid="debts-summary-payable"
-              className="mt-1 text-base font-extrabold tabular-nums text-rose-800 dark:text-rose-200"
+              className="mt-1 text-lg font-extrabold tabular-nums text-[#BE123C] dark:text-[#FB7185]"
             >
               {maskAmount(formatRupiah(data?.summary.totalPayableRemaining ?? 0))}
             </div>
           </div>
-          <div className="rounded-3xl border border-emerald-200/80 bg-emerald-50/80 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/35">
-            <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400">
+          <div className="px-4 py-3.5">
+            <div className="text-[11px] font-bold text-[#52525B] dark:text-[#A1A1AA]">
               Uangku di Teman ({data?.summary.activeReceivableCount ?? 0})
             </div>
             <div
               data-testid="debts-summary-receivable"
-              className="mt-1 text-base font-extrabold tabular-nums text-emerald-800 dark:text-emerald-200"
+              className="mt-1 text-lg font-extrabold tabular-nums text-[#047857] dark:text-[#34D399]"
             >
               {maskAmount(formatRupiah(data?.summary.totalReceivableRemaining ?? 0))}
             </div>
@@ -161,7 +161,7 @@ export function DebtsSubTab({
 
       {/* Filters & + Catat */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
               { id: "all", label: "Semua" },
@@ -175,37 +175,37 @@ export function DebtsSubTab({
                 key={pill.id}
                 type="button"
                 onClick={() => setDirectionFilter(pill.id)}
-                className={`min-h-[36px] touch-manipulation rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`min-h-[34px] touch-manipulation rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
                   active
-                    ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
-                    : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-monetra-darkMuted"
+                    ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                    : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
                 }`}
               >
                 {pill.label}
               </button>
             );
           })}
+
+          <label className="ml-1 inline-flex min-h-[34px] cursor-pointer items-center gap-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+            <input
+              type="checkbox"
+              checked={showPaid}
+              onChange={(e) => setShowPaid(e.target.checked)}
+              className="h-4 w-4 rounded border-black/25 accent-[#0F0F12] dark:border-white/25 dark:accent-[#FAFAFA]"
+            />
+            <span>Lihat yang lunas</span>
+          </label>
         </div>
 
         <button
           type="button"
           onClick={() => setFormModal({ mode: "create" })}
-          className="inline-flex min-h-[40px] touch-manipulation items-center gap-1.5 rounded-2xl bg-monetra-cobalt px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-95 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+          className="inline-flex min-h-[40px] touch-manipulation items-center gap-1.5 rounded-full bg-[#0F0F12] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span>Catat</span>
         </button>
       </div>
-
-      <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-        <input
-          type="checkbox"
-          checked={showPaid}
-          onChange={(e) => setShowPaid(e.target.checked)}
-          className="h-4 w-4 rounded border-slate-300 text-monetra-cobalt focus:ring-monetra-cobalt dark:border-slate-600"
-        />
-        <span>Lihat yang lunas</span>
-      </label>
 
       {errorMsg && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -245,7 +245,7 @@ export function DebtsSubTab({
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           {data?.debts.map((debt) => {
             const isPayable = debt.direction === "payable";
             const pct =
@@ -333,7 +333,7 @@ export function DebtsSubTab({
                     type="button"
                     aria-label="Ubah catatan pinjaman"
                     onClick={() => setFormModal({ mode: "edit", debt })}
-                    className="flex h-9 w-9 shrink-0 touch-manipulation items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-monetra-lightMuted hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkMuted dark:hover:text-monetra-cobaltDarkText"
+                    className="flex h-9 w-9 shrink-0 touch-manipulation items-center justify-center rounded-xl text-[#52525B] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -341,7 +341,7 @@ export function DebtsSubTab({
 
                 {/* Progress Bar */}
                 <div className="mt-3">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-monetra-lightMuted dark:bg-monetra-darkMuted">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-monetra-lightMuted dark:bg-monetra-darkMuted">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
                         isPayable ? "bg-rose-500" : "bg-emerald-500"
@@ -349,12 +349,12 @@ export function DebtsSubTab({
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] font-medium tabular-nums text-slate-600 dark:text-slate-400">
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
                     <span>
                       Sudah dibayar {maskAmount(formatRupiah(debt.paidAmount))} /{" "}
                       {maskAmount(formatRupiah(debt.totalAmount))}
                     </span>
-                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                    <span className="font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
                       {pct}%
                     </span>
                   </div>
@@ -362,12 +362,12 @@ export function DebtsSubTab({
 
                 <div className="mt-3 flex items-center justify-between gap-2 border-t border-monetra-lightBorder pt-3 dark:border-monetra-darkBorder">
                   <div>
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] font-semibold text-[#63636E] dark:text-[#8A8A94]">
                       Sisa
                     </div>
                     <div
                       data-testid={`debt-remaining-${debt.id}`}
-                      className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-slate-50"
+                      className="text-sm font-extrabold tabular-nums text-[#0F0F12] dark:text-[#FAFAFA]"
                     >
                       {maskAmount(formatRupiah(debt.remainingAmount))}
                     </div>
@@ -379,7 +379,7 @@ export function DebtsSubTab({
                         <button
                           type="button"
                           onClick={() => setRemindingDebt(debt)}
-                          className="inline-flex min-h-[40px] touch-manipulation items-center gap-1 rounded-2xl border border-monetra-cobalt/35 bg-monetra-cobaltSoft px-3 py-2 text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 active:scale-95 dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
+                          className="inline-flex min-h-[40px] touch-manipulation items-center gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-black/10 active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:hover:bg-white/10"
                         >
                           <ReceiptText className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Tagih WA</span>
@@ -388,10 +388,10 @@ export function DebtsSubTab({
                       <button
                         type="button"
                         onClick={() => setPayingDebt(debt)}
-                        className={`min-h-[40px] touch-manipulation rounded-2xl px-3.5 py-2 text-xs font-bold text-white transition-colors active:scale-95 ${
+                        className={`min-h-[40px] touch-manipulation rounded-full px-4 py-2 text-xs font-bold transition-colors active:scale-95 ${
                           isPayable
-                            ? "bg-rose-600 hover:bg-rose-700"
-                            : "bg-monetra-cobalt hover:bg-monetra-cobaltStrong dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                            ? "bg-rose-600 text-white hover:bg-rose-700"
+                            : "bg-[#0F0F12] text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                         }`}
                       >
                         {isPayable ? "Bayar / Cicil" : "Terima Bayaran"}
@@ -632,7 +632,7 @@ function DebtFormSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
@@ -681,8 +681,8 @@ function DebtFormSheet({
                   onClick={() => handleDirectionChange(opt.id)}
                   className={`min-h-[40px] rounded-xl px-2.5 py-2 text-[11px] font-bold leading-snug transition-colors ${
                     direction === opt.id
-                      ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
-                      : "text-slate-600 dark:text-slate-300"
+                      ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                      : "text-[#52525B] dark:text-[#A1A1AA]"
                   }`}
                 >
                   {opt.label}
@@ -705,7 +705,7 @@ function DebtFormSheet({
                 setCounterpartyName(e.target.value);
               }}
               placeholder="Contoh: Wisnu"
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:placeholder:text-[#8A8A94] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
             />
           </div>
 
@@ -725,7 +725,7 @@ function DebtFormSheet({
                   rotateCreateKey();
                   setAmountStr(e.target.value);
                 }}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
               />
             </div>
 
@@ -741,7 +741,7 @@ function DebtFormSheet({
                   rotateCreateKey();
                   setDueDate(e.target.value);
                 }}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm tabular-nums text-slate-900 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm tabular-nums text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
               />
             </div>
           </div>
@@ -760,7 +760,7 @@ function DebtFormSheet({
                 setNote(e.target.value);
               }}
               placeholder="Contoh: Talangan makan malam"
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:placeholder:text-[#8A8A94] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
             />
           </div>
 
@@ -781,7 +781,7 @@ function DebtFormSheet({
                     setAffectsWallet(e.target.checked);
                     if (!e.target.checked) setSourceWalletId("");
                   }}
-                  className="h-4 w-4 rounded border-slate-300 text-monetra-cobalt focus:ring-monetra-cobalt"
+                  className="h-4 w-4 rounded border-black/25 accent-[#0F0F12] dark:border-white/25 dark:accent-[#FAFAFA]"
                 />
               </label>
 
@@ -807,18 +807,18 @@ function DebtFormSheet({
                         }}
                         className={`min-h-[48px] touch-manipulation rounded-2xl border px-3 py-2 text-left transition-colors ${
                           isSelected
-                            ? "border-monetra-cobalt bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:border-monetra-cobaltDark dark:bg-blue-950/60 dark:text-blue-100"
-                            : "border-monetra-lightBorder bg-monetra-lightCard text-slate-800 hover:border-slate-300 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200"
+                            ? "border-[#0F0F12] bg-[#0F0F12] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                            : "border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] hover:border-black/25 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA]"
                         }`}
                       >
                         <div className="truncate text-xs font-bold">{w.name}</div>
                         <div
                           className={`mt-0.5 text-[11px] font-semibold tabular-nums ${
                             w.balance < 0
-                              ? "text-rose-600 dark:text-rose-400"
+                              ? "text-rose-500"
                               : isSelected
-                                ? "text-monetra-cobaltStrong dark:text-blue-200"
-                                : "text-slate-500 dark:text-slate-400"
+                                ? "text-white/80 dark:text-[#09090B]/75"
+                                : "text-[#63636E] dark:text-[#8A8A94]"
                           }`}
                         >
                           {formatRupiah(w.balance)}
@@ -886,7 +886,7 @@ function DebtFormSheet({
                   isSubmitting ||
                   (mode === "create" && affectsWallet && !sourceWalletId)
                 }
-                className="flex min-h-[48px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-3 text-sm font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                className="flex min-h-[48px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
               >
                 {isSubmitting && (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1036,7 +1036,7 @@ function DebtPaymentSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
@@ -1103,7 +1103,7 @@ function DebtPaymentSheet({
                     rotatePaymentKey();
                     setAmountStr(String(debt.remainingAmount));
                   }}
-                  className="min-h-[30px] rounded-full bg-monetra-cobaltSoft px-2.5 py-1 text-[11px] font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
+                  className="min-h-[30px] rounded-full bg-[#0F0F12] px-2.5 py-1 text-[11px] font-bold text-white transition-colors hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                 >
                   Lunas (100%)
                 </button>
@@ -1121,7 +1121,7 @@ function DebtPaymentSheet({
                 rotatePaymentKey();
                 setAmountStr(e.target.value);
               }}
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
             />
           </div>
 
@@ -1146,18 +1146,18 @@ function DebtPaymentSheet({
                     }}
                     className={`min-h-[50px] touch-manipulation rounded-2xl border px-3 py-2 text-left transition-colors ${
                       isSelected
-                        ? "border-monetra-cobalt bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:border-monetra-cobaltDark dark:bg-blue-950/60 dark:text-blue-100"
-                        : "border-monetra-lightBorder bg-monetra-lightMuted text-slate-800 hover:bg-slate-200/50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-800"
+                        ? "border-[#0F0F12] bg-[#0F0F12] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                        : "border-monetra-lightBorder bg-monetra-lightMuted text-[#0F0F12] hover:bg-black/5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:hover:bg-white/10"
                     }`}
                   >
                     <div className="truncate text-xs font-bold">{w.name}</div>
                     <div
                       className={`mt-0.5 text-[11px] font-semibold tabular-nums ${
                         w.balance < 0
-                          ? "text-rose-600 dark:text-rose-400"
+                          ? "text-rose-500"
                           : isSelected
-                            ? "text-monetra-cobaltStrong dark:text-blue-200"
-                            : "text-slate-500 dark:text-slate-400"
+                            ? "text-white/80 dark:text-[#09090B]/75"
+                            : "text-[#63636E] dark:text-[#8A8A94]"
                       }`}
                     >
                       {formatRupiah(w.balance)}
@@ -1182,14 +1182,14 @@ function DebtPaymentSheet({
                 setNote(e.target.value);
               }}
               placeholder="Contoh: Cicilan pertama"
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:placeholder:text-[#8A8A94] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
             />
           </div>
 
           <button
             type="submit"
             disabled={isSubmitting || !selectedWallet}
-            className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-3 text-sm font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+            className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
           >
             {isSubmitting && (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

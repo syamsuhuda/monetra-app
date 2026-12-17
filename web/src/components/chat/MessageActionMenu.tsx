@@ -138,7 +138,7 @@ export function MessageActionMenu({
           handleCloseFromUi();
         }
       }}
-      className="animate-menu-fade-in fixed inset-0 z-50 bg-slate-950/55"
+      className="animate-menu-fade-in fixed inset-0 z-50 bg-black/55"
     >
       <div
         style={{
@@ -150,16 +150,16 @@ export function MessageActionMenu({
       >
         {/* Selected Message Mini Preview + WIB Timestamp */}
         <div className="border-b border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
-          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
             <span>{isUser ? "Anda" : "Monetra"}</span>
             {timestampLabel && (
-              <span className="truncate font-medium tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="truncate font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
                 {timestampLabel}
               </span>
             )}
           </div>
           {previewText && (
-            <p className="mt-0.5 line-clamp-1 text-xs text-slate-600 dark:text-slate-300">
+            <p className="mt-0.5 line-clamp-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
               {previewText}
             </p>
           )}
@@ -171,10 +171,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onReply(message)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-slate-800 transition-colors hover:bg-monetra-lightMuted active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
             >
               <Reply
-                className="h-4 w-4 shrink-0 text-monetra-cobalt dark:text-monetra-cobaltDarkText"
+                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
                 aria-hidden="true"
               />
               <span>Balas</span>
@@ -185,10 +185,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onCopy(message)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-slate-800 transition-colors hover:bg-monetra-lightMuted active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
             >
               <Copy
-                className="h-4 w-4 shrink-0 text-monetra-cobalt dark:text-monetra-cobaltDarkText"
+                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
                 aria-hidden="true"
               />
               <span>Salin</span>
@@ -199,10 +199,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onViewImage(activeImageUrl)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-slate-800 transition-colors hover:bg-monetra-lightMuted active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
             >
               <Image
-                className="h-4 w-4 shrink-0 text-monetra-cobalt dark:text-monetra-cobaltDarkText"
+                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
                 aria-hidden="true"
               />
               <span>Lihat Gambar</span>
@@ -213,10 +213,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onShareSplitBill(message.splitBillPayload!)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-slate-800 transition-colors hover:bg-monetra-lightMuted active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
             >
               <ReceiptText
-                className="h-4 w-4 shrink-0 text-monetra-cobalt dark:text-monetra-cobaltDarkText"
+                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
                 aria-hidden="true"
               />
               <span>Bagikan Tagihan WA</span>

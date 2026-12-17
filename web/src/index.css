@@ -8,39 +8,43 @@
   --app-vh: 100vh;
   --app-vh: 100dvh;
 
-  /* Neo-Bank Bento Design Tokens (Light Mode) */
-  --monetra-canvas: #f2f4f7;
+  /* Monochrome Neo-Bank Design Tokens (Light Mode) */
+  --monetra-canvas: #f5f5f7;
   --monetra-surface: #ffffff;
-  --monetra-surface-muted: #f6f8fb;
-  --monetra-border: #e4e7ec;
-  --monetra-border-strong: #d0d5dd;
-  --monetra-ink: #0f172a;
-  --monetra-ink-secondary: #475467;
-  --monetra-ink-muted: #526071;
-  --monetra-accent: #2563eb;
-  --monetra-accent-strong: #1d4ed8;
-  --monetra-accent-soft: #eff6ff;
-  --monetra-focus: #2563eb;
-  --monetra-dock-bg: rgba(255, 255, 255, 0.88);
-  --monetra-dock-border: rgba(208, 213, 221, 0.85);
+  --monetra-surface-muted: #efeff2;
+  --monetra-border: rgba(0, 0, 0, 0.08);
+  --monetra-border-strong: rgba(0, 0, 0, 0.16);
+  --monetra-ink: #0f0f12;
+  --monetra-ink-secondary: #52525b;
+  --monetra-ink-muted: #63636e;
+  --monetra-accent: #0f0f12;
+  --monetra-on-accent: #ffffff;
+  --monetra-accent-hover: #27272a;
+  --monetra-focus: #0f0f12;
+  --monetra-dock-bg: rgba(255, 255, 255, 0.86);
+  --monetra-dock-border: rgba(0, 0, 0, 0.1);
+  --monetra-scrollbar-thumb: rgba(15, 15, 18, 0.18);
+  --monetra-scrollbar-thumb-hover: rgba(15, 15, 18, 0.32);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --monetra-canvas: #0b0e14;
-    --monetra-surface: #141923;
-    --monetra-surface-muted: #1b2230;
-    --monetra-border: #232b3b;
-    --monetra-border-strong: #323d52;
-    --monetra-ink: #f8fafc;
-    --monetra-ink-secondary: #a1aec2;
-    --monetra-ink-muted: #8b98ae;
-    --monetra-accent: #3b82f6;
-    --monetra-accent-strong: #60a5fa;
-    --monetra-accent-soft: rgba(59, 130, 246, 0.16);
-    --monetra-focus: #60a5fa;
-    --monetra-dock-bg: rgba(20, 25, 35, 0.88);
-    --monetra-dock-border: rgba(50, 61, 82, 0.9);
+    --monetra-canvas: #09090b;
+    --monetra-surface: #131316;
+    --monetra-surface-muted: #1b1b1f;
+    --monetra-border: rgba(255, 255, 255, 0.08);
+    --monetra-border-strong: rgba(255, 255, 255, 0.16);
+    --monetra-ink: #fafafa;
+    --monetra-ink-secondary: #a1a1aa;
+    --monetra-ink-muted: #8a8a94;
+    --monetra-accent: #fafafa;
+    --monetra-on-accent: #09090b;
+    --monetra-accent-hover: #e4e4e7;
+    --monetra-focus: #fafafa;
+    --monetra-dock-bg: rgba(19, 19, 22, 0.86);
+    --monetra-dock-border: rgba(255, 255, 255, 0.12);
+    --monetra-scrollbar-thumb: rgba(250, 250, 250, 0.16);
+    --monetra-scrollbar-thumb-hover: rgba(250, 250, 250, 0.3);
   }
 }
 
@@ -56,6 +60,29 @@
     font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system,
       BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--monetra-scrollbar-thumb) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--monetra-scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--monetra-scrollbar-thumb-hover);
   }
 
   button:not(:disabled),

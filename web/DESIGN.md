@@ -1,96 +1,97 @@
-# Monetra Web PWA Design System (Neo-Bank Bento)
+# Monetra Web PWA Design System (Monochrome Neo-Bank)
 
-Acuan visual tunggal untuk redesign Web PWA `monetra-app` di Tahap 1 (Fondasi, App Shell, Auth/PIN, Dashboard), Tahap 2 (Chat & Riwayat), dan Tahap 3 (Sheets & Modals).
+Acuan arsitektur UI/UX tunggal untuk rombakan total Web PWA `monetra-app`:
+- **Tahap 1:** Fondasi Monochrome Neo-Bank, App Shell Responsif (Desktop Sidebar + Kanvas Lebar vs Mobile Floating Pill Dock), Layar Auth/PIN, dan Struktur Open-Canvas Dashboard.
+- **Tahap 2:** Editorial AI Stream untuk Chat & Compact Ledger Statement (tabel desktop + daftar ringkas mobile) untuk Riwayat.
+- **Tahap 3:** Sheets & Modals operasional monokrom minimalis.
+
+---
 
 ## 1. Identitas & Arah Visual
 
-- **Karakter:** Neo-Bank Bento mobile-first yang tenang, presisi, dan padat informasi tanpa terasa penuh.
-- **Prinsip Permukaan:** Kanvas netral lembut membingkai kartu Bento berpermukaan solid dengan radius besar (`20px` sampai `24px`) dan garis tepi tipis (*hairline border*), menggantikan gaya blok Emerald lama.
-- **Fokus Hierarki:** Satu kartu utama gelap (*Midnight Obsidian*) memusatkan perhatian pada total saldo dan kekayaan bersih. Seluruh kartu pendukung duduk datar di atas kanvas dengan pembeda permukaan dan tipografi, bukan bayangan tebal.
-- **Dials:** `ENERGY 2` (tegas tapi tenang), `RHYTHM 3` (komposisi bervariasi: Hero gelap, strip dompet horizontal, bento 2-kolom, kartu penuh interaktif, grafik), `MOTION 2` (transisi singkat `150ms-200ms`, berhenti total pada `prefers-reduced-motion: reduce`).
+- **Karakter:** Monochrome Neo-Bank ala Revolut / Apple Wallet / Mercury — tenang, tajam, presisi tinggi, bebas dekorasi warna berlebih.
+- **Anti Kotak-di-Dalam-Kotak:** Angka utama saldo berdiri langsung di atas kanvas terbuka (*Open Canvas Hero*), diikuti strip metadata 1 baris dan 4 aksi cepat sejajar. Kartu hanya digunakan untuk mengelompokkan entitas terpisah (dompet, analitik, grafik, budget) dengan *hairline border* tipis.
+- **Arsitektur Adaptif Penuh (Bukan Kotak HP di Desktop):**
+  - **Desktop (`lg` / `>= 1024px`):** Layout 2 kolom penuh layar (`100dvh`, `overflow-hidden`) berisi **Left Sidebar Minimalis (`w-64`)** di kiri dan **Main Workspace** lebar (`max-w-6xl` untuk Dashboard & Riwayat; `max-w-3xl` untuk Chat) di kanan, tanpa Floating Bottom Dock.
+  - **Mobile (`< 1024px`):** Mobile-first penuh layar dengan **Floating Pill Bottom Dock** monokrom ramping untuk 3 tab (`Chat`, `Dashboard`, `Riwayat`) yang otomatis bersembunyi saat keyboard Chat terbuka.
+- **Dials:** `ENERGY 1-2` (monokrom tenang & tegas), `RHYTHM 3` (open-canvas hero, strip 4 aksi cepat, wallet deck/grid, 12-kolom Bento desktop, grafik berdampingan), `MOTION 2` (transisi `150ms-200ms`, berhenti penuh pada `prefers-reduced-motion: reduce`).
+
+---
 
 ## 2. Palet Warna (Terverifikasi WCAG AA)
 
-Semua rasio kontras di bawah telah diverifikasi menggunakan rumus WCAG 2.x (`contrast-check.py`): normal text >= 4.5:1, large text >= 3.0:1.
+Semua pasangan warna telah diverifikasi melalui `contrast-check.py` (normal text `>= 4.5:1`, large text `>= 3.0:1`).
 
 ### Light Mode
-| Token | Hex | Peran | Rasio Kontras |
+| Token | Nilai | Peran | Rasio Kontras |
 | :--- | :--- | :--- | :--- |
-| `--monetra-canvas` | `#F2F4F7` | Latar kanvas utama | Dasar |
-| `--monetra-surface` | `#FFFFFF` | Permukaan kartu Bento | Dasar kartu |
-| `--monetra-surface-muted` | `#F6F8FB` | Sumur dalam (*inner well*) & kontrol pasif | Dasar sumur |
-| `--monetra-border` | `#E4E7EC` | Hairline border kartu & pemisah | Halus |
-| `--monetra-border-strong` | `#D0D5DD` | Border input & tombol sekunder | >= 3:1 kontrol |
-| `--monetra-ink` | `#0F172A` | Teks utama & nominal Rupiah | 17.85:1 di `#FFFFFF` |
-| `--monetra-ink-secondary` | `#475467` | Label & keterangan penting | 7.69:1 di `#FFFFFF` |
-| `--monetra-ink-muted` | `#526071` | Metadata & sublabel di kanvas | 5.83:1 di `#F2F4F7` |
-| `--monetra-accent` | `#2563EB` | Electric Cobalt (CTA primer, tab aktif, focus ring) | 5.17:1 teks putih |
-| `--monetra-accent-strong` | `#1D4ED8` | Hover CTA & teks aksen di permukaan terang | 6.70:1 di `#FFFFFF` |
-| `--monetra-accent-soft` | `#EFF6FF` | Latar pill aktif & tombol aksen sekunder | 6.16:1 dengan `#1D4ED8` |
-| `--monetra-hero-bg` | `#0F172A` | Hero Bento Card (Midnight Obsidian) | 17.06:1 teks `#F8FAFC` |
+| `--monetra-canvas` | `#F5F5F7` | Kanvas utama (abu kertas bersih) | Dasar |
+| `--monetra-surface` | `#FFFFFF` | Permukaan kartu & sidebar | Dasar kartu |
+| `--monetra-surface-muted` | `#EFEFF2` | Kontrol pasif, pill tray, & inner well | Dasar kontrol |
+| `--monetra-border` | `rgba(0, 0, 0, 0.08)` | Hairline border kartu & divider | Halus |
+| `--monetra-border-strong` | `rgba(0, 0, 0, 0.16)` | Border input & tombol sekunder | >= 3:1 kontrol |
+| `--monetra-ink` | `#0F0F12` | Teks utama & nominal Rupiah | `19.14:1` di `#FFFFFF` / `17.58:1` di `#F5F5F7` |
+| `--monetra-ink-secondary` | `#52525B` | Label & keterangan penting | `7.73:1` di `#FFFFFF` / `7.10:1` di `#F5F5F7` |
+| `--monetra-ink-muted` | `#63636E` | Metadata & sublabel di kanvas | `5.45:1` di `#F5F5F7` |
+| `--monetra-accent` | `#0F0F12` | CTA primer & tab aktif (Obsidian) | `19.14:1` dengan `#FFFFFF` |
+| `--monetra-on-accent` | `#FFFFFF` | Teks/ikon di atas CTA primer | `19.14:1` |
 
 ### Dark Mode
-| Token | Hex | Peran | Rasio Kontras |
+| Token | Nilai | Peran | Rasio Kontras |
 | :--- | :--- | :--- | :--- |
-| `--monetra-canvas` | `#0B0E14` | Latar kanvas gelap (OLED-friendly charcoal) | Dasar |
-| `--monetra-surface` | `#141923` | Permukaan kartu Bento gelap | Dasar kartu |
-| `--monetra-surface-muted` | `#1B2230` | Sumur dalam & kontrol pasif | Dasar sumur |
-| `--monetra-border` | `#232B3B` | Hairline border kartu gelap | Halus |
-| `--monetra-border-strong` | `#323D52` | Border input & kontrol sekunder | >= 3:1 kontrol |
-| `--monetra-ink` | `#F8FAFC` | Teks utama & nominal Rupiah | 16.82:1 di `#141923` |
-| `--monetra-ink-secondary` | `#A1AEC2` | Label & keterangan penting | 7.84:1 di `#141923` |
-| `--monetra-ink-muted` | `#8B98AE` | Metadata & sublabel | 6.04:1 di `#141923` |
-| `--monetra-accent` | `#3B82F6` | Electric Cobalt CTA gelap | Fokus & aksi utama |
-| `--monetra-accent-text` | `#60A5FA` | Teks/ikon aksen di kartu gelap | 6.92:1 di `#141923` |
-| `--monetra-accent-soft` | `#172554` / `rgba(59,130,246,0.16)` | Latar pill aktif gelap | 8.11:1 dengan `#93C5FD` |
-| `--monetra-hero-bg` | `#161E2E` | Hero Bento Card gelap dengan border `#2A354D` | 15.2:1 teks `#F8FAFC` |
+| `--monetra-canvas` | `#09090B` | Kanvas utama (Obsidian bersih) | Dasar |
+| `--monetra-surface` | `#131316` | Permukaan kartu & sidebar arang | Dasar kartu |
+| `--monetra-surface-muted` | `#1B1B1F` | Kontrol pasif, hover surface, & inner well | Dasar kontrol |
+| `--monetra-border` | `rgba(255, 255, 255, 0.08)` | Hairline border kartu & divider | Halus |
+| `--monetra-border-strong` | `rgba(255, 255, 255, 0.16)` | Border input & kontrol sekunder | >= 3:1 kontrol |
+| `--monetra-ink` | `#FAFAFA` | Teks utama & nominal Rupiah | `19.06:1` di `#09090B` / `17.77:1` di `#131316` |
+| `--monetra-ink-secondary` | `#A1A1AA` | Label & keterangan penting | `7.24:1` di `#131316` |
+| `--monetra-ink-muted` | `#8A8A94` | Metadata & sublabel | `5.43:1` di `#131316` |
+| `--monetra-accent` | `#FAFAFA` | CTA primer & tab aktif (Putih solid) | `19.06:1` dengan `#09090B` |
+| `--monetra-on-accent` | `#09090B` | Teks/ikon di atas CTA primer | `19.06:1` |
 
 ### Warna Semantik Finansial (Hemat & Bermakna)
-Dipakai hanya untuk menandai kondisi finansial aktual, bukan dekorasi:
-- **Positif / Pemasukan / Aman:** Light `#047857` pada `#ECFDF5` (5.21:1) | Dark `#34D399` pada `rgba(16,185,129,0.14)`
-- **Peringatan / Mendekati Batas:** Light `#92400E` pada `#FFFBEB` (6.84:1) | Dark `#FBBF24` pada `rgba(245,158,11,0.14)`
-- **Negatif / Pengeluaran / Terlambat:** Light `#BE123C` pada `#FFF1F2` (5.72:1) | Dark `#FB7185` pada `rgba(244,63,94,0.14)`
+Dipakai hanya untuk kondisi finansial nyata, tidak pernah sebagai dekorasi merek:
+- **Pemasukan / Surplus / Aman:** Light `#047857` (`5.48:1` di `#FFFFFF`) | Dark `#34D399` (`9.65:1` di `#131316`)
+- **Peringatan / Mendekati Batas / Jatuh Tempo:** Light `#92400E` di `#FFFBEB` (`6.84:1`) | Dark `#FBBF24` (`11.11:1` di `#131316`)
+- **Pengeluaran / Defisit / Terlambat / Destruktif:** Light `#BE123C` (`6.29:1` di `#FFFFFF`) | Dark `#FB7185` (`6.89:1` di `#131316`)
 
 ### Palet Grafik Recharts
-- **Cashflow Bar Chart:** Pemasukan `#10B981` (emerald semantik), Pengeluaran `#F43F5E` (rose semantik), Grid `#94A3B8` opacity `0.20`, Axis text `#64748B` (light) / `#94A3B8` (dark).
-- **Breakdown Donut Chart:** 1) `#2563EB` (Cobalt), 2) `#10B981` (Emerald), 3) `#F59E0B` (Amber), 4) `#6366F1` (Indigo), 5) `#F43F5E` (Rose), Lainnya `#64748B` (Slate).
+- **Cashflow Bar Chart:** Pemasukan `#10B981`, Pengeluaran `#F43F5E`, Grid `rgba(113,113,122,0.18)`, Axis `#71717A`.
+- **Breakdown Donut Chart:** 1) `#71717A` (Graphite Zinc), 2) `#10B981` (Calm Emerald), 3) `#F59E0B` (Warm Amber), 4) `#F43F5E` (Muted Rose), 5) `#8B5CF6` (Soft Violet), Lainnya `#A1A1AA` (Mist Zinc).
 
-## 3. Tipografi & Angka Finansial
+---
 
-- **Font:** `Plus Jakarta Sans` (sudah diizinkan CSP `fonts.googleapis.com` dan `fonts.gstatic.com`, tanpa CDN tambahan).
-- **Angka Wajib `tabular-nums`:** Semua nilai Rupiah, persentase, countdown, dan angka keypad memakai `.tabular-nums` (`font-variant-numeric: tabular-nums`) agar kolom nominal sejajar stabil.
-- **Skala Tipografi Mobile:**
-  - Hero Saldo: `text-[30px]` / `leading-tight` / `font-extrabold` / `tracking-[-0.03em]`
+## 3. Tipografi, Scrollbar & Aksesibilitas
+
+- **Font:** `Plus Jakarta Sans` (patuh penuh pada CSP `web/public/_headers`).
+- **Angka Wajib `tabular-nums`:** Seluruh nominal Rupiah, persentase, sisa hari, timer, dan tombol keypad memakai `.tabular-nums`.
+- **Skala Tipografi:**
+  - Open Canvas Hero Balance: `text-4xl sm:text-[42px]` / `font-extrabold` / `tracking-[-0.035em]` / `leading-none`
   - Nilai Metrik Bento: `text-xl` sampai `text-2xl` / `font-extrabold` / `tracking-tight`
-  - Judul Halaman: `text-lg` / `font-extrabold` / `tracking-tight`
+  - Judul Halaman: `text-xl sm:text-2xl` / `font-extrabold` / `tracking-tight`
   - Judul Kartu: `text-sm` / `font-bold`
-  - Label Ringkas: `text-xs` (`12px`) / `font-semibold` (hindari teks body di bawah `11px` untuk keterbacaan mobile).
+  - Label Ringkas: `text-xs` (`12px`) / `font-semibold`
+- **Scrollbar Rapi:** Scrollbar vertikal memakai thumb `6px` semi-transparan halus (`scrollbar-width: thin` + `::-webkit-scrollbar`) menggantikan scrollbar tebal bawaan Windows; deretan kartu horizontal mobile memakai `.no-scrollbar`.
+- **Tap Target & Glassmorphism Cap:** Tombol primer minimal `44x44px`. Maksimal 1 elemen memakai `backdrop-blur-xl` (Floating Pill Dock mobile).
+- **Hierarki Z-Index:** Floating Pill Dock (mobile) `z-30`, Primary Sheets/Dialogs `z-50`, Nested Overlays `z-[60]`, `AppUpdateModal` tetap `z-[70]`.
+- **Copywriting UI:** Bahasa Indonesia sehari-hari yang lugas, tanpa em dash, dan tanpa jargon internal (`ledger`, `RPC`, `idempotency`, `hybrid_budget`, `baselineSource`).
 
-## 4. Radius, Elevation & Dose Caps
+---
 
-- **Radius Terukur:**
-  - Kartu Bento utama & Sheet: `rounded-3xl` (`24px`)
-  - Sub-kartu / inner well / tombol primer: `rounded-2xl` (`16px`)
-  - Kontrol kompak / input inline: `rounded-xl` (`12px`)
-  - Pill murni (Floating Bottom Dock, Period Pill, status tag): `rounded-full`
-- **Glassmorphism Cap:** Maksimal 1 elemen aktif memakai `backdrop-blur-xl`, yaitu **Floating Pill Bottom Dock**. Semua kartu Bento tetap solid agar kontras angka maksimal.
-- **Shadow Cap:** Kartu Bento memakai `border` halus tanpa bayangan berat. Bayangan elevation hanya dipakai pada elemen melayang: Floating Pill Dock, FAB Catat, Tooltip grafik, dan Modal/Sheet.
-- **Tap Target & Safe Area:** Tombol interaktif utama minimal `44x44px`. Area konten scroll di Dashboard/Riwayat menyisakan `pb-32` agar kartu terbawah tidak tertutup Floating Pill Dock.
+## 4. Cetak Biru Tahap 2 & Tahap 3
 
-## 5. Keputusan Desain (Alasan 1-Baris)
+### Tahap 2 — Chat (*Editorial AI Stream*) & Riwayat (*Compact Ledger Statement*)
+1. **Chat (`ChatTab`, `ChatHeader`, `ChatComposer`, `SwipeableMessageRow`):**
+   - **Editorial AI Stream (Tanpa Gelembung Kotak Berat):** Pesan balasan Monetra tampil bersih menyatu di kanvas (`max-w-3xl mx-auto` di desktop) dengan penanda avatar monokrom mungil dan tipografi lega; pesan pengguna tampil sebagai pill monokrom tegas rata kanan (`bg-[#0F0F12] text-white` light / `bg-[#FAFAFA] text-[#09090B]` dark).
+   - **Composer:** Input bar ramping di bagian bawah kolom `max-w-3xl` dengan tombol kirim monokrom solid; di mobile tetap otomatis menyembunyikan Floating Pill Dock saat keyboard terbuka.
+   - **Header Chat:** Di desktop minimal/terpadu dengan workspace (pengaturan sudah di Left Sidebar); di mobile tetap ringkas dengan tombol aksi sekunder.
+2. **Riwayat (`HistoryTab`, `RecurringBillsSubTab`, `DebtsSubTab`, `QuickAddSheet`):**
+   - **Header 1-Baris:** Judul, sub-tab pill monokrom (`Transaksi`, `Tagihan`, `Pinjaman`), pemilih periode, dan tombol `+ Catat` terintegrasi di header (menghapus FAB melayang).
+   - **Desktop (`lg:`):** *Compact Ledger Statement* berbentuk tabel lebar (`max-w-6xl mx-auto`) dengan kolom sejajar (Tanggal, Deskripsi & Kategori, Dompet, Nominal `tabular-nums`, Aksi) dan pemisah *hairline*.
+   - **Mobile (`< lg`):** Daftar transaksi padat per tanggal dengan baris bersih tanpa tumpukan border ganda.
 
-1. **Electric Cobalt menggantikan Emerald:** Memisahkan identitas merek dari warna hijau semantik pemasukan/surplus sehingga warna hijau hanya muncul saat ada makna positif.
-2. **Hero Bento Card gelap di atas kanvas terang:** Menciptakan jangkar visual instan ke saldo utama tanpa perlu blok warna mencolok atau gradient generik.
-3. **Floating Pill Bottom Dock:** Menghemat ruang tepi layar, menandai tab aktif dengan pill Cobalt tegas, dan tetap patuh pada perilaku auto-hide saat keyboard Chat terbuka.
-4. **Hairline border tanpa nested-shadow:** Menjaga kerapatan data finansial tetap tenang dan mudah dipindai di layar HP 360px sampai 480px.
-5. **Copywriting natural Indonesia:** Singkat, langsung ke inti tindakan, tanpa istilah teknis internal (`ledger`, `RPC`, `hybrid_budget`, `baselineSource`), dan tanpa em dash.
-
-## 6. Panduan Lanjutan Tahap 2 & Tahap 3
-
-### Tahap 2 (Chat & Riwayat)
-- **Chat (`ChatTab`, `ChatHeader`, `ChatComposer`):** Header solid bersih mengikuti `--monetra-surface` + border `--monetra-border`; gelembung pesan user memakai Cobalt (`#2563EB` light / `#1D4ED8` dark) dengan teks putih, gelembung bot memakai `--monetra-surface` + hairline border; komposer berbentuk pill di atas Floating Dock (saat keyboard tertutup) atau menempel rapi di atas keyboard (saat dock tersembunyi).
-- **Riwayat (`HistoryTab`, `RecurringBillsSubTab`, `DebtsSubTab`):** Segmented control sub-tab (`Transaksi`, `Tagihan`, `Pinjaman`) memakai style pill tray yang sama dengan toggle grafik Dashboard (`bg-monetra-surfaceMuted` + pill aktif solid); daftar item dikelompokkan dalam kartu Bento `rounded-3xl` per tanggal/grup dengan `pb-32` agar aman dari Floating Dock.
-
-### Tahap 3 (Sheets & Modals)
-- **Bottom Sheets (`QuickAddSheet`, `SettingsSheet`, `WalletManagerSheet`, `AuditReconcileSheet`, `BackupRestoreSheet`, `ExportCsvSheet`, `SplitBillShareSheet`):** Container `rounded-t-3xl sm:rounded-3xl`, permukaan `--monetra-surface`, border `--monetra-border`, handle bar atas opsional, tombol tutup `44x44px`, Escape-to-close konsisten, dan CTA utama memakai Electric Cobalt (`bg-monetra-cobalt`).
-- **Z-Index Contract:** Floating Dock `z-30`, FAB `z-20`, Sticky Banner dalam flow layout, Sheets/Dialogs `z-50`, `AppUpdateModal` tetap `z-[70]` (tidak boleh tertimpa elemen lain).
+### Tahap 3 — Sheets & Modals Operasional Monokrom
+- **Komponen:** `SettingsSheet`, `BiometricSheet`, `ChangeEmailSheet`, `WalletManager`, `AuditReconcileSheet`, `BackupRestoreSheet`, `ExportCsvSheet`, `SplitBillShareSheet`, `AppUpdateModal`.
+- **Aturan Visual:** Seluruh CTA primer dan tab aktif beralih dari Electric Cobalt ke monokrom solid (`bg-[#0F0F12] text-white` light / `bg-[#FAFAFA] text-[#09090B]` dark); permukaan memakai `--monetra-surface` & `--monetra-surface-muted` dengan *hairline border*; warna Emerald/Amber/Rose hanya untuk status semantik.
+- **Z-Index & Guards:** Pertahankan 100% seluruh guard konkurensi, E2EE backup, Escape-to-close, dan `AppUpdateModal` di `z-[70]`.

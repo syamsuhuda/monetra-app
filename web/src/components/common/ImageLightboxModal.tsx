@@ -80,7 +80,7 @@ export function ImageLightboxModal({
       role="dialog"
       aria-modal="true"
       aria-label="Pratinjau foto ukuran penuh"
-      className="fixed inset-0 z-50 flex flex-col bg-slate-950/95"
+      className="fixed inset-0 z-50 flex flex-col bg-[#09090B]/95"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           handleCloseFromUi();

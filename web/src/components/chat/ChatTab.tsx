@@ -634,12 +634,12 @@ export function ChatTab({
 
       {/* Notification Info Banner */}
       {notifInfoBanner && (
-        <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-monetra-cobalt/30 bg-monetra-cobaltSoft px-3.5 py-2.5 text-xs font-semibold text-monetra-cobaltStrong dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200">
+        <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-2.5 text-xs font-semibold text-[#0F0F12] lg:mx-0 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA]">
           <span>{notifInfoBanner}</span>
           <button
             type="button"
             onClick={() => setNotifInfoBanner(null)}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-blue-200/50 dark:hover:bg-blue-900/50"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-monetra-lightMuted dark:hover:bg-monetra-darkMuted"
             aria-label="Tutup info notifikasi"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -651,7 +651,7 @@ export function ChatTab({
       {errorBanner && (
         <div
           role="alert"
-          className="animate-slide-up-fade mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-200"
+          className="animate-slide-up-fade mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 lg:mx-0 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-200"
         >
           <span className="whitespace-pre-line break-words">{errorBanner}</span>
           <button
@@ -704,7 +704,7 @@ export function ChatTab({
           ref={scrollContainerRef}
           onScroll={handleScroll}
           onClick={handleChatAreaClick}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3.5 py-4 sm:px-4"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 py-5 lg:px-0 lg:py-8"
         >
           {/* Daily Debt Reminder Card */}
           {reminders &&
@@ -747,36 +747,35 @@ export function ChatTab({
             )}
 
           {isLoadingHistory ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-400">
+            <div className="flex h-full flex-col items-center justify-center gap-2.5 text-sm font-medium text-[#52525B] dark:text-[#A1A1AA]">
               <Loader2
-                className="h-6 w-6 animate-spin text-monetra-cobalt dark:text-monetra-cobaltDarkText"
+                className="h-6 w-6 animate-spin text-[#0F0F12] dark:text-[#FAFAFA]"
                 aria-hidden="true"
               />
               <span>Memuat obrolan...</span>
             </div>
           ) : messages.length === 0 ? (
-            <div className="animate-view-enter mx-auto mt-6 max-w-[336px] rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 text-center dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-              <div className="mx-auto mb-3 flex w-fit">
-                <MonetraLogo size={48} />
+            <div className="animate-view-enter mx-auto mt-10 max-w-md px-2 text-center">
+              <div className="mx-auto mb-4 flex w-fit">
+                <MonetraLogo size={44} />
               </div>
-              <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+              <h2 className="text-lg font-extrabold tracking-tight text-[#0F0F12] dark:text-[#FAFAFA]">
                 Catat cepat lewat chat
               </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Ketik pengeluaran, pemasukan, kirim foto struk, atau pilih
-                pintasan di bawah.
+              <p className="mt-1.5 text-xs leading-relaxed text-[#63636E] dark:text-[#8A8A94]">
+                Ketik pengeluaran, pemasukan, kirim foto struk, atau pilih contoh di bawah.
               </p>
-              <div className="mt-4 flex flex-col gap-2">
+              <div className="mt-5 flex flex-col gap-2">
                 {EMPTY_EXAMPLES.map((example) => (
                   <button
                     key={example.text}
                     type="button"
                     disabled={isSending}
                     onClick={() => handleSendTextFromComposer(example.text)}
-                    className="flex min-h-[44px] touch-manipulation items-center justify-between rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 transition-colors duration-150 hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/50 dark:hover:text-blue-200"
+                    className="flex min-h-[46px] touch-manipulation items-center justify-between rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 py-2.5 text-left text-xs font-semibold text-[#0F0F12] transition-colors duration-150 hover:bg-monetra-lightMuted active:scale-[0.98] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
                   >
                     <span>&ldquo;{example.label}&rdquo;</span>
-                    <span className="text-[11px] font-bold text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText">
+                    <span className="text-[11px] font-bold text-[#52525B] dark:text-[#A1A1AA]">
                       Kirim
                     </span>
                   </button>
@@ -784,7 +783,7 @@ export function ChatTab({
               </div>
             </div>
           ) : (
-            <div className="space-y-3 pb-1">
+            <div className="pb-2">
               {messages.map((msg, index) => {
                 const prevMsg = index > 0 ? messages[index - 1] : null;
                 const nextMsg =
@@ -836,14 +835,17 @@ export function ChatTab({
                 );
               })}
 
-              {/* Typing Indicator */}
+              {/* Editorial Typing Indicator */}
               {isSending && (
-                <div className="animate-message-in flex w-full items-end gap-2">
-                  <MonetraAvatar size={28} className="mb-0.5" />
-                  <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-sm border border-monetra-lightBorder bg-monetra-lightCard px-4 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-                    <span className="typing-dot-1 h-2 w-2 rounded-full bg-monetra-cobalt dark:bg-monetra-cobaltDarkText" />
-                    <span className="typing-dot-2 h-2 w-2 rounded-full bg-monetra-cobalt dark:bg-monetra-cobaltDarkText" />
-                    <span className="typing-dot-3 h-2 w-2 rounded-full bg-monetra-cobalt dark:bg-monetra-cobaltDarkText" />
+                <div className="animate-message-in mt-5 flex w-full items-center gap-2.5 py-1">
+                  <MonetraAvatar size={18} />
+                  <span className="text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+                    Monetra
+                  </span>
+                  <div className="inline-flex items-center gap-1">
+                    <span className="typing-dot-1 h-1.5 w-1.5 rounded-full bg-[#0F0F12] dark:bg-[#FAFAFA]" />
+                    <span className="typing-dot-2 h-1.5 w-1.5 rounded-full bg-[#0F0F12] dark:bg-[#FAFAFA]" />
+                    <span className="typing-dot-3 h-1.5 w-1.5 rounded-full bg-[#0F0F12] dark:bg-[#FAFAFA]" />
                   </div>
                 </div>
               )}
@@ -874,7 +876,7 @@ export function ChatTab({
               type="button"
               onClick={() => scrollToBottom("smooth")}
               aria-label="Gulir ke pesan terbaru"
-              className="animate-slide-up-fade pointer-events-auto flex h-11 w-11 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 shadow-md transition-colors duration-150 hover:border-monetra-cobalt/40 hover:text-monetra-cobaltStrong active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:text-monetra-cobaltDarkText"
+              className="animate-slide-up-fade pointer-events-auto flex h-11 w-11 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] shadow-md transition-colors duration-150 hover:bg-monetra-lightMuted active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
             >
               <ArrowDown className="h-4 w-4" aria-hidden="true" />
             </button>

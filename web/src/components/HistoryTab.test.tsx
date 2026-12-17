@@ -135,6 +135,7 @@ describe("HistoryTab adjustment sign & filter", () => {
       </FinancialDataProvider>,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Cari catatan" }));
     const searchInput = await screen.findByPlaceholderText("Cari catatan...");
     fireEvent.change(searchInput, { target: { value: "servis motor" } });
 

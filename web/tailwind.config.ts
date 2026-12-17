@@ -19,26 +19,30 @@ export default {
       },
       colors: {
         monetra: {
-          // Neo-Bank Bento surfaces (also back-compatible with existing lightBg/darkBg classes)
-          lightBg: "#F2F4F7",
+          // Monochrome Neo-Bank surfaces (Light & Dark)
+          lightBg: "#F5F5F7",
           lightCard: "#FFFFFF",
-          lightMuted: "#F6F8FB",
-          lightBorder: "#E4E7EC",
-          darkBg: "#0B0E14",
-          darkCard: "#141923",
-          darkMuted: "#1B2230",
-          darkBorder: "#232B3B",
-          // Primary Brand Accent (Electric Cobalt)
-          cobalt: "#2563EB",
-          cobaltStrong: "#1D4ED8",
-          cobaltSoft: "#EFF6FF",
-          cobaltDark: "#3B82F6",
-          cobaltDarkText: "#60A5FA",
-          // Hero Obsidian Card surface
-          obsidian: "#0F172A",
-          obsidianDark: "#161E2E",
-          obsidianBorder: "#2A354D",
-          // Semantic finance colors (retained emerald tokens for Phase 2/3 components + positive meaning)
+          lightMuted: "#EFEFF2",
+          lightBorder: "rgba(0, 0, 0, 0.08)",
+          darkBg: "#09090B",
+          darkCard: "#131316",
+          darkMuted: "#1B1B1F",
+          darkBorder: "rgba(255, 255, 255, 0.08)",
+          // Monochrome primary accent tokens
+          ink: "#0F0F12",
+          inkHover: "#27272A",
+          darkInk: "#FAFAFA",
+          darkInkHover: "#E4E4E7",
+          // Legacy accent tokens mapped safely to high-contrast monochrome for Stage 2 & 3 components
+          cobalt: "#0F0F12",
+          cobaltStrong: "#18181B",
+          cobaltSoft: "#EFEFF2",
+          cobaltDark: "#27272A",
+          cobaltDarkText: "#E4E4E7",
+          obsidian: "#0F0F12",
+          obsidianDark: "#131316",
+          obsidianBorder: "rgba(255, 255, 255, 0.12)",
+          // Semantic finance colors
           emerald: "#10B981",
           emeraldDark: "#059669",
         },

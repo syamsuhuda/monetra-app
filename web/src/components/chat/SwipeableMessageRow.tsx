@@ -32,7 +32,6 @@ import {
   type BubbleRectSnapshot,
   canReplyToMessage,
   formatMessageTime,
-  getBubbleRadiusClass,
   getMessageActiveImageUrl,
 } from "./chatMessageUtils";
 
@@ -264,12 +263,13 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
   const progress = Math.min(1, dragOffset / SWIPE_TRIGGER_THRESHOLD_PX);
   const reachedThreshold = dragOffset >= SWIPE_TRIGGER_THRESHOLD_PX;
   const activeThumbSrc = msg.imageUrl || msg.imagePreviewUrl || null;
+  const timeLabel = formatMessageTime(msg.createdAt);
 
   return (
     <div
       className={`flex w-full flex-col ${
         isUser ? "items-end" : "items-start"
-      } ${!isFirstInGroup ? "!mt-1.5" : ""} ${
+      } ${isFirstInGroup ? "mt-5 first:mt-0" : "mt-2"} ${
         shouldAnimate ? "animate-message-in" : ""
       }`}
     >
@@ -297,11 +297,11 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
         style={{ WebkitTouchCallout: "none" }}
         className={`group relative w-full select-none rounded-2xl transition-all duration-200 md:select-text ${
           isMenuSelected
-            ? "relative z-20 bg-monetra-cobalt/10 ring-2 ring-monetra-cobalt/70 dark:bg-monetra-cobaltDark/15 dark:ring-monetra-cobaltDarkText/75"
+            ? "relative z-20 bg-black/[0.04] ring-2 ring-[#0F0F12]/40 dark:bg-white/[0.06] dark:ring-[#FAFAFA]/45"
             : isCopied
-              ? "scale-[0.985] bg-monetra-cobalt/12 ring-2 ring-monetra-cobalt/60 dark:bg-monetra-cobaltDark/15 dark:ring-monetra-cobaltDarkText/60"
+              ? "scale-[0.99] bg-black/[0.04] ring-2 ring-[#0F0F12]/35 dark:bg-white/[0.06] dark:ring-[#FAFAFA]/40"
               : isHighlighted
-                ? "bg-monetra-cobalt/12 ring-2 ring-monetra-cobalt/70 dark:bg-monetra-cobaltDark/15 dark:ring-monetra-cobaltDarkText/60"
+                ? "bg-black/[0.04] ring-2 ring-[#0F0F12]/40 dark:bg-white/[0.06] dark:ring-[#FAFAFA]/45"
                 : ""
         }`}
       >
@@ -315,8 +315,8 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
             }}
             className={`pointer-events-none absolute left-1 top-1/2 z-0 flex h-8 w-8 items-center justify-center rounded-full ${
               reachedThreshold
-                ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
-                : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
+                ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA]"
             }`}
           >
             <Reply className="h-4 w-4" />
@@ -327,11 +327,11 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
           style={{
             transform: dragOffset > 0 ? `translateX(${dragOffset}px)` : undefined,
           }}
-          className={`relative z-10 flex w-full items-end gap-2 ${
-            isUser ? "justify-end" : "justify-start"
+          className={`relative z-10 flex w-full ${
+            isUser ? "items-end justify-end gap-2" : "flex-col items-start"
           } ${isDragging ? "" : "transition-transform duration-200 ease-out"}`}
         >
-          {/* Desktop-only quick hover buttons (hidden completely on mobile/touch flow) */}
+          {/* Desktop-only quick hover buttons for user pill */}
           {isUser && (canCopy || canReply) && (
             <div className="mb-1 hidden shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 md:flex">
               {canCopy && (
@@ -340,7 +340,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   onClick={() => onCopyMessage(msg.id, msg.text)}
                   aria-label="Salin pesan"
                   title="Salin pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#8A8A94] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -351,7 +351,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   onClick={() => onTriggerReply(msg)}
                   aria-label="Balas pesan"
                   title="Balas pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#8A8A94] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
                 >
                   <Reply className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -359,98 +359,165 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
             </div>
           )}
 
-          {/* Official Monetra Avatar on bot messages (shown on last message of consecutive group; spacer keeps left edges flush) */}
-          {!isUser &&
-            (isLastInGroup ? (
-              <MonetraAvatar size={28} className="mb-0.5" />
-            ) : (
-              <span aria-hidden="true" className="w-7 shrink-0" />
-            ))}
-
-          <div
-            data-chat-bubble="true"
-            className={`w-fit min-w-[76px] px-3.5 py-2.5 ${
-              isUser
-                ? "max-w-[82%] sm:max-w-[72%] md:max-w-[560px]"
-                : "max-w-[calc(100%-3.25rem)] sm:max-w-[74%] md:max-w-[580px]"
-            } ${getBubbleRadiusClass(
-              isUser,
-              isFirstInGroup,
-              isLastInGroup,
-            )} ${
-              isUser
-                ? isFailed
+          {isUser ? (
+            /* Compact Neutral Pill for User Message */
+            <div
+              data-chat-bubble="true"
+              className={`w-fit max-w-[84%] min-w-[72px] rounded-[22px] rounded-br-md px-4 py-2.5 sm:max-w-[74%] md:max-w-[560px] ${
+                isFailed
                   ? "bg-rose-600 text-white dark:bg-rose-700"
-                  : "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
-                : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-900 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
-            }`}
-          >
-            {msg.replyTo && (
-              <button
-                type="button"
-                onClick={() => onJumpToMessage(msg.replyTo!.id)}
-                className={`mb-2 block w-full rounded-xl border-l-2 px-2.5 py-1.5 text-left transition-opacity hover:opacity-90 ${
-                  isUser
-                    ? "border-white/85 bg-black/15 text-white"
-                    : "border-monetra-cobalt bg-monetra-lightMuted text-slate-700 dark:border-monetra-cobaltDarkText dark:bg-monetra-darkMuted dark:text-slate-200"
-                }`}
-              >
-                <div
-                  className={`flex items-center gap-1 text-[11px] font-bold ${
-                    isUser
-                      ? "text-white"
-                      : "text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
-                  }`}
-                >
-                  <span>
-                    {msg.replyTo.role === "assistant" ? "Monetra" : "Anda"}
-                  </span>
-                  {msg.replyTo.hasImage && (
-                    <Image
-                      className="h-3 w-3 opacity-85"
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
-                <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug opacity-90">
-                  {msg.replyTo.contentPreview}
-                </p>
-              </button>
-            )}
-
-            <ChatImageThumbnail
-              src={activeThumbSrc}
-              imagePruned={msg.imagePruned}
-              isUser={isUser}
-              onOpenFullscreen={onOpenFullscreenImage}
-              onExpiredOrError={msg.imageUrl ? onRefreshExpiredImage : undefined}
-            />
-
-            {isUser ? (
-              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14.5px] leading-[1.45] tabular-nums">
-                {msg.text}
-              </p>
-            ) : (
-              <MarkdownLite text={msg.text} />
-            )}
-
-            {!isUser && msg.splitBillPayload && onShareSplitBill && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  : "border border-black/[0.06] bg-monetra-lightMuted text-[#0F0F12] dark:border-white/[0.08] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
+              }`}
+            >
+              {msg.replyTo && (
                 <button
                   type="button"
-                  data-interactive="true"
-                  onClick={() => onShareSplitBill(msg.splitBillPayload!)}
-                  className="inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-full border border-monetra-cobalt/35 bg-monetra-cobaltSoft px-3 py-1.5 text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 active:scale-[0.97] dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
+                  onClick={() => onJumpToMessage(msg.replyTo!.id)}
+                  className={`mb-2 block w-full rounded-xl border-l-2 px-2.5 py-1.5 text-left transition-opacity hover:opacity-90 ${
+                    isFailed
+                      ? "border-white/80 bg-black/15 text-white"
+                      : "border-[#0F0F12] bg-monetra-lightCard text-[#0F0F12] dark:border-[#FAFAFA] dark:bg-monetra-darkCard dark:text-[#FAFAFA]"
+                  }`}
                 >
-                  <ReceiptText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Format Tagihan WA</span>
+                  <div className="flex items-center gap-1 text-[11px] font-bold">
+                    <span>
+                      {msg.replyTo.role === "assistant" ? "Monetra" : "Anda"}
+                    </span>
+                    {msg.replyTo.hasImage && (
+                      <Image
+                        className="h-3 w-3 opacity-80"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug opacity-80">
+                    {msg.replyTo.contentPreview}
+                  </p>
                 </button>
-              </div>
-            )}
+              )}
 
-            {/* Guardrail / OCR Warning Badges & 1-Tap Transaction Audit Strip */}
-            {!isUser &&
-              (() => {
+              <ChatImageThumbnail
+                src={activeThumbSrc}
+                imagePruned={msg.imagePruned}
+                isUser={true}
+                onOpenFullscreen={onOpenFullscreenImage}
+                onExpiredOrError={msg.imageUrl ? onRefreshExpiredImage : undefined}
+              />
+
+              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14.5px] leading-[1.5] tabular-nums">
+                {msg.text}
+              </p>
+
+              {(isLastInGroup || isFailed || msg.status === "sending") && (
+                <div
+                  className={`mt-1 flex select-none items-center justify-end gap-1.5 whitespace-nowrap text-[11px] tabular-nums ${
+                    isFailed
+                      ? "text-white/90"
+                      : "text-[#63636E] dark:text-[#8A8A94]"
+                  }`}
+                >
+                  {msg.status === "sending" && <span>Mengirim...</span>}
+                  <span>{timeLabel}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Editorial AI Stream for Monetra (No Bubble Box, Clean Open Canvas) */
+            <div data-chat-bubble="true" className="w-full py-0.5">
+              {/* Thin Editorial Header Bar on First Message in Turn */}
+              {isFirstInGroup && (
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+                    <MonetraAvatar size={18} />
+                    <span className="font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Monetra
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums text-[#63636E] dark:text-[#8A8A94]">
+                      {timeLabel}
+                    </span>
+                  </div>
+
+                  {(canCopy || canReply) && (
+                    <div className="hidden shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 md:flex">
+                      {canReply && (
+                        <button
+                          type="button"
+                          onClick={() => onTriggerReply(msg)}
+                          aria-label="Balas pesan"
+                          title="Balas pesan"
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#8A8A94] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
+                        >
+                          <Reply className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      {canCopy && (
+                        <button
+                          type="button"
+                          onClick={() => onCopyMessage(msg.id, msg.text)}
+                          aria-label="Salin pesan"
+                          title="Salin pesan"
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#8A8A94] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
+                        >
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {msg.replyTo && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToMessage(msg.replyTo!.id)}
+                  className="mb-2.5 block w-full max-w-xl rounded-2xl border border-monetra-lightBorder border-l-2 border-l-[#0F0F12] bg-monetra-lightCard px-3 py-2 text-left transition-colors hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:border-l-[#FAFAFA] dark:bg-monetra-darkCard dark:hover:bg-monetra-darkMuted"
+                >
+                  <div className="flex items-center gap-1 text-[11px] font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+                    <span>
+                      {msg.replyTo.role === "assistant" ? "Monetra" : "Anda"}
+                    </span>
+                    {msg.replyTo.hasImage && (
+                      <Image
+                        className="h-3 w-3 opacity-80"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#52525B] dark:text-[#A1A1AA]">
+                    {msg.replyTo.contentPreview}
+                  </p>
+                </button>
+              )}
+
+              <ChatImageThumbnail
+                src={activeThumbSrc}
+                imagePruned={msg.imagePruned}
+                isUser={false}
+                onOpenFullscreen={onOpenFullscreenImage}
+                onExpiredOrError={msg.imageUrl ? onRefreshExpiredImage : undefined}
+              />
+
+              <div className="text-[15px] leading-[1.6] text-[#0F0F12] dark:text-[#FAFAFA]">
+                <MarkdownLite text={msg.text} />
+              </div>
+
+              {msg.splitBillPayload && onShareSplitBill && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-interactive="true"
+                    onClick={() => onShareSplitBill(msg.splitBillPayload!)}
+                    className="inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-1.5 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-[0.97] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
+                  >
+                    <ReceiptText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Format Tagihan WA</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Guardrail / OCR Warning Badges & 1-Tap Transaction Audit Strip */}
+              {(() => {
                 const combinedWarnings = [
                   ...(msg.warnings ?? []),
                   ...(msg.txMeta?.warnings ?? []),
@@ -462,14 +529,14 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                 return (
                   <div
                     data-interactive="true"
-                    className="mt-2.5 space-y-2 border-t border-monetra-lightBorder pt-2.5 dark:border-monetra-darkBorder"
+                    className="mt-3 space-y-2 border-t border-monetra-lightBorder pt-2.5 dark:border-monetra-darkBorder"
                   >
                     {hasWarnings && (
-                      <div className="flex flex-col gap-1">
+                      <div className="flex flex-col gap-1.5">
                         {combinedWarnings.map((warn, wIdx) => (
                           <div
                             key={wIdx}
-                            className="inline-flex items-start gap-1.5 rounded-xl border border-amber-300/80 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold leading-snug text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-200"
+                            className="inline-flex w-fit items-start gap-1.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold leading-snug text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-200"
                           >
                             <AlertTriangle
                               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400"
@@ -483,12 +550,12 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
 
                     {txMeta &&
                       (txMeta.cancelled ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-400">
+                        <div className="inline-flex items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-1 text-[11px] font-bold text-[#63636E] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#8A8A94]">
                           <span>Dibatalkan</span>
                         </div>
                       ) : confirmingCancelTx ? (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-rose-700 dark:text-rose-300">
                             Batalkan transaksi ini?
                           </span>
                           <button
@@ -505,7 +572,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                                 setConfirmingCancelTx(false);
                               }
                             }}
-                            className="inline-flex min-h-[32px] touch-manipulation items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold text-white transition-transform hover:bg-rose-700 active:scale-[0.97] disabled:opacity-50"
+                            className="inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-xs font-bold text-white transition-transform hover:bg-rose-700 active:scale-[0.97] disabled:opacity-50"
                           >
                             {isCancellingTx && (
                               <Loader2
@@ -520,7 +587,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                             data-interactive="true"
                             disabled={isCancellingTx}
                             onClick={() => setConfirmingCancelTx(false)}
-                            className="inline-flex min-h-[32px] touch-manipulation items-center rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-semibold text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200"
+                            className="inline-flex min-h-[34px] touch-manipulation items-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard px-3 py-1 text-xs font-semibold text-[#52525B] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA]"
                           >
                             Tidak
                           </button>
@@ -534,7 +601,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                                 data-interactive="true"
                                 disabled={isSending}
                                 onClick={() => onEditTransaction(msg.id, txMeta)}
-                                className="inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.97] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/60 dark:hover:text-blue-200"
+                                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-1 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-[0.97] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
                               >
                                 <Pencil
                                   className="h-3 w-3 shrink-0"
@@ -549,7 +616,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                                 data-interactive="true"
                                 disabled={isSending}
                                 onClick={() => setConfirmingCancelTx(true)}
-                                className="inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.97] disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
+                                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.97] disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
                               >
                                 <Undo2
                                   className="h-3 w-3 shrink-0"
@@ -565,44 +632,32 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                 );
               })()}
 
-            {(isLastInGroup || isFailed || msg.status === "sending") && (
-              <div
-                className={`mt-1 flex select-none items-center justify-end gap-1.5 whitespace-nowrap text-[11px] tabular-nums ${
-                  isUser
-                    ? "text-white/90"
-                    : "text-slate-500 dark:text-slate-400"
-                }`}
-              >
-                {msg.status === "sending" && <span>Mengirim...</span>}
-                <span>{formatMessageTime(msg.createdAt)}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Desktop-only quick hover buttons (right side for assistant bubble) */}
-          {!isUser && (canCopy || canReply) && (
-            <div className="mb-1 hidden shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 md:flex">
-              {canReply && (
-                <button
-                  type="button"
-                  onClick={() => onTriggerReply(msg)}
-                  aria-label="Balas pesan"
-                  title="Balas pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
-                >
-                  <Reply className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-              {canCopy && (
-                <button
-                  type="button"
-                  onClick={() => onCopyMessage(msg.id, msg.text)}
-                  aria-label="Salin pesan"
-                  title="Salin pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
-                >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+              {/* Consecutive assistant message subtle desktop hover actions */}
+              {!isFirstInGroup && (canCopy || canReply) && (
+                <div className="mt-1 hidden items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 md:flex">
+                  {canReply && (
+                    <button
+                      type="button"
+                      onClick={() => onTriggerReply(msg)}
+                      aria-label="Balas pesan"
+                      title="Balas pesan"
+                      className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#8A8A94] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
+                    >
+                      <Reply className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {canCopy && (
+                    <button
+                      type="button"
+                      onClick={() => onCopyMessage(msg.id, msg.text)}
+                      aria-label="Salin pesan"
+                      title="Salin pesan"
+                      className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#8A8A94] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -630,7 +685,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
         </div>
       )}
 
-      {/* Interactive Action Buttons (aligned flush with bot bubble past avatar; skip duplicate tx_undo when txMeta strip handles it) */}
+      {/* Interactive Action Buttons (cleanly aligned with editorial stream; skip duplicate tx_undo when txMeta strip handles it) */}
       {!isUser &&
         msg.buttons &&
         msg.buttons.length > 0 &&
@@ -646,56 +701,57 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
             : msg.buttons;
           if (visibleButtons.length === 0) return null;
           return (
-            <div className="mt-2 flex max-w-[92%] flex-wrap gap-2 pl-9">
+            <div className="mt-2.5 flex flex-wrap gap-2">
               {visibleButtons.map((btn, idx) => {
-            const actionKey = `${msg.id}:${idx}`;
-            const isSpinning = pendingActionIndex === idx;
-            const isDisabled =
-              isActionsDisabled ||
-              (hasAnyPendingAction && !isSpinning) ||
-              isSending;
+                const actionKey = `${msg.id}:${idx}`;
+                const isSpinning = pendingActionIndex === idx;
+                const isDisabled =
+                  isActionsDisabled ||
+                  (hasAnyPendingAction && !isSpinning) ||
+                  isSending;
 
-            const isConfirmAction =
-              btn.action === "confirm_balance_adjustment" ||
-              btn.action === "receipt_confirm";
-            const isSecondaryCancelOrUndo =
-              btn.action === "cancel_balance_adjustment" ||
-              btn.action === "receipt_cancel" ||
-              btn.action === "tx_undo" ||
-              btn.action === "batch_undo" ||
-              /batal/i.test(btn.label);
+                const isConfirmAction =
+                  btn.action === "confirm_balance_adjustment" ||
+                  btn.action === "receipt_confirm";
+                const isSecondaryCancelOrUndo =
+                  btn.action === "cancel_balance_adjustment" ||
+                  btn.action === "receipt_cancel" ||
+                  btn.action === "tx_undo" ||
+                  btn.action === "batch_undo" ||
+                  /batal/i.test(btn.label);
 
-            const buttonToneClass =
-              isDisabled && !isSpinning
-                ? "cursor-not-allowed border-monetra-lightBorder bg-monetra-lightMuted text-slate-400 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-500"
-                : isConfirmAction
-                  ? "border-monetra-cobalt bg-monetra-cobalt text-white hover:bg-monetra-cobaltStrong dark:border-monetra-cobaltStrong dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
-                  : isSecondaryCancelOrUndo
-                    ? "border-monetra-lightBorder bg-monetra-lightCard text-slate-700 hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:hover:bg-monetra-darkMuted"
-                    : "border-monetra-cobalt/35 bg-monetra-cobaltSoft text-monetra-cobaltStrong hover:bg-blue-100 dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60";
+                const buttonToneClass =
+                  isDisabled && !isSpinning
+                    ? "cursor-not-allowed border-monetra-lightBorder bg-monetra-lightMuted text-[#63636E] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#8A8A94]"
+                    : isConfirmAction
+                      ? "border-[#0F0F12] bg-[#0F0F12] text-white hover:bg-[#27272A] dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                      : isSecondaryCancelOrUndo
+                        ? "border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
+                        : "border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted";
 
-            return (
-              <button
-                key={actionKey}
-                type="button"
-                disabled={isDisabled}
-                onClick={() => onActionClick(msg.id, btn, idx)}
-                className={`inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors duration-150 active:scale-[0.97] ${buttonToneClass}`}
-              >
-                {isSpinning && (
-                  <Loader2
-                    className="h-3.5 w-3.5 animate-spin"
-                    aria-hidden="true"
-                  />
-                )}
-                <span>{btn.label}</span>
-              </button>
-              );
-            })}
+                return (
+                  <button
+                    key={actionKey}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => onActionClick(msg.id, btn, idx)}
+                    className={`inline-flex min-h-[40px] touch-manipulation items-center gap-1.5 rounded-full border px-4 text-xs font-bold transition-colors duration-150 active:scale-[0.97] ${buttonToneClass}`}
+                  >
+                    {isSpinning && (
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{btn.label}</span>
+                  </button>
+                );
+              })}
             </div>
           );
         })()}
-      {/* Interactive 1-Tap Reconciliation Card from prepare_wallet_reconciliation tool */}
+
+      {/* Interactive 1-Tap Reconciliation Bento Card */}
       {!isUser && msg.reconciliationPreview && token && (
         <ChatReconciliationCard
           preview={msg.reconciliationPreview}

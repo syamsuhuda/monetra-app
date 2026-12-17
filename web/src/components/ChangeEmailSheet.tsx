@@ -235,7 +235,7 @@ export function ChangeEmailSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busyAction) onClose();
       }}
@@ -246,7 +246,7 @@ export function ChangeEmailSheet({
         aria-labelledby="change-email-title"
         className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 sm:hidden dark:bg-white/20" />
 
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
@@ -255,7 +255,7 @@ export function ChangeEmailSheet({
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
                 step === 3
                   ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
-                  : "bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText"
+                  : "bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
               }`}
             >
               {step === 3 ? (
@@ -297,17 +297,17 @@ export function ChangeEmailSheet({
                 <div
                   className={`h-1.5 rounded-full transition-colors ${
                     reached
-                      ? "bg-monetra-cobalt dark:bg-monetra-cobaltDarkText"
-                      : "bg-slate-200 dark:bg-slate-800"
+                      ? "bg-[#0F0F12] dark:bg-[#FAFAFA]"
+                      : "bg-monetra-lightMuted dark:bg-monetra-darkMuted"
                   }`}
                 />
                 <span
                   className={`text-center text-[10px] font-bold ${
                     current
-                      ? "text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
+                      ? "text-[#0F0F12] dark:text-[#FAFAFA]"
                       : reached
-                        ? "text-slate-700 dark:text-slate-300"
-                        : "text-slate-400 dark:text-slate-500"
+                        ? "text-[#52525B] dark:text-[#A1A1AA]"
+                        : "text-[#63636E] dark:text-[#8A8A94]"
                   }`}
                 >
                   {item.label}
@@ -351,7 +351,7 @@ export function ChangeEmailSheet({
                 type="button"
                 disabled={Boolean(busyAction) || oldCountdown.isActive}
                 onClick={() => void handleRequestOldOtp()}
-                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 py-2.5 text-xs font-bold tabular-nums text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] px-4 py-2.5 text-xs font-bold tabular-nums text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
               >
                 {busyAction === "req_old" ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -374,7 +374,7 @@ export function ChangeEmailSheet({
                     type="button"
                     disabled={oldCountdown.isActive || Boolean(busyAction)}
                     onClick={() => void handleRequestOldOtp()}
-                    className="font-bold tabular-nums text-monetra-cobaltStrong disabled:text-slate-400 dark:text-monetra-cobaltDarkText"
+                    className="font-bold tabular-nums text-[#0F0F12] underline-offset-2 hover:underline disabled:text-[#63636E] dark:text-[#FAFAFA] dark:disabled:text-[#8A8A94]"
                   >
                     {oldCountdown.isActive
                       ? `Tunggu ${oldCountdown.humanLabel}`
@@ -405,14 +405,14 @@ export function ChangeEmailSheet({
                       setOldOtp(digits);
                     }}
                     placeholder="Masukkan 6 angka kode"
-                    className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-center text-sm font-bold tracking-[0.25em] tabular-nums text-slate-900 placeholder:font-normal placeholder:tracking-normal focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
+                    className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-center text-sm font-bold tracking-[0.25em] tabular-nums text-slate-900 placeholder:font-normal placeholder:tracking-normal focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={Boolean(busyAction) || oldOtp.length !== 6}
-                  className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                  className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                 >
                   {busyAction === "verify_old" && (
                     <Loader2
@@ -463,7 +463,7 @@ export function ChangeEmailSheet({
                   }
                 }}
                 placeholder="nama@email.com"
-                className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
+                className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
               {newEmail.trim().length > 0 && !isNewEmailValid && (
                 <p className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
@@ -481,7 +481,7 @@ export function ChangeEmailSheet({
                   newCountdown.isActive
                 }
                 onClick={() => void handleRequestNewOtp()}
-                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 py-2.5 text-xs font-bold tabular-nums text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] px-4 py-2.5 text-xs font-bold tabular-nums text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
               >
                 {busyAction === "req_new" ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -504,7 +504,7 @@ export function ChangeEmailSheet({
                     type="button"
                     disabled={newCountdown.isActive || Boolean(busyAction)}
                     onClick={() => void handleRequestNewOtp()}
-                    className="shrink-0 font-bold tabular-nums text-monetra-cobaltStrong disabled:text-slate-400 dark:text-monetra-cobaltDarkText"
+                    className="shrink-0 font-bold tabular-nums text-[#0F0F12] underline-offset-2 hover:underline disabled:text-[#63636E] dark:text-[#FAFAFA] dark:disabled:text-[#8A8A94]"
                   >
                     {newCountdown.isActive
                       ? `Tunggu ${newCountdown.humanLabel}`
@@ -535,14 +535,14 @@ export function ChangeEmailSheet({
                       setNewOtp(digits);
                     }}
                     placeholder="Masukkan 6 angka kode"
-                    className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-center text-sm font-bold tracking-[0.25em] tabular-nums text-slate-900 placeholder:font-normal placeholder:tracking-normal focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
+                    className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-center text-sm font-bold tracking-[0.25em] tabular-nums text-slate-900 placeholder:font-normal placeholder:tracking-normal focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={Boolean(busyAction) || newOtp.length !== 6}
-                  className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                  className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                 >
                   {busyAction === "confirm_new" && (
                     <Loader2
@@ -578,7 +578,7 @@ export function ChangeEmailSheet({
             <button
               type="button"
               onClick={onClose}
-              className="flex min-h-[44px] w-full touch-manipulation items-center justify-center rounded-2xl bg-monetra-cobalt py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+              className="flex min-h-[44px] w-full touch-manipulation items-center justify-center rounded-2xl bg-[#0F0F12] py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
             >
               Selesai
             </button>

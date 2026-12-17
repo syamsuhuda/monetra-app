@@ -233,7 +233,7 @@ export function SettingsSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 lg:items-stretch lg:justify-end"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isResettingChat) onClose();
       }}
@@ -242,21 +242,21 @@ export function SettingsSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-sheet-title"
-        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightBg px-5 pb-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkBg"
+        className="safe-pb animate-slide-up-fade flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightBg shadow-2xl lg:h-[100dvh] lg:max-h-none lg:max-w-md lg:rounded-none lg:border-l lg:border-t-0 dark:border-monetra-darkBorder dark:bg-monetra-darkBg"
       >
         {/* Sticky Header & Drag Handle */}
-        <div className="sticky top-0 z-10 -mx-5 mb-4 border-b border-monetra-lightBorder bg-monetra-lightBg px-5 pb-3.5 pt-3 dark:border-monetra-darkBorder dark:bg-monetra-darkBg">
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+        <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-5 pb-3.5 pt-3 lg:pt-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 lg:hidden dark:bg-white/20" />
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2
                 id="settings-sheet-title"
-                className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50"
+                className="text-base font-extrabold tracking-tight text-[#0F0F12] dark:text-[#FAFAFA]"
               >
                 Pengaturan & Akun
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Kelola keamanan, dompet, dan data akun
+              <p className="text-xs text-[#63636E] dark:text-[#8A8A94]">
+                Keamanan, dompet, rekening, dan pemulihan data
               </p>
             </div>
             <button
@@ -264,490 +264,493 @@ export function SettingsSheet({
               disabled={isResettingChat}
               onClick={onClose}
               aria-label="Tutup pengaturan"
-              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 transition-colors hover:bg-monetra-lightMuted active:scale-[0.96] disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-monetra-darkMuted"
+              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-[#52525B] transition-colors hover:bg-black/10 active:scale-[0.96] disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA] dark:hover:bg-white/10"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* Section 1: Keamanan & Akun */}
-        <div>
-          <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Keamanan & Akun
-          </h3>
-          <div className="overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-            {/* Row 1: Sidik Jari */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenBiometric();
-              }}
-              className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
-                  <Fingerprint className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Sidik Jari
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Masuk lebih cepat tanpa ketik PIN
-                  </div>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    isBiometricActive
-                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
-                      : "bg-monetra-lightMuted text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-400"
-                  }`}
-                >
-                  {isBiometricActive ? "Aktif" : "Belum aktif"}
-                </span>
-                <ChevronRight
-                  className="h-4 w-4 text-slate-400"
-                  aria-hidden="true"
-                />
-              </div>
-            </button>
-
-            {/* Row 2: Ganti PIN */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenChangePin();
-              }}
-              className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-lightMuted text-slate-700 dark:bg-monetra-darkMuted dark:text-slate-200">
-                  <KeyRound className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Ganti PIN
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Ubah PIN 6 angka lewat kode email
-                  </div>
-                </div>
-              </div>
-              <ChevronRight
-                className="h-4 w-4 shrink-0 text-slate-400"
-                aria-hidden="true"
-              />
-            </button>
-
-            {/* Row 3: Email Pemulihan */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenChangeEmail();
-              }}
-              className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-lightMuted text-slate-700 dark:bg-monetra-darkMuted dark:text-slate-200">
-                  <Mail className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Email Pemulihan
-                  </div>
-                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {maskedEmail ?? "Belum diatur"}
-                  </div>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <span className="rounded-full bg-monetra-cobaltSoft px-2.5 py-0.5 text-[11px] font-bold text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-blue-200">
-                  Ubah
-                </span>
-                <ChevronRight
-                  className="h-4 w-4 text-slate-400"
-                  aria-hidden="true"
-                />
-              </div>
-            </button>
-          </div>
-        </div>
-
-        {/* Section 2: Data & Obrolan */}
-        <div className="mt-4">
-          <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Data & Obrolan
-          </h3>
-          <div className="overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-            {/* Row 0: Unduh Laporan (Excel & CSV) */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenExportCsv();
-              }}
-              className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
-                  <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Unduh Laporan (Excel &amp; CSV)
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Laporan lengkap Excel 6 sheet atau CSV transaksi
-                  </div>
-                </div>
-              </div>
-              <ChevronRight
-                className="h-4 w-4 shrink-0 text-slate-400"
-                aria-hidden="true"
-              />
-            </button>
-
-            {/* Row 0b: Backup & Restore Data */}
-            <button
-              type="button"
-              onClick={() => setIsBackupSheetOpen(true)}
-              className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Backup & Restore Data
-                  </div>
-                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {lastBackupAt
-                      ? `Backup terakhir: ${new Date(lastBackupAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric" })}`
-                      : "Cadangkan & pulihkan data terenkripsi"}
-                  </div>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <span className="rounded-full bg-monetra-cobaltSoft px-2 py-0.5 text-[10px] font-bold text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-blue-200">
-                  Terenkripsi
-                </span>
-                <ChevronRight
-                  className="h-4 w-4 text-slate-400"
-                  aria-hidden="true"
-                />
-              </div>
-            </button>
-
-            {/* Row 1: Pengingat Pinjaman */}
-            <button
-              type="button"
-              onClick={() => void onRequestNotifications()}
-              className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
-                  <Bell className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Pengingat Pinjaman
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Notifikasi HP saat pinjaman jatuh tempo
-                  </div>
-                </div>
-              </div>
-              <span
-                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${notifBadge.cls}`}
+        {/* Scrollable Drawer Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {/* Section 1: Keamanan & Akun */}
+          <div>
+            <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-[#63636E] dark:text-[#8A8A94]">
+              Keamanan & Akun
+            </h3>
+            <div className="overflow-hidden rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              {/* Row 1: Sidik Jari */}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenBiometric();
+                }}
+                className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
               >
-                {notifBadge.text}
-              </span>
-            </button>
-
-            {/* Row 2: Mulai Obrolan Baru (Reset Chat) */}
-            <div className="border-t border-monetra-lightBorder dark:border-monetra-darkBorder">
-              {!confirmingReset ? (
-                <button
-                  type="button"
-                  disabled={isResettingChat}
-                  onClick={() => setConfirmingReset(true)}
-                  className="flex min-h-[60px] w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-slate-100 disabled:opacity-50 dark:hover:bg-monetra-darkMuted dark:active:bg-slate-800"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-lightMuted text-slate-700 dark:bg-monetra-darkMuted dark:text-slate-200">
-                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Sidik Jari
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Mulai Obrolan Baru
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Bersihkan ingatan obrolan tanpa ubah saldo
-                      </div>
+                    <div className="text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                      Masuk cepat tanpa ketik PIN
                     </div>
                   </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      isBiometricActive
+                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                        : "bg-monetra-lightMuted text-[#52525B] dark:bg-monetra-darkMuted dark:text-[#A1A1AA]"
+                    }`}
+                  >
+                    {isBiometricActive ? "Aktif" : "Belum aktif"}
+                  </span>
                   <ChevronRight
-                    className="h-4 w-4 shrink-0 text-slate-400"
+                    className="h-4 w-4 text-[#63636E] dark:text-[#8A8A94]"
                     aria-hidden="true"
                   />
+                </div>
+              </button>
+
+              {/* Row 2: Ganti PIN */}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenChangePin();
+                }}
+                className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Ganti PIN
+                    </div>
+                    <div className="text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                      Ubah PIN 6 angka lewat kode email
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight
+                  className="h-4 w-4 shrink-0 text-[#63636E] dark:text-[#8A8A94]"
+                  aria-hidden="true"
+                />
+              </button>
+
+              {/* Row 3: Email Pemulihan */}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenChangeEmail();
+                }}
+                className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    <Mail className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Email Pemulihan
+                    </div>
+                    <div className="truncate text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                      {maskedEmail ?? "Belum diatur"}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-full bg-monetra-lightMuted px-2.5 py-0.5 text-[11px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    Ubah
+                  </span>
+                  <ChevronRight
+                    className="h-4 w-4 text-[#63636E] dark:text-[#8A8A94]"
+                    aria-hidden="true"
+                  />
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Section 2: Data & Pemulihan */}
+          <div className="mt-5">
+            <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-[#63636E] dark:text-[#8A8A94]">
+              Data & Pemulihan
+            </h3>
+            <div className="overflow-hidden rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              {/* Row 0: Unduh Laporan (Excel & CSV) */}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenExportCsv();
+                }}
+                className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Unduh Laporan (Excel &amp; CSV)
+                    </div>
+                    <div className="text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                      Laporan Excel 6 sheet atau CSV transaksi
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight
+                  className="h-4 w-4 shrink-0 text-[#63636E] dark:text-[#8A8A94]"
+                  aria-hidden="true"
+                />
+              </button>
+
+              {/* Row 0b: Backup & Restore Data */}
+              <button
+                type="button"
+                onClick={() => setIsBackupSheetOpen(true)}
+                className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Backup & Restore Data
+                    </div>
+                    <div className="truncate text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                      {lastBackupAt
+                        ? `Backup terakhir: ${new Date(lastBackupAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric" })}`
+                        : "Cadangkan & pulihkan data terenkripsi"}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-full bg-monetra-lightMuted px-2 py-0.5 text-[10px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    Terenkripsi
+                  </span>
+                  <ChevronRight
+                    className="h-4 w-4 text-[#63636E] dark:text-[#8A8A94]"
+                    aria-hidden="true"
+                  />
+                </div>
+              </button>
+
+              {/* Row 1: Pengingat Pinjaman */}
+              <button
+                type="button"
+                onClick={() => void onRequestNotifications()}
+                className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 border-t border-monetra-lightBorder px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                    <Bell className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Pengingat Pinjaman
+                    </div>
+                    <div className="text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                      Notifikasi browser saat pinjaman jatuh tempo
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${notifBadge.cls}`}
+                >
+                  {notifBadge.text}
+                </span>
+              </button>
+
+              {/* Row 2: Mulai Obrolan Baru (Reset Chat) */}
+              <div className="border-t border-monetra-lightBorder dark:border-monetra-darkBorder">
+                {!confirmingReset ? (
+                  <button
+                    type="button"
+                    disabled={isResettingChat}
+                    onClick={() => setConfirmingReset(true)}
+                    className="flex min-h-[58px] w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-monetra-lightMuted active:bg-monetra-lightMuted disabled:opacity-50 dark:hover:bg-monetra-darkMuted dark:active:bg-monetra-darkMuted"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                        <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                          Mulai Obrolan Baru
+                        </div>
+                        <div className="text-[11px] text-[#63636E] dark:text-[#8A8A94]">
+                          Bersihkan ingatan obrolan tanpa ubah saldo
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight
+                      className="h-4 w-4 shrink-0 text-[#63636E] dark:text-[#8A8A94]"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ) : (
+                  <div className="bg-amber-50/75 p-4 dark:bg-amber-950/30">
+                    <p className="text-xs font-semibold leading-relaxed text-amber-900 dark:text-amber-200">
+                      Hapus tampilan & ingatan obrolan? Saldo dan catatan uangmu
+                      tetap aman.
+                    </p>
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isResettingChat}
+                        onClick={() => setConfirmingReset(false)}
+                        className="min-h-[42px] flex-1 touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-xs font-bold text-[#52525B] transition-colors hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isResettingChat}
+                        onClick={async () => {
+                          await onConfirmResetChat();
+                          setConfirmingReset(false);
+                          onClose();
+                        }}
+                        className="flex min-h-[42px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-amber-600 text-xs font-bold text-white transition-colors hover:bg-amber-700 active:scale-[0.98] disabled:opacity-60"
+                      >
+                        {isResettingChat && (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>Ya, Reset Obrolan</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3: Dompet & Rekening */}
+          <div className="mt-5">
+            <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-[#63636E] dark:text-[#8A8A94]">
+              Kelola Dompet
+            </h3>
+            <div className="overflow-hidden rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              <WalletManager
+                token={token}
+                onUnauthorized={onUnauthorized}
+                onWalletsChanged={notifyDataChanged}
+              />
+            </div>
+          </div>
+
+          {/* Info Pembayaran (untuk Tagihan WA) */}
+          <div className="mt-5">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#63636E] dark:text-[#8A8A94]">
+                Info Pembayaran (untuk Tagihan WA)
+              </h3>
+              {!isLoadingAccounts && !accountsLoadFailed && paymentAccounts.length < 5 && !editingAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountError(null);
+                    setEditingAccount({
+                      label: "",
+                      accountNumber: "",
+                      accountName: "",
+                      isDefault: paymentAccounts.length === 0,
+                    });
+                  }}
+                  className="inline-flex min-h-[30px] touch-manipulation items-center gap-1 rounded-full bg-[#0F0F12] px-2.5 py-1 text-[11px] font-bold text-white transition-colors hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>Tambah</span>
                 </button>
-              ) : (
-                <div className="bg-amber-50/75 p-4 dark:bg-amber-950/30">
-                  <p className="text-xs font-semibold leading-relaxed text-amber-900 dark:text-amber-200">
-                    Hapus tampilan & ingatan obrolan? Saldo dan catatan uangmu
-                    tetap aman.
-                  </p>
-                  <div className="mt-3 flex items-center gap-2">
+              )}
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              {accountError && (
+                <div className="mb-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300">
+                  {accountError}
+                </div>
+              )}
+
+              {editingAccount ? (
+                <form onSubmit={(e) => void handleSaveAccountForm(e)} className="space-y-2.5">
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={editingAccount.label}
+                    onChange={(e) =>
+                      setEditingAccount({ ...editingAccount, label: e.target.value })
+                    }
+                    placeholder="Bank / E-Wallet (misal: BCA, GoPay)"
+                    className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs text-[#0F0F12] outline-none focus:border-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                  />
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={editingAccount.accountNumber}
+                    onChange={(e) =>
+                      setEditingAccount({
+                        ...editingAccount,
+                        accountNumber: e.target.value,
+                      })
+                    }
+                    placeholder="No. Rekening / No. HP"
+                    className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs tabular-nums text-[#0F0F12] outline-none focus:border-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                  />
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={editingAccount.accountName}
+                    onChange={(e) =>
+                      setEditingAccount({
+                        ...editingAccount,
+                        accountName: e.target.value,
+                      })
+                    }
+                    placeholder="Atas Nama (a.n.)"
+                    className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs text-[#0F0F12] outline-none focus:border-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                  />
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                    <input
+                      type="checkbox"
+                      checked={editingAccount.isDefault}
+                      onChange={(e) =>
+                        setEditingAccount({
+                          ...editingAccount,
+                          isDefault: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-[#0F0F12] dark:accent-[#FAFAFA]"
+                    />
+                    <span>Jadikan rekening utama (Default)</span>
+                  </label>
+                  <div className="flex gap-2 pt-1">
                     <button
                       type="button"
-                      disabled={isResettingChat}
-                      onClick={() => setConfirmingReset(false)}
-                      className="min-h-[42px] flex-1 touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-xs font-bold text-slate-700 transition-colors hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200"
+                      disabled={isSavingAccounts}
+                      onClick={() => setEditingAccount(null)}
+                      className="min-h-[42px] flex-1 touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-xs font-bold text-[#52525B] transition-colors hover:bg-black/10 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA] dark:hover:bg-white/10"
                     >
                       Batal
                     </button>
                     <button
-                      type="button"
-                      disabled={isResettingChat}
-                      onClick={async () => {
-                        await onConfirmResetChat();
-                        setConfirmingReset(false);
-                        onClose();
-                      }}
-                      className="flex min-h-[42px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-amber-600 text-xs font-bold text-white transition-colors hover:bg-amber-700 active:scale-[0.98] disabled:opacity-60"
+                      type="submit"
+                      disabled={isSavingAccounts}
+                      className="flex min-h-[42px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-[#0F0F12] text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-60 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                     >
-                      {isResettingChat && (
-                        <Loader2
-                          className="h-3.5 w-3.5 animate-spin"
-                          aria-hidden="true"
-                        />
+                      {isSavingAccounts && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       )}
-                      <span>Ya, Reset Obrolan</span>
+                      <span>Simpan</span>
                     </button>
                   </div>
+                </form>
+              ) : isLoadingAccounts ? (
+                <div className="text-xs text-[#63636E] dark:text-[#8A8A94]">Memuat rekening...</div>
+              ) : accountsLoadFailed ? (
+                <div className="flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-400">
+                  <span>Gagal memuat daftar rekening tersimpan.</span>
+                  <button
+                    type="button"
+                    onClick={() => setAccountsReloadTick((t) => t + 1)}
+                    className="shrink-0 font-bold underline"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
+              ) : paymentAccounts.length === 0 ? (
+                <div className="flex items-center gap-2.5 text-xs text-[#63636E] dark:text-[#8A8A94]">
+                  <CreditCard className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
+                  <span>
+                    Belum ada rekening. Tambahkan agar otomatis tercantum saat
+                    bagikan tagihan WA.
+                  </span>
+                </div>
+              ) : (
+                <div className="divide-y divide-monetra-lightBorder dark:divide-monetra-darkBorder">
+                  {paymentAccounts.map((acc) => (
+                    <div
+                      key={acc.id}
+                      className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+                            {acc.label}
+                          </span>
+                          {acc.isDefault && (
+                            <span className="rounded-full bg-monetra-lightMuted px-2 py-0.5 text-[10px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                              Default
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px] tabular-nums text-[#63636E] dark:text-[#8A8A94]">
+                          {acc.accountNumber} · a.n. {acc.accountName}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Ubah rekening ${acc.label}`}
+                          onClick={() => {
+                            setAccountError(null);
+                            setEditingAccount({ ...acc });
+                          }}
+                          className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-[#52525B] transition-colors hover:bg-monetra-lightMuted dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Hapus rekening ${acc.label}`}
+                          disabled={isSavingAccounts}
+                          onClick={() => void handleDeleteAccount(acc.id)}
+                          className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-rose-500 transition-colors hover:bg-rose-50 dark:hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
           </div>
-        </div>
 
-        {/* Section 2A: Kelola Dompet */}
-        <div className="mt-4">
-          <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Kelola Dompet
-          </h3>
-          <div className="overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-            <WalletManager
-              token={token}
-              onUnauthorized={onUnauthorized}
-              onWalletsChanged={notifyDataChanged}
-            />
+          {/* Section 4: Keluar Aplikasi */}
+          <div className="mt-5 pb-2">
+            <button
+              type="button"
+              disabled={isResettingChat}
+              onClick={() => setConfirmingLogout(true)}
+              className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-rose-200/90 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.98] disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>Keluar dari Monetra</span>
+            </button>
           </div>
-        </div>
-
-        {/* Section 2B: Info Pembayaran (untuk Tagihan WA) */}
-        <div className="mt-4">
-          <div className="mb-2 flex items-center justify-between px-1">
-            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Info Pembayaran (untuk Tagihan WA)
-            </h3>
-            {!isLoadingAccounts && !accountsLoadFailed && paymentAccounts.length < 5 && !editingAccount && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAccountError(null);
-                  setEditingAccount({
-                    label: "",
-                    accountNumber: "",
-                    accountName: "",
-                    isDefault: paymentAccounts.length === 0,
-                  });
-                }}
-                className="inline-flex min-h-[32px] touch-manipulation items-center gap-1 rounded-full bg-monetra-cobaltSoft px-2.5 py-1 text-[11px] font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-950/80"
-              >
-                <Plus className="h-3 w-3" aria-hidden="true" />
-                <span>Tambah</span>
-              </button>
-            )}
-          </div>
-
-          <div className="overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-            {accountError && (
-              <div className="mb-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300">
-                {accountError}
-              </div>
-            )}
-
-            {editingAccount ? (
-              <form onSubmit={(e) => void handleSaveAccountForm(e)} className="space-y-2.5">
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={editingAccount.label}
-                  onChange={(e) =>
-                    setEditingAccount({ ...editingAccount, label: e.target.value })
-                  }
-                  placeholder="Bank / E-Wallet (misal: BCA, GoPay)"
-                  className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
-                />
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={editingAccount.accountNumber}
-                  onChange={(e) =>
-                    setEditingAccount({
-                      ...editingAccount,
-                      accountNumber: e.target.value,
-                    })
-                  }
-                  placeholder="No. Rekening / No. HP"
-                  className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs tabular-nums text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
-                />
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={editingAccount.accountName}
-                  onChange={(e) =>
-                    setEditingAccount({
-                      ...editingAccount,
-                      accountName: e.target.value,
-                    })
-                  }
-                  placeholder="Atas Nama (a.n.)"
-                  className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
-                />
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={editingAccount.isDefault}
-                    onChange={(e) =>
-                      setEditingAccount({
-                        ...editingAccount,
-                        isDefault: e.target.checked,
-                      })
-                    }
-                    className="h-4 w-4 accent-monetra-cobalt"
-                  />
-                  <span>Jadikan rekening utama (Default)</span>
-                </label>
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={isSavingAccounts}
-                    onClick={() => setEditingAccount(null)}
-                    className="min-h-[42px] flex-1 touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-xs font-bold text-slate-700 transition-colors hover:bg-slate-200/70 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingAccounts}
-                    className="flex min-h-[42px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
-                  >
-                    {isSavingAccounts && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    )}
-                    <span>Simpan</span>
-                  </button>
-                </div>
-              </form>
-            ) : isLoadingAccounts ? (
-              <div className="text-xs text-slate-400">Memuat rekening...</div>
-            ) : accountsLoadFailed ? (
-              <div className="flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-400">
-                <span>Gagal memuat daftar rekening tersimpan.</span>
-                <button
-                  type="button"
-                  onClick={() => setAccountsReloadTick((t) => t + 1)}
-                  className="shrink-0 font-bold underline"
-                >
-                  Coba Lagi
-                </button>
-              </div>
-            ) : paymentAccounts.length === 0 ? (
-              <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-                <CreditCard className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
-                <span>
-                  Belum ada rekening. Tambahkan agar otomatis tercantum saat
-                  bagikan tagihan WA.
-                </span>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {paymentAccounts.map((acc) => (
-                  <div
-                    key={acc.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                          {acc.label}
-                        </span>
-                        {acc.isDefault && (
-                          <span className="rounded-full bg-monetra-cobaltSoft px-2 py-0.5 text-[10px] font-bold text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-blue-200">
-                            Default
-                          </span>
-                        )}
-                      </div>
-                      <div className="truncate text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-                        {acc.accountNumber} • a.n. {acc.accountName}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Ubah rekening ${acc.label}`}
-                        onClick={() => {
-                          setAccountError(null);
-                          setEditingAccount({ ...acc });
-                        }}
-                        className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-700"
-                      >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Hapus rekening ${acc.label}`}
-                        disabled={isSavingAccounts}
-                        onClick={() => void handleDeleteAccount(acc.id)}
-                        className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-rose-500 transition-colors hover:bg-rose-100 dark:hover:bg-rose-950/60"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Section 3: Keluar Aplikasi */}
-        <div className="mt-5">
-          <button
-            type="button"
-            disabled={isResettingChat}
-            onClick={() => setConfirmingLogout(true)}
-            className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-rose-200/90 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.98] disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>Keluar dari Monetra</span>
-          </button>
         </div>
       </div>
 
       {/* Logout Confirmation Dialog / Bottom Sheet */}
       {confirmingLogout && (
         <div
-          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setConfirmingLogout(false);
@@ -761,7 +764,7 @@ export function SettingsSheet({
             aria-describedby="logout-confirm-desc"
             className="safe-pb animate-slide-up-fade w-full max-w-[400px] rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
           >
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 sm:hidden dark:bg-white/20" />
 
             <div className="flex items-start gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950/70 dark:text-rose-400">
@@ -770,13 +773,13 @@ export function SettingsSheet({
               <div className="min-w-0 flex-1">
                 <h3
                   id="logout-confirm-title"
-                  className="text-base font-bold text-slate-900 dark:text-slate-50"
+                  className="text-base font-extrabold text-[#0F0F12] dark:text-[#FAFAFA]"
                 >
                   Keluar dari Monetra?
                 </h3>
                 <p
                   id="logout-confirm-desc"
-                  className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300"
+                  className="mt-1 text-xs leading-relaxed text-[#52525B] dark:text-[#A1A1AA]"
                 >
                   Kamu perlu memasukkan PIN atau sidik jari lagi saat membuka
                   aplikasi nanti. Semua saldo dan catatanmu tetap aman.
@@ -788,7 +791,7 @@ export function SettingsSheet({
               <button
                 type="button"
                 onClick={() => setConfirmingLogout(false)}
-                className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-200/80 active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-700"
+                className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 text-sm font-bold text-[#52525B] transition-colors hover:bg-black/10 active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA] dark:hover:bg-white/10"
               >
                 Batal
               </button>

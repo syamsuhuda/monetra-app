@@ -58,13 +58,13 @@ function renderWhatsAppInline(line: string): ReactNode {
     const token = match[0];
     if (token.startsWith("*") && token.endsWith("*")) {
       parts.push(
-        <strong key={keyIdx++} className="font-bold text-white">
+        <strong key={keyIdx++} className="font-bold text-zinc-950 dark:text-zinc-50">
           {token.slice(1, -1)}
         </strong>,
       );
     } else if (token.startsWith("_") && token.endsWith("_")) {
       parts.push(
-        <em key={keyIdx++} className="italic text-emerald-100/80">
+        <em key={keyIdx++} className="italic text-zinc-500 dark:text-zinc-400">
           {token.slice(1, -1)}
         </em>,
       );
@@ -265,7 +265,7 @@ export function SplitBillShareSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) handleCloseFromUi();
       }}
@@ -278,22 +278,22 @@ export function SplitBillShareSheet({
       >
         {/* Header & Drag Handle */}
         <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-5 pb-3.5 pt-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-zinc-300 sm:hidden dark:bg-zinc-700" />
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
                 <ReceiptText className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <h2
                   id="split-share-sheet-title"
-                  className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50"
+                  className="truncate text-sm font-bold tracking-tight text-zinc-950 dark:text-zinc-50"
                 >
                   {target.kind === "split_bill"
                     ? "Tagihan Siap Kirim ke WhatsApp"
                     : `Tagih ${target.debt.counterpartyName} via WA`}
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                   Pratinjau langsung format pesan WhatsApp
                 </p>
               </div>
@@ -303,18 +303,26 @@ export function SplitBillShareSheet({
               type="button"
               onClick={handleCloseFromUi}
               aria-label="Tutup format tagihan WhatsApp"
-              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-700"
+              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-zinc-600 transition-colors hover:bg-zinc-200/70 active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* Scrollable Body: Live Preview + Compact Controls */}
+        {/* Scrollable Body: Digital Receipt Preview + Compact Controls */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          {/* WhatsApp Bubble Live Preview */}
-          <div className="rounded-3xl border border-emerald-900/40 bg-[#0b141a] p-3.5 shadow-inner">
-            <div className="max-h-[36vh] overflow-y-auto rounded-2xl rounded-tl-sm bg-[#005c4b] px-3.5 py-2.5 text-[13px] leading-[1.45] text-[#e9edef] shadow-sm">
+          {/* Monochrome Digital Receipt Live Preview */}
+          <div className="overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <div className="flex items-center justify-between border-b border-dashed border-monetra-lightBorder bg-monetra-lightMuted/70 px-4 py-2 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted/70">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                Pratinjau Pesan
+              </span>
+              <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                WhatsApp
+              </span>
+            </div>
+            <div className="max-h-[34vh] overflow-y-auto px-4 py-3 text-[13px] leading-[1.5] text-zinc-800 dark:text-zinc-200">
               <div className="whitespace-pre-wrap break-words">
                 {previewLines.map((line, idx) => (
                   <Fragment key={idx}>
@@ -327,7 +335,7 @@ export function SplitBillShareSheet({
           </div>
 
           {/* Quick Controls */}
-          <div className="space-y-3 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="space-y-3 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
             <div className="flex flex-wrap items-center gap-2">
               {target.kind === "split_bill" && canShowDetailed && (
                 <div className="flex flex-1 items-center rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
@@ -336,8 +344,8 @@ export function SplitBillShareSheet({
                     onClick={() => setDetailLevel("detailed")}
                     className={`min-h-[34px] flex-1 touch-manipulation rounded-full px-3 text-xs font-bold transition-colors ${
                       detailLevel === "detailed"
-                        ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
-                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                        ? "bg-[#0F0F12] text-white shadow-sm dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                        : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
                     }`}
                   >
                     Rinci
@@ -347,8 +355,8 @@ export function SplitBillShareSheet({
                     onClick={() => setDetailLevel("compact")}
                     className={`min-h-[34px] flex-1 touch-manipulation rounded-full px-3 text-xs font-bold transition-colors ${
                       detailLevel === "compact"
-                        ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
-                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                        ? "bg-[#0F0F12] text-white shadow-sm dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                        : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
                     }`}
                   >
                     Ringkas
@@ -362,8 +370,8 @@ export function SplitBillShareSheet({
                   onClick={() => setTone("casual")}
                   className={`min-h-[34px] flex-1 touch-manipulation rounded-full px-3 text-xs font-bold transition-colors ${
                     tone === "casual"
-                      ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
-                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                      ? "bg-[#0F0F12] text-white shadow-sm dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                      : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
                   }`}
                 >
                   Santai
@@ -373,8 +381,8 @@ export function SplitBillShareSheet({
                   onClick={() => setTone("formal")}
                   className={`min-h-[34px] flex-1 touch-manipulation rounded-full px-3 text-xs font-bold transition-colors ${
                     tone === "formal"
-                      ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
-                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                      ? "bg-[#0F0F12] text-white shadow-sm dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                      : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
                   }`}
                 >
                   Netral
@@ -384,14 +392,14 @@ export function SplitBillShareSheet({
 
             {target.kind === "split_bill" && (
               <label className="flex min-h-[42px] cursor-pointer items-center justify-between gap-3 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">
                   Sertakan bagian saya (Host)
                 </span>
                 <input
                   type="checkbox"
                   checked={includeHostShare}
                   onChange={(e) => setIncludeHostShare(e.target.checked)}
-                  className="h-4 w-4 accent-monetra-cobalt"
+                  className="h-4 w-4 accent-[#0F0F12] dark:accent-[#FAFAFA]"
                 />
               </label>
             )}
@@ -399,7 +407,7 @@ export function SplitBillShareSheet({
             {/* Payment Accounts Selector */}
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
                   Rekening Tujuan
                 </span>
@@ -410,7 +418,7 @@ export function SplitBillShareSheet({
                       handleCloseFromUi();
                       onOpenPaymentSettings();
                     }}
-                    className="text-[11px] font-bold text-monetra-cobaltStrong hover:underline dark:text-monetra-cobaltDarkText"
+                    className="text-[11px] font-bold text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-100"
                   >
                     {accounts.length > 0 ? "Kelola Rekening" : "+ Tambah Rekening"}
                   </button>
@@ -418,9 +426,9 @@ export function SplitBillShareSheet({
               </div>
 
               {isLoadingAccounts ? (
-                <div className="text-xs text-slate-400">Memuat rekening...</div>
+                <div className="text-xs text-zinc-500 dark:text-zinc-400">Memuat rekening...</div>
               ) : accounts.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-monetra-lightBorder bg-monetra-lightMuted/70 px-3 py-2.5 text-[11px] text-slate-500 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted/60 dark:text-slate-400">
+                <div className="rounded-2xl border border-dashed border-monetra-lightBorder bg-monetra-lightMuted/70 px-3 py-2.5 text-[11px] text-zinc-500 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted/60 dark:text-zinc-400">
                   Belum ada rekening tersimpan. Tambahkan di Pengaturan agar
                   otomatis muncul di footer tagihan.
                 </div>
@@ -435,8 +443,8 @@ export function SplitBillShareSheet({
                         onClick={() => toggleAccount(acc.id)}
                         className={`inline-flex min-h-[36px] touch-manipulation items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-all ${
                           selected
-                            ? "border-monetra-cobalt bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:border-blue-500/80 dark:bg-blue-950/60 dark:text-blue-200"
-                            : "border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 hover:text-slate-900 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
+                            ? "border-[#0F0F12] bg-[#0F0F12] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                            : "border-monetra-lightBorder bg-monetra-lightMuted text-zinc-600 hover:text-zinc-950 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-zinc-300 dark:hover:text-zinc-100"
                         }`}
                       >
                         {selected && (
@@ -457,9 +465,9 @@ export function SplitBillShareSheet({
           <div
             role="status"
             aria-live="polite"
-            className="mx-5 mb-2 flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white shadow-sm"
+            className="mx-5 mb-2 flex items-center justify-center gap-1.5 rounded-2xl bg-[#0F0F12] px-3 py-2 text-xs font-semibold text-white shadow-sm dark:bg-[#FAFAFA] dark:text-[#09090B]"
           >
-            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            <Check className="h-3.5 w-3.5 text-emerald-400 dark:text-emerald-600" aria-hidden="true" />
             <span>{copyToast}</span>
           </div>
         )}
@@ -469,10 +477,10 @@ export function SplitBillShareSheet({
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="flex min-h-[46px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 text-sm font-bold text-slate-800 transition-all hover:bg-slate-200/80 active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:hover:bg-slate-700"
+            className="flex min-h-[46px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 text-sm font-bold text-zinc-800 transition-all hover:bg-zinc-200/80 active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
             {copied ? (
-              <Check className="h-4 w-4 text-emerald-500" aria-hidden="true" />
+              <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             ) : (
               <Copy className="h-4 w-4" aria-hidden="true" />
             )}
@@ -482,7 +490,7 @@ export function SplitBillShareSheet({
           <button
             type="button"
             onClick={handleOpenWhatsApp}
-            className="flex min-h-[46px] flex-[1.3] touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+            className="flex min-h-[46px] flex-[1.3] touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] px-4 text-sm font-bold text-white transition-opacity hover:opacity-90 active:scale-[0.98] dark:bg-[#FAFAFA] dark:text-[#09090B]"
           >
             <ExternalLink className="h-4 w-4" aria-hidden="true" />
             <span>Kirim ke WhatsApp</span>
