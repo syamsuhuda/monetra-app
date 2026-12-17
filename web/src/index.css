@@ -7,6 +7,41 @@
   --app-height: 100dvh;
   --app-vh: 100vh;
   --app-vh: 100dvh;
+
+  /* Neo-Bank Bento Design Tokens (Light Mode) */
+  --monetra-canvas: #f2f4f7;
+  --monetra-surface: #ffffff;
+  --monetra-surface-muted: #f6f8fb;
+  --monetra-border: #e4e7ec;
+  --monetra-border-strong: #d0d5dd;
+  --monetra-ink: #0f172a;
+  --monetra-ink-secondary: #475467;
+  --monetra-ink-muted: #526071;
+  --monetra-accent: #2563eb;
+  --monetra-accent-strong: #1d4ed8;
+  --monetra-accent-soft: #eff6ff;
+  --monetra-focus: #2563eb;
+  --monetra-dock-bg: rgba(255, 255, 255, 0.88);
+  --monetra-dock-border: rgba(208, 213, 221, 0.85);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --monetra-canvas: #0b0e14;
+    --monetra-surface: #141923;
+    --monetra-surface-muted: #1b2230;
+    --monetra-border: #232b3b;
+    --monetra-border-strong: #323d52;
+    --monetra-ink: #f8fafc;
+    --monetra-ink-secondary: #a1aec2;
+    --monetra-ink-muted: #8b98ae;
+    --monetra-accent: #3b82f6;
+    --monetra-accent-strong: #60a5fa;
+    --monetra-accent-soft: rgba(59, 130, 246, 0.16);
+    --monetra-focus: #60a5fa;
+    --monetra-dock-bg: rgba(20, 25, 35, 0.88);
+    --monetra-dock-border: rgba(50, 61, 82, 0.9);
+  }
 }
 
 @layer base {
@@ -16,6 +51,8 @@
     height: var(--app-height, 100dvh);
     overflow: hidden;
     overscroll-behavior: none;
+    background-color: var(--monetra-canvas);
+    color: var(--monetra-ink);
     font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system,
       BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-tap-highlight-color: transparent;
@@ -23,30 +60,25 @@
 
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
-  a[href] {
+  a[href],
+  select:not(:disabled),
+  summary {
     cursor: pointer;
   }
 
   button:disabled,
-  [aria-disabled="true"] {
+  [aria-disabled="true"],
+  select:disabled {
     cursor: not-allowed;
   }
 
   button:focus-visible,
   a:focus-visible,
   textarea:focus-visible,
-  input:focus-visible {
-    outline: 2px solid #047857;
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--monetra-focus);
     outline-offset: 2px;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    button:focus-visible,
-    a:focus-visible,
-    textarea:focus-visible,
-    input:focus-visible {
-      outline-color: #34d399;
-    }
   }
 }
 
@@ -56,6 +88,10 @@
 
 .safe-pb {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.dock-safe-bottom {
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
 .no-scrollbar::-webkit-scrollbar {

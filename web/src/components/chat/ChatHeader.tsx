@@ -13,38 +13,32 @@ export function ChatHeader({
   onOpenSettings,
 }: ChatHeaderProps) {
   return (
-    <header className="flex flex-none shrink-0 items-center justify-between border-b border-monetra-lightBorder bg-monetra-lightCard px-4 py-2.5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-      <div className="flex items-center gap-2.5">
+    <header className="flex flex-none shrink-0 items-center justify-between border-b border-monetra-lightBorder bg-monetra-lightCard px-4 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+      <div className="flex min-w-0 items-center gap-3">
         <MonetraLogo size={36} />
-        <div>
-          <div className="flex items-center gap-1.5">
-            <h1 className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              Monetra
-            </h1>
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20"
-              title="Online"
-            />
-          </div>
-          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            Asisten keuangan Bos
+        <div className="min-w-0">
+          <h1 className="truncate text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+            Monetra
+          </h1>
+          <p className="truncate text-xs font-medium text-slate-500 dark:text-slate-400">
+            Asisten catatan keuangan
           </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={onBellClick}
           title="Pengingat Pinjaman"
           aria-label="Pengingat Pinjaman"
-          className="relative flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-slate-100/90 text-slate-700 transition-all duration-100 hover:border-emerald-400/70 hover:text-emerald-600 active:scale-[0.96] dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:border-emerald-500/70 dark:hover:text-emerald-400"
+          className="relative flex h-11 w-11 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 transition-colors duration-150 hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/50 dark:hover:text-monetra-cobaltDarkText"
         >
           <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
           {urgentDebtCount > 0 && (
             <span
               aria-label={`${urgentDebtCount} pinjaman perlu perhatian`}
-              className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white ring-2 ring-white dark:ring-slate-900"
+              className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold tabular-nums text-white ring-2 ring-white dark:ring-monetra-darkCard"
             >
               {urgentDebtCount}
             </span>
@@ -56,7 +50,7 @@ export function ChatHeader({
           onClick={onOpenSettings}
           title="Pengaturan & Akun"
           aria-label="Pengaturan & Akun"
-          className="relative flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-slate-100/90 text-slate-700 transition-all duration-100 hover:border-emerald-400/70 hover:text-emerald-600 active:scale-[0.96] dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:border-emerald-500/70 dark:hover:text-emerald-400"
+          className="relative flex h-11 w-11 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 transition-colors duration-150 hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/50 dark:hover:text-monetra-cobaltDarkText"
         >
           <Settings className="h-[18px] w-[18px]" aria-hidden="true" />
         </button>

@@ -126,56 +126,60 @@ function AuthenticatedShell({
   const urgentDebt = reminders?.overdue[0] ?? reminders?.dueSoon[0] ?? null;
 
   return (
-    <div className="fixed inset-0 flex h-[var(--app-height,100dvh)] w-full flex-col overflow-hidden bg-[#F7F9FC] dark:bg-[#0B1120]">
+    <div className="fixed inset-0 flex h-[var(--app-height,100dvh)] w-full flex-col overflow-hidden bg-monetra-lightBg dark:bg-monetra-darkBg">
       <div
         key="main-shell"
-        className="animate-view-enter mx-auto flex h-full w-full max-w-[480px] flex-col overflow-hidden bg-[#F7F9FC] sm:border-x sm:border-monetra-lightBorder sm:shadow-xl dark:bg-[#0B1120] sm:dark:border-monetra-darkBorder"
+        className="animate-view-enter relative mx-auto flex h-full w-full max-w-[480px] flex-col overflow-hidden bg-monetra-lightBg sm:border-x sm:border-monetra-lightBorder sm:shadow-xl dark:bg-monetra-darkBg sm:dark:border-monetra-darkBorder"
       >
-        {/* Sticky Debt Reminder Banner */}
+        {/* Neo-Bank Pill Debt Reminder Banner */}
         {reminders &&
           reminders.urgentCount > 0 &&
           urgentDebt &&
           !bannerDismissed && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-100">
-              <div className="flex min-w-0 items-center gap-2">
-                <CalendarClock
-                  className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
-                  aria-hidden="true"
-                />
-                <span className="truncate font-semibold">
-                  Utangku ke {urgentDebt.counterpartyName} (Rp
-                  {urgentDebt.remainingAmount.toLocaleString("id-ID")})
-                  {reminders.urgentCount > 1
-                    ? ` +${reminders.urgentCount - 1} lainnya`
-                    : ""}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleGoToDebts(urgentDebt.id)}
-                  className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white active:scale-95"
-                >
-                  Bayar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBannerDismissed(true)}
-                  aria-label="Tutup pengingat"
-                  className="rounded p-1 text-rose-600 hover:bg-rose-200/50 dark:text-rose-300"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+            <div className="shrink-0 px-3.5 pt-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200/90 bg-rose-50 px-3.5 py-2 text-xs text-rose-950 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-100">
+                <div className="flex min-w-0 items-center gap-2">
+                  <CalendarClock
+                    className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-semibold tabular-nums">
+                    Utangku ke {urgentDebt.counterpartyName} (Rp
+                    {urgentDebt.remainingAmount.toLocaleString("id-ID")})
+                    {reminders.urgentCount > 1
+                      ? ` +${reminders.urgentCount - 1} lainnya`
+                      : ""}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleGoToDebts(urgentDebt.id)}
+                    className="min-h-[32px] touch-manipulation rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold text-white transition-colors hover:bg-rose-700 active:scale-95"
+                  >
+                    Bayar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBannerDismissed(true)}
+                    aria-label="Tutup pengingat"
+                    className="flex h-8 w-8 touch-manipulation items-center justify-center rounded-full text-rose-700 transition-colors hover:bg-rose-200/60 dark:text-rose-200 dark:hover:bg-rose-900/60"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
         {/* Main Content Area */}
-        <main className="flex min-h-0 flex-1 flex-col">
+        <main className="relative flex min-h-0 flex-1 flex-col">
           <div
             className={
               activeTab === "chat"
-                ? "animate-view-enter flex min-h-0 flex-1 flex-col"
+                ? `animate-view-enter flex min-h-0 flex-1 flex-col ${
+                    hideBottomNavForKeyboard ? "" : "pb-[84px]"
+                  }`
                 : "hidden"
             }
           >
@@ -212,26 +216,29 @@ function AuthenticatedShell({
           )}
 
           {activeTab === "history" && (
-            <HistoryTab
-              token={session.token}
-              onUnauthorized={onUnauthorized}
-              onGoToChatWithPrompt={handleGoToChatWithPrompt}
-              initialSubTab={historySubTab}
-              initialPayDebtId={payDebtId}
-              urgentDebtCount={reminders?.urgentCount ?? 0}
-              onConsumedPayIntent={() => setPayDebtId(null)}
-              onRemindersChanged={() => void loadReminders()}
-            />
+            <div className="flex min-h-0 flex-1 flex-col pb-[84px]">
+              <HistoryTab
+                token={session.token}
+                onUnauthorized={onUnauthorized}
+                onGoToChatWithPrompt={handleGoToChatWithPrompt}
+                initialSubTab={historySubTab}
+                initialPayDebtId={payDebtId}
+                urgentDebtCount={reminders?.urgentCount ?? 0}
+                onConsumedPayIntent={() => setPayDebtId(null)}
+                onRemindersChanged={() => void loadReminders()}
+              />
+            </div>
           )}
         </main>
 
-        {/* Bottom 3-Tab Navigation Bar (auto-hidden on mobile Chat while keyboard is open) */}
+        {/* Floating Pill 3-Tab Bottom Dock (auto-hidden on mobile Chat while keyboard is open) */}
         {!hideBottomNavForKeyboard && (
           <nav
             aria-label="Navigasi utama"
-            className="safe-pb flex-none shrink-0 border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95"
+            data-testid="floating-bottom-dock"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           >
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="pointer-events-auto mx-auto grid w-full max-w-[360px] grid-cols-3 items-center gap-1 rounded-full border border-[var(--monetra-dock-border)] bg-[var(--monetra-dock-bg)] p-1.5 shadow-[0_12px_32px_rgba(15,23,42,0.12)] backdrop-blur-xl dark:shadow-[0_16px_36px_rgba(0,0,0,0.48)]">
               {TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -245,31 +252,31 @@ function AuthenticatedShell({
                     type="button"
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`relative flex min-h-[48px] touch-manipulation flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[11px] font-bold transition-all duration-100 active:scale-[0.96] ${
+                    className={`relative flex min-h-[48px] touch-manipulation items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition-all duration-150 active:scale-[0.96] ${
                       isActive
-                        ? "border border-emerald-200/80 bg-emerald-50 text-emerald-700 shadow-[0_1px_2px_rgba(16,185,129,0.08)] dark:border-emerald-800/70 dark:bg-emerald-950/70 dark:text-emerald-300"
-                        : "border border-transparent text-slate-500 hover:bg-slate-100/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200"
+                        ? "bg-monetra-cobalt text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)] dark:bg-monetra-cobaltDark dark:text-white"
+                        : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white"
                     }`}
                   >
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-0.5 h-0.5 w-6 rounded-full bg-emerald-500 dark:bg-emerald-400"
-                      />
-                    )}
-                    <div className="relative">
+                    <div className="relative flex items-center justify-center">
                       <Icon
-                        className="h-5 w-5"
+                        className="h-[18px] w-[18px] shrink-0"
                         strokeWidth={isActive ? 2.4 : 2}
                         aria-hidden="true"
                       />
                       {showBadge && (
-                        <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white shadow-sm">
+                        <span
+                          className={`absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-extrabold tabular-nums ${
+                            isActive
+                              ? "bg-white text-rose-700"
+                              : "bg-rose-600 text-white"
+                          }`}
+                        >
                           {reminders.urgentCount}
                         </span>
                       )}
                     </div>
-                    <span>{tab.label}</span>
+                    <span className="truncate">{tab.label}</span>
                   </button>
                 );
               })}

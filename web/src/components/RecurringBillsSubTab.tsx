@@ -38,6 +38,10 @@ interface RecurringBillsSubTabProps {
   token: string;
   wallets: WebTransactionWallet[];
   onUnauthorized: () => void;
+  onSummaryCountsChange?: (counts: {
+    urgentCount: number;
+    dueThisMonthCount: number;
+  }) => void;
 }
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -125,6 +129,7 @@ export function RecurringBillsSubTab({
   token,
   wallets,
   onUnauthorized,
+  onSummaryCountsChange,
 }: RecurringBillsSubTabProps) {
   const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
   const [bills, setBills] = useState<RecurringBillItem[]>([]);
@@ -184,6 +189,10 @@ export function RecurringBillsSubTab({
         if (signal?.aborted) return;
         setBills(billsRes.bills);
         setSummary(billsRes.summary);
+        onSummaryCountsChange?.({
+          urgentCount: billsRes.summary.urgentCount,
+          dueThisMonthCount: billsRes.summary.dueThisMonthCount,
+        });
         if (catsRes) {
           setCategories(catsRes.filter((c) => c.type === "expense"));
         }
@@ -194,7 +203,7 @@ export function RecurringBillsSubTab({
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [token, onUnauthorized],
+    [token, onUnauthorized, onSummaryCountsChange],
   );
 
   useEffect(() => {
@@ -202,6 +211,20 @@ export function RecurringBillsSubTab({
     void loadData(controller.signal);
     return () => controller.abort();
   }, [loadData, dataVersion]);
+
+  useEffect(() => {
+    if (!formOpen && !payingBill) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (payingBill && !paySubmitting) {
+        setPayingBill(null);
+      } else if (formOpen && !formSubmitting) {
+        setFormOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [formOpen, formSubmitting, payingBill, paySubmitting]);
 
   const activeBills = useMemo(() => bills.filter((b) => b.isActive), [bills]);
   const pausedBills = useMemo(() => bills.filter((b) => !b.isActive), [bills]);
@@ -509,34 +532,34 @@ export function RecurringBillsSubTab({
   const renderDueBadge = (bill: RecurringBillItem) => {
     if (!bill.isActive) {
       return (
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+        <span className="rounded-full bg-monetra-lightMuted px-2.5 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-400">
           Dijeda
         </span>
       );
     }
     if (bill.daysUntilDue < 0) {
       return (
-        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/80 dark:text-rose-300">
+        <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-950/80 dark:text-rose-300">
           {bill.dueStatusLabel}
         </span>
       );
     }
     if (bill.daysUntilDue === 0) {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
+        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-950/80 dark:text-amber-300">
           Hari ini
         </span>
       );
     }
     if (bill.daysUntilDue <= 3) {
       return (
-        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
           {bill.dueStatusLabel}
         </span>
       );
     }
     return (
-      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
         {bill.dueStatusLabel}
       </span>
     );
@@ -547,24 +570,24 @@ export function RecurringBillsSubTab({
     return (
       <div
         key={bill.id}
-        className={`rounded-3xl border p-4 shadow-sm transition-opacity ${
+        className={`rounded-3xl border p-4 transition-opacity ${
           bill.isActive
             ? "border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
-            : "border-slate-200/70 bg-slate-50/70 opacity-75 dark:border-slate-800 dark:bg-slate-900/50"
+            : "border-monetra-lightBorder/80 bg-monetra-lightMuted/80 opacity-80 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted/60"
         }`}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+              <h3 className="truncate text-sm font-extrabold text-slate-900 dark:text-slate-50">
                 {bill.name}
               </h3>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <span className="rounded-full bg-monetra-cobaltSoft px-2.5 py-0.5 text-[11px] font-bold text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-blue-200">
                 {bill.cycleLabel}
               </span>
               {renderDueBadge(bill)}
             </div>
-            <p className="mt-1 text-base font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
+            <p className="mt-1.5 text-lg font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-slate-50">
               {isBalanceHidden ? "Rp••••••" : formatRupiah(bill.amount)}
             </p>
           </div>
@@ -573,7 +596,7 @@ export function RecurringBillsSubTab({
               type="button"
               onClick={() => openEditForm(bill)}
               aria-label={`Edit ${bill.name}`}
-              className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-monetra-lightMuted hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkMuted dark:hover:text-monetra-cobaltDarkText"
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -582,12 +605,12 @@ export function RecurringBillsSubTab({
               disabled={isBusy}
               onClick={() => void handleToggleActive(bill)}
               aria-label={bill.isActive ? `Jeda ${bill.name}` : `Aktifkan ${bill.name}`}
-              className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-monetra-lightMuted hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-monetra-darkMuted dark:hover:text-slate-100"
             >
               {bill.isActive ? (
                 <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
-                <PlayCircle className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                <PlayCircle className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               )}
             </button>
             <button
@@ -595,32 +618,35 @@ export function RecurringBillsSubTab({
               disabled={isBusy}
               onClick={() => void handleDeleteBill(bill)}
               aria-label={`Hapus ${bill.name}`}
-              className="rounded-xl p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/40"
+              className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl bg-monetra-lightMuted px-3 py-2 text-[11px] font-medium text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-400">
           <span className="inline-flex items-center gap-1">
-            <CalendarClock className="h-3 w-3" aria-hidden="true" />
-            Jatuh tempo: <strong className="text-slate-700 dark:text-slate-200">{formatYmdId(bill.nextDueDate)}</strong>
+            <CalendarClock className="h-3.5 w-3.5 text-monetra-cobalt dark:text-monetra-cobaltDarkText" aria-hidden="true" />
+            Jatuh tempo:{" "}
+            <strong className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+              {formatYmdId(bill.nextDueDate)}
+            </strong>
           </span>
           {bill.defaultWalletName && (
             <span className="inline-flex items-center gap-1">
-              <Wallet className="h-3 w-3" aria-hidden="true" />
+              <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
               {bill.defaultWalletName}
             </span>
           )}
           <span className="inline-flex items-center gap-1">
-            <Bell className="h-3 w-3" aria-hidden="true" />
+            <Bell className="h-3.5 w-3.5" aria-hidden="true" />
             {formatReminderBadges(bill.reminderDaysBefore)}
           </span>
         </div>
 
         {bill.notes && (
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
             {bill.notes}
           </p>
         )}
@@ -630,10 +656,10 @@ export function RecurringBillsSubTab({
             <button
               type="button"
               onClick={() => openPayModal(bill)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.98] hover:bg-emerald-700"
+              className="flex min-h-[42px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt px-3.5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
             >
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Tandai Dibayar
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>Tandai Dibayar</span>
             </button>
           </div>
         )}
@@ -642,76 +668,78 @@ export function RecurringBillsSubTab({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 pb-24 pt-4">
+    <div className="flex-1 overflow-y-auto px-4 pb-28 pt-4">
       {/* Monthly Commitment Summary Card */}
-      <div className="mb-4 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+      <div className="mb-4 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
               Komitmen Tagihan Bulan Ini
             </p>
-            <p className="mt-1 text-xl font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
+            <p className="mt-1 text-2xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-slate-50">
               {isBalanceHidden
                 ? "Rp••••••"
                 : formatRupiah(summary?.dueThisMonthTotal ?? 0)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              {summary?.dueThisMonthCount ?? 0} tagihan jatuh tempo bulan ini •{" "}
+            <p className="mt-1 text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
+              {summary?.dueThisMonthCount ?? 0} tagihan jatuh tempo bulan ini ·{" "}
               {summary?.activeCount ?? 0} aktif
             </p>
           </div>
           <button
             type="button"
             onClick={openCreateForm}
-            className="inline-flex shrink-0 items-center gap-1 rounded-2xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-95 hover:bg-emerald-700"
+            className="inline-flex min-h-[42px] shrink-0 touch-manipulation items-center gap-1.5 rounded-2xl bg-monetra-cobalt px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-95 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Tambah
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Tambah</span>
           </button>
         </div>
       </div>
 
       {statusBanner && (
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-200">
           <span>{statusBanner}</span>
           <button
             type="button"
             onClick={() => setStatusBanner(null)}
             aria-label="Tutup pesan"
-            className="rounded p-0.5 hover:bg-emerald-200/40"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       )}
 
       {errorMsg && (
-        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200">
+        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200">
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center py-12 text-slate-400">
-          <Loader2 className="h-5 w-5 animate-spin" />
+        <div className="flex items-center justify-center py-12 text-monetra-cobalt dark:text-monetra-cobaltDarkText">
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
         </div>
       ) : bills.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-slate-300 px-6 py-10 text-center dark:border-slate-700">
-          <CalendarClock className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
-          <p className="mt-2 text-sm font-bold text-slate-700 dark:text-slate-200">
+        <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard px-6 py-10 text-center dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-monetra-lightMuted text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-300">
+            <CalendarClock className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-sm font-extrabold text-slate-900 dark:text-slate-100">
             Belum ada tagihan rutin
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             Catat langganan bulanan, sewa VPS per 3 bulan, atau domain tahunan untuk pengingat otomatis WA pukul 08:00 WIB.
           </p>
           <button
             type="button"
             onClick={openCreateForm}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
+            className="mt-4 inline-flex min-h-[44px] touch-manipulation items-center gap-1.5 rounded-2xl bg-monetra-cobalt px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-95 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Tambah Tagihan Pertama
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Tambah Tagihan Pertama</span>
           </button>
         </div>
       ) : (
@@ -719,7 +747,7 @@ export function RecurringBillsSubTab({
           {activeBills.map(renderBillCard)}
           {pausedBills.length > 0 && (
             <div className="pt-2">
-              <p className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <p className="mb-2 px-1 text-xs font-bold text-slate-600 dark:text-slate-400">
                 Dijeda ({pausedBills.length})
               </p>
               <div className="space-y-2.5">{pausedBills.map(renderBillCard)}</div>
@@ -734,32 +762,37 @@ export function RecurringBillsSubTab({
           role="dialog"
           aria-modal="true"
           aria-label={editingBill ? "Edit Tagihan Rutin" : "Tambah Tagihan Rutin"}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-2 sm:items-center"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !formSubmitting) setFormOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
         >
-          <div className="max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl dark:bg-slate-900">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-50">
+          <div className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
                 {editingBill ? "Edit Tagihan Rutin" : "Tambah Tagihan Rutin"}
               </h2>
               <button
                 type="button"
+                disabled={formSubmitting}
                 onClick={() => setFormOpen(false)}
                 aria-label="Tutup form"
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
             {formError && (
-              <div className="mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
+              <div className="mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
                 {formError}
               </div>
             )}
 
             <form onSubmit={(e) => void handleSubmitForm(e)} className="space-y-3.5">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Nama Tagihan
                 </label>
                 <input
@@ -768,12 +801,12 @@ export function RecurringBillsSubTab({
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   placeholder="Contoh: Spotify, Sewa VPS, Domain"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                  className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50 dark:placeholder:text-slate-400 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Nominal Estimasi (Rp)
                 </label>
                 <input
@@ -783,12 +816,12 @@ export function RecurringBillsSubTab({
                   value={amountInput}
                   onChange={(e) => setAmountInput(formatDigitsGrouped(e.target.value))}
                   placeholder="55.000"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                  className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 placeholder:font-normal placeholder:text-slate-500 transition-colors focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50 dark:placeholder:text-slate-400 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Siklus Tagihan (Bulan)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -797,10 +830,10 @@ export function RecurringBillsSubTab({
                       key={preset.months}
                       type="button"
                       onClick={() => handleSelectCycleMonths(preset.months)}
-                      className={`rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                      className={`min-h-[36px] touch-manipulation rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                         intervalMonths === preset.months
-                          ? "bg-emerald-600 text-white"
-                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
+                          : "border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
                       }`}
                     >
                       {preset.label}
@@ -808,7 +841,9 @@ export function RecurringBillsSubTab({
                   ))}
                 </div>
                 <div className="mt-2 flex items-center gap-2">
-                  <span className="text-xs text-slate-500">Custom (bulan):</span>
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Custom (bulan):
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -820,14 +855,14 @@ export function RecurringBillsSubTab({
                       if (Number.isInteger(n) && n >= 1) setIntervalMonths(n);
                     }}
                     aria-label="Interval bulan custom"
-                    className="w-24 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-24 rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-1.5 text-xs font-bold tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Jatuh Tempo Berikutnya
                   </label>
                   <input
@@ -835,11 +870,11 @@ export function RecurringBillsSubTab({
                     required
                     value={nextDueDate}
                     onChange={(e) => handleNextDueDateChange(e.target.value)}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs font-semibold tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Tanggal Jangkar (1-31)
                   </label>
                   <input
@@ -852,23 +887,23 @@ export function RecurringBillsSubTab({
                       setDueDayTouched(true);
                       setDueDay(Number.parseInt(e.target.value, 10) || 1);
                     }}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs font-bold tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Jadwal Pengingat WA (08:00 WIB)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => setReminderPreset("short")}
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+                    className={`min-h-[36px] touch-manipulation rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                       reminderPreset === "short"
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
+                        : "border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
                     }`}
                   >
                     H-1 & Hari-H
@@ -876,10 +911,10 @@ export function RecurringBillsSubTab({
                   <button
                     type="button"
                     onClick={() => setReminderPreset("long")}
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+                    className={`min-h-[36px] touch-manipulation rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                       reminderPreset === "long"
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
+                        : "border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
                     }`}
                   >
                     H-7, H-1 & Hari-H
@@ -887,10 +922,10 @@ export function RecurringBillsSubTab({
                   <button
                     type="button"
                     onClick={() => setReminderPreset("custom")}
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+                    className={`min-h-[36px] touch-manipulation rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                       reminderPreset === "custom"
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
+                        : "border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
                     }`}
                   >
                     Custom
@@ -902,20 +937,20 @@ export function RecurringBillsSubTab({
                     value={customReminderStr}
                     onChange={(e) => setCustomReminderStr(e.target.value)}
                     placeholder="Contoh: 14, 7, 1, 0"
-                    className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="mt-2 w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   />
                 )}
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Dompet Utama
                   </label>
                   <select
                     value={selectedWalletId}
                     onChange={(e) => setSelectedWalletId(e.target.value)}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-xs text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   >
                     <option value="">Pilih nanti saat bayar</option>
                     {wallets.map((w) => (
@@ -926,13 +961,13 @@ export function RecurringBillsSubTab({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Kategori
                   </label>
                   <select
                     value={selectedCategoryId}
                     onChange={(e) => setSelectedCategoryId(e.target.value)}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-xs text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   >
                     <option value="">Otomatis (Tagihan)</option>
                     {categories.map((cat) => (
@@ -945,7 +980,7 @@ export function RecurringBillsSubTab({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Catatan (Opsional)
                 </label>
                 <input
@@ -954,17 +989,17 @@ export function RecurringBillsSubTab({
                   value={notesInput}
                   onChange={(e) => setNotesInput(e.target.value)}
                   placeholder="Contoh: Paket family / akun utama"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                  className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50 dark:placeholder:text-slate-400 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={formSubmitting}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
+                className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-3 text-sm font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
               >
-                {formSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                {editingBill ? "Simpan Perubahan" : "Simpan Tagihan"}
+                {formSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                <span>{editingBill ? "Simpan Perubahan" : "Simpan Tagihan"}</span>
               </button>
             </form>
           </div>
@@ -977,26 +1012,31 @@ export function RecurringBillsSubTab({
           role="dialog"
           aria-modal="true"
           aria-label={`Konfirmasi bayar ${payingBill.name}`}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-2 sm:items-center"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !paySubmitting) setPayingBill(null);
+          }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
         >
-          <div className="w-full max-w-[440px] rounded-3xl bg-white p-5 shadow-2xl dark:bg-slate-900">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-50">
-                Konfirmasi Bayar — {payingBill.name}
+          <div className="safe-pb animate-slide-up-fade w-full max-w-[440px] rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+                Konfirmasi Bayar: {payingBill.name}
               </h2>
               <button
                 type="button"
+                disabled={paySubmitting}
                 onClick={() => setPayingBill(null)}
                 aria-label="Tutup konfirmasi bayar"
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mb-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
               Siklus jatuh tempo{" "}
-              <strong className="text-slate-700 dark:text-slate-200">
+              <strong className="font-bold tabular-nums text-slate-900 dark:text-slate-100">
                 {formatYmdId(payingBill.nextDueDate)}
               </strong>{" "}
               ({payingBill.cycleLabel}). Saldo dompet akan berkurang sesuai nominal bayar aktual.
@@ -1011,9 +1051,9 @@ export function RecurringBillsSubTab({
               </div>
             )}
 
-            <form onSubmit={(e) => void handleConfirmPay(e)} className="space-y-3">
+            <form onSubmit={(e) => void handleConfirmPay(e)} className="space-y-3.5">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Dompet Pembayaran
                 </label>
                 <select
@@ -1023,7 +1063,7 @@ export function RecurringBillsSubTab({
                     payIdempotencyKeyRef.current = generateIdempotencyKey();
                     setPayWalletId(e.target.value);
                   }}
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                  className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                 >
                   <option value="">Pilih dompet...</option>
                   {wallets.map((w) => (
@@ -1036,7 +1076,7 @@ export function RecurringBillsSubTab({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Nominal Aktual (Rp)
                   </label>
                   <input
@@ -1048,11 +1088,11 @@ export function RecurringBillsSubTab({
                       payIdempotencyKeyRef.current = generateIdempotencyKey();
                       setPayAmountInput(formatDigitsGrouped(e.target.value));
                     }}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-monetra-cobalt focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50 dark:focus:border-monetra-cobaltDark dark:focus:bg-monetra-darkCard"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Tanggal Bayar (WIB)
                   </label>
                   <input
@@ -1063,7 +1103,7 @@ export function RecurringBillsSubTab({
                       payIdempotencyKeyRef.current = generateIdempotencyKey();
                       setPayDateInput(e.target.value);
                     }}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-xs font-semibold tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-50"
                   />
                 </div>
               </div>
@@ -1071,18 +1111,19 @@ export function RecurringBillsSubTab({
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"
+                  disabled={paySubmitting}
                   onClick={() => setPayingBill(null)}
-                  className="flex-1 rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                  className="min-h-[46px] flex-1 touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted py-2.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-200/70 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={paySubmitting}
-                  className="flex flex-[2] items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-60"
+                  className="flex min-h-[46px] flex-[2] touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                 >
-                  {paySubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Konfirmasi Dibayar
+                  {paySubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  <span>Konfirmasi Dibayar</span>
                 </button>
               </div>
             </form>

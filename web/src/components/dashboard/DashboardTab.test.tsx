@@ -387,4 +387,44 @@ describe("DashboardTab", () => {
       "Rp75.000/hari",
     );
   });
+
+  it("renders Darurat tag on emergency wallets, opens PeriodPickerSheet from Period Pill and closes on Escape", async () => {
+    const base = makeBaseDashboard("2026-11", 5_000_000);
+    base.wallets = [
+      { id: "w-bca", name: "BCA", balance: 3_000_000, isDefault: true },
+      { id: "w-rdpu", name: "RDPU", balance: 2_000_000, isEmergencyFund: true },
+    ];
+    vi.mocked(api.fetchDashboard).mockResolvedValue(base);
+    vi.mocked(api.fetchDashboardAnalytics).mockResolvedValue(
+      makeAnalytics("2026-11"),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <FinancialDataProvider>
+        <DashboardTab
+          token="test-token"
+          onUnauthorized={vi.fn()}
+          onGoToChatWithPrompt={vi.fn()}
+        />
+      </FinancialDataProvider>,
+    );
+
+    const walletStrip = await screen.findByTestId("wallet-strip-section");
+    expect(walletStrip).toHaveTextContent("Darurat");
+    expect(walletStrip).toHaveTextContent("Utama");
+    expect(
+      screen.getByRole("button", { name: "Kelola dompet" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Pilih bulan dan tahun" }));
+    expect(
+      screen.getByRole("dialog", { name: "Pilih periode" }),
+    ).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: "Pilih periode" }),
+    ).not.toBeInTheDocument();
+  });
 });

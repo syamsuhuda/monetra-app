@@ -217,7 +217,7 @@ describe("SwipeableMessageRow", () => {
 
     expect(
       screen.getByText(
-        "Foto struk dihapus otomatis untuk hemat penyimpanan — detail catatan tetap tersimpan",
+        "Foto struk dihapus otomatis untuk hemat penyimpanan. Detail catatan tetap tersimpan.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();

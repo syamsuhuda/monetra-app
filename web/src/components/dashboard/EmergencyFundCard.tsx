@@ -98,19 +98,19 @@ export function EmergencyFundCard({
       <section
         data-testid="emergency-fund-card"
         aria-label="Dana Darurat dan Ketahanan"
-        className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <ShieldCheck
-            className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+            className="h-4 w-4 shrink-0 text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
             aria-hidden="true"
           />
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+          <h2 className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Dana Darurat &amp; Ketahanan
           </h2>
         </div>
 
-        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
           Belum ada dompet yang ditandai sebagai Dana Darurat. Tandai rekening
           tabungan khusus agar saldo harianmu tetap rapi dan ketahanan bulanan
           otomatis terhitung.
@@ -119,7 +119,7 @@ export function EmergencyFundCard({
         <button
           type="button"
           onClick={onOpenWalletManager}
-          className="mt-3 inline-flex touch-manipulation items-center gap-1.5 rounded-xl bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300"
+          className="mt-3.5 inline-flex min-h-[44px] touch-manipulation items-center gap-1.5 rounded-2xl bg-monetra-cobaltSoft px-3.5 py-2 text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 active:scale-95 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-950"
         >
           <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Atur di Kelola Dompet</span>
@@ -135,15 +135,15 @@ export function EmergencyFundCard({
     <section
       data-testid="emergency-fund-card"
       aria-label="Dana Darurat dan Ketahanan"
-      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-2">
           <ShieldCheck
-            className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+            className="h-4 w-4 shrink-0 text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
             aria-hidden="true"
           />
-          <h2 className="truncate text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+          <h2 className="truncate text-xs font-bold text-slate-700 dark:text-slate-200">
             Dana Darurat &amp; Ketahanan
           </h2>
         </div>
@@ -155,7 +155,7 @@ export function EmergencyFundCard({
             setSaveError(null);
             setIsEditingTarget((v) => !v);
           }}
-          className="inline-flex shrink-0 touch-manipulation items-center gap-1 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-2.5 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300"
+          className="inline-flex min-h-[34px] shrink-0 touch-manipulation items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-200/60 active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
           <span>Target {emergencyFund.targetMonths} bln</span>
@@ -163,7 +163,7 @@ export function EmergencyFundCard({
       </div>
 
       {/* Main Runway Headline */}
-      <div className="mt-2.5 flex items-baseline justify-between gap-2">
+      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <div
           data-testid="emergency-fund-runway-value"
           className="text-2xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-slate-50"
@@ -174,7 +174,7 @@ export function EmergencyFundCard({
               : `${formatRunwayId(emergencyFund.runwayMonths)} bulan`
             : "Belum terhitung"}
         </div>
-        <span className="shrink-0 text-xs font-bold tabular-nums text-sky-700 dark:text-sky-300">
+        <span className="shrink-0 text-xs font-bold tabular-nums text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText">
           {emergencyFund.runwayMonths !== null
             ? isBalanceHidden
               ? "••% dari target"
@@ -184,14 +184,14 @@ export function EmergencyFundCard({
       </div>
 
       {/* Progress Bar */}
-      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+      <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-monetra-darkMuted">
         <div
           data-testid="emergency-fund-progress-bar"
           className={`h-full rounded-full transition-all duration-300 ${
             isTargetReached
               ? "bg-emerald-500"
               : emergencyFund.progressPercent >= 50
-                ? "bg-sky-500"
+                ? "bg-monetra-cobalt dark:bg-monetra-cobaltDark"
                 : "bg-amber-500"
           }`}
           style={{ width: `${Math.min(100, Math.max(0, emergencyFund.progressPercent))}%` }}
@@ -200,11 +200,11 @@ export function EmergencyFundCard({
 
       {/* Inline Target Editor */}
       {isEditingTarget && (
-        <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-700 dark:bg-slate-800/60">
-          <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+        <div className="mt-3.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+          <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
             Ubah Target Ketahanan (Bulan)
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {TARGET_PRESETS.map((preset) => (
               <button
                 key={preset}
@@ -214,10 +214,10 @@ export function EmergencyFundCard({
                   setTargetInput(String(preset));
                   void handleSaveTarget(preset);
                 }}
-                className={`rounded-xl px-2.5 py-1 text-xs font-bold transition-colors ${
+                className={`min-h-[36px] touch-manipulation rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
                   emergencyFund.targetMonths === preset
-                    ? "bg-sky-600 text-white"
-                    : "bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-200"
+                    ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltDark"
+                    : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:bg-slate-800"
                 }`}
               >
                 {preset} bulan
@@ -231,13 +231,13 @@ export function EmergencyFundCard({
                 value={targetInput}
                 onChange={(e) => setTargetInput(e.target.value)}
                 aria-label="Target bulan custom"
-                className="w-16 rounded-xl border border-slate-300 bg-white px-2 py-1 text-xs font-bold tabular-nums text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                className="h-9 w-16 rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 py-1 text-xs font-bold tabular-nums text-slate-900 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
               />
               <button
                 type="button"
                 disabled={isSaving}
                 onClick={handleSubmitCustomTarget}
-                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60"
+                className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-xl bg-monetra-cobalt px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong disabled:opacity-60 dark:bg-monetra-cobaltDark dark:hover:bg-blue-600"
               >
                 {isSaving ? (
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -249,7 +249,7 @@ export function EmergencyFundCard({
             </div>
           </div>
           {saveError && (
-            <p className="mt-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+            <p className="mt-2 text-xs font-medium text-rose-700 dark:text-rose-400">
               {saveError}
             </p>
           )}
@@ -257,39 +257,39 @@ export function EmergencyFundCard({
       )}
 
       {/* Breakdown Details */}
-      <div className="mt-3 space-y-2 rounded-2xl bg-[#F7F9FC] p-3 text-[11px] dark:bg-[#0B1120]">
+      <div className="mt-3.5 space-y-2 rounded-2xl border border-monetra-lightBorder/80 bg-monetra-lightMuted p-3.5 text-[11px] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-slate-500 dark:text-slate-400">
+          <span className="font-medium text-slate-600 dark:text-slate-400">
             Total dana darurat ({emergencyFund.emergencyWalletNames.join(", ")})
           </span>
-          <span className="shrink-0 font-bold tabular-nums text-slate-800 dark:text-slate-100">
+          <span className="shrink-0 font-bold tabular-nums text-slate-900 dark:text-slate-50">
             {mask(formatRupiah(emergencyFund.emergencyFundBalance))}
           </span>
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-slate-500 dark:text-slate-400">
+          <span className="font-medium text-slate-600 dark:text-slate-400">
             {getBaselineLabel(emergencyFund)}
           </span>
-          <span className="shrink-0 font-bold tabular-nums text-slate-800 dark:text-slate-100">
+          <span className="shrink-0 font-bold tabular-nums text-slate-900 dark:text-slate-50">
             {emergencyFund.monthlyExpenseBaseline > 0
               ? mask(`${formatRupiah(emergencyFund.monthlyExpenseBaseline)}/bln`)
-              : "—"}
+              : "-"}
           </span>
         </div>
 
         {emergencyFund.runwayMonths !== null && (
-          <div className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2 border-t border-monetra-lightBorder pt-2.5 dark:border-monetra-darkBorder">
             {isTargetReached ? (
               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                Target {emergencyFund.targetMonths} bulan sudah tercapai!
+                Target {emergencyFund.targetMonths} bulan sudah tercapai.
               </span>
             ) : (
               <>
-                <span className="text-slate-500 dark:text-slate-400">
+                <span className="font-medium text-slate-600 dark:text-slate-400">
                   Kekurangan menuju target {emergencyFund.targetMonths} bulan
                 </span>
-                <span className="shrink-0 font-bold tabular-nums text-amber-700 dark:text-amber-300">
+                <span className="shrink-0 font-bold tabular-nums text-amber-800 dark:text-amber-300">
                   {mask(formatRupiah(emergencyFund.shortfallAmount))}
                 </span>
               </>

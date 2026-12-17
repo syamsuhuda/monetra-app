@@ -313,6 +313,17 @@ export function BackupRestoreSheet({
     onClose();
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isCreatingBackup && !isRestoringBusy) {
+        resetAndClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   if (!isOpen) return null;
 
   const isBusy = isCreatingBackup || isRestoringBusy;
@@ -496,7 +507,7 @@ export function BackupRestoreSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isBusy) resetAndClose();
       }}
@@ -505,45 +516,45 @@ export function BackupRestoreSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby="backup-sheet-title"
-        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-[#F7F9FC] p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-[#0B1120]"
+        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightBg px-5 pb-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkBg"
       >
-        {/* Mobile drag handle */}
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
-
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300">
-              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+        {/* Sticky Header & Drag Handle */}
+        <div className="sticky top-0 z-10 -mx-5 mb-4 border-b border-monetra-lightBorder bg-monetra-lightBg px-5 pb-3.5 pt-3 dark:border-monetra-darkBorder dark:bg-monetra-darkBg">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
+                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="backup-sheet-title"
+                  className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50"
+                >
+                  Backup & Restore Terenkripsi
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Terenkripsi di perangkatmu (AES-256)
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h2
-                id="backup-sheet-title"
-                className="text-base font-bold text-slate-900 dark:text-slate-50"
-              >
-                Backup & Restore Terenkripsi
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Enkripsi lokal AES-256-GCM • Zero-Knowledge
-              </p>
-            </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={resetAndClose}
+              aria-label="Tutup backup dan restore"
+              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 transition-colors hover:bg-monetra-lightMuted active:scale-[0.96] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-monetra-darkMuted"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={resetAndClose}
-            aria-label="Tutup backup dan restore"
-            className="flex h-10 w-10 shrink-0 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
         </div>
 
         {/* Tab Switcher */}
         <div
           role="tablist"
           aria-label="Mode backup dan pemulihan"
-          className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1 dark:border-slate-800 dark:bg-slate-900"
+          className="grid grid-cols-2 gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
         >
           <button
             type="button"
@@ -554,9 +565,9 @@ export function BackupRestoreSheet({
               setActiveTab("backup");
               setBackupError(null);
             }}
-            className={`flex min-h-[40px] touch-manipulation items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-colors ${
+            className={`flex min-h-[40px] touch-manipulation items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors ${
               activeTab === "backup"
-                ? "bg-white text-emerald-700 shadow-sm dark:bg-slate-800 dark:text-emerald-300"
+                ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             }`}
           >
@@ -572,9 +583,9 @@ export function BackupRestoreSheet({
               setActiveTab("restore");
               setRestoreError(null);
             }}
-            className={`flex min-h-[40px] touch-manipulation items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-colors ${
+            className={`flex min-h-[40px] touch-manipulation items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors ${
               activeTab === "restore"
-                ? "bg-white text-emerald-700 shadow-sm dark:bg-slate-800 dark:text-emerald-300"
+                ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             }`}
           >
@@ -587,18 +598,18 @@ export function BackupRestoreSheet({
         {activeTab === "backup" && (
           <form onSubmit={(e) => void handleCreateBackup(e)} className="mt-4 space-y-3.5">
             {safetyBackupNotice && (
-              <div className="rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-200">
+              <div className="rounded-2xl border border-blue-200 bg-monetra-cobaltSoft px-3.5 py-2.5 text-xs text-slate-800 dark:border-blue-900/70 dark:bg-blue-950/50 dark:text-blue-200">
                 Simpan cadangan data saat ini dulu, lalu kembali ke tab{" "}
                 <strong>Pulihkan Data</strong> untuk melanjutkan.
               </div>
             )}
 
             {/* Key Mode Selector */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
                 Metode Penguncian File Backup
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={isBusy}
@@ -606,10 +617,10 @@ export function BackupRestoreSheet({
                     setKeyMode("passphrase");
                     setBackupError(null);
                   }}
-                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+                  className={`flex min-h-[42px] touch-manipulation items-center justify-center gap-1.5 rounded-2xl border px-2.5 text-xs font-bold transition-colors ${
                     keyMode === "passphrase"
-                      ? "border-emerald-500 bg-emerald-50 text-emerald-800 dark:border-emerald-500/80 dark:bg-emerald-950/60 dark:text-emerald-200"
-                      : "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
+                      ? "border-monetra-cobalt bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:border-blue-500/80 dark:bg-blue-950/60 dark:text-blue-200"
+                      : "border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
                   }`}
                 >
                   <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -622,10 +633,10 @@ export function BackupRestoreSheet({
                     setKeyMode("recovery");
                     setBackupError(null);
                   }}
-                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+                  className={`flex min-h-[42px] touch-manipulation items-center justify-center gap-1.5 rounded-2xl border px-2.5 text-xs font-bold transition-colors ${
                     keyMode === "recovery"
-                      ? "border-emerald-500 bg-emerald-50 text-emerald-800 dark:border-emerald-500/80 dark:bg-emerald-950/60 dark:text-emerald-200"
-                      : "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
+                      ? "border-monetra-cobalt bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:border-blue-500/80 dark:bg-blue-950/60 dark:text-blue-200"
+                      : "border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
                   }`}
                 >
                   <FileKey2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -650,13 +661,13 @@ export function BackupRestoreSheet({
                         value={passphrase}
                         onChange={(e) => setPassphrase(e.target.value)}
                         placeholder="Contoh: KopiPagi-2026!"
-                        className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 pr-10 text-sm text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                       />
                       <button
                         type="button"
                         aria-label={showPassphrase ? "Sembunyikan sandi" : "Tampilkan sandi"}
                         onClick={() => setShowPassphrase((v) => !v)}
-                        className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700"
+                        className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-700"
                       >
                         {showPassphrase ? (
                           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -701,7 +712,7 @@ export function BackupRestoreSheet({
                       value={confirmPassphrase}
                       onChange={(e) => setConfirmPassphrase(e.target.value)}
                       placeholder="Ketik ulang kata sandi"
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 text-sm text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                     />
                     {confirmPassphrase.length > 0 && confirmPassphrase !== passphrase && (
                       <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
@@ -712,7 +723,7 @@ export function BackupRestoreSheet({
                 </div>
               ) : (
                 <div className="mt-3 space-y-2.5">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/80">
+                  <div className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                         Kunci Pemulihan 256-Bit
@@ -732,14 +743,14 @@ export function BackupRestoreSheet({
                     </div>
                     <p
                       data-testid="recovery-key-display"
-                      className="mt-2 select-all break-all rounded-lg bg-white p-2.5 font-mono text-xs leading-relaxed text-slate-900 dark:bg-slate-900 dark:text-emerald-300"
+                      className="mt-2 select-all break-all rounded-xl border border-monetra-lightBorder bg-monetra-lightCard p-2.5 font-mono text-xs leading-relaxed text-slate-900 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-blue-200"
                     >
                       {recoveryKey}
                     </p>
                     <button
                       type="button"
                       onClick={() => void handleCopyRecoveryKey()}
-                      className="mt-2 flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      className="mt-2 flex min-h-[40px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-monetra-cobaltSoft text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 dark:border-blue-900/70 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-950/80"
                     >
                       {copiedRecoveryKey ? (
                         <>
@@ -760,7 +771,7 @@ export function BackupRestoreSheet({
                       type="checkbox"
                       checked={savedRecoveryKeyAck}
                       onChange={(e) => setSavedRecoveryKeyAck(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-monetra-cobalt"
                     />
                     <span>
                       Saya sudah menyimpan kunci pemulihan 64 karakter ini di tempat
@@ -772,12 +783,12 @@ export function BackupRestoreSheet({
             </div>
 
             {/* Step-Up PIN */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
               <label
                 htmlFor="backup-stepup-pin"
                 className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100"
               >
-                <KeyRound className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <KeyRound className="h-3.5 w-3.5 text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText" aria-hidden="true" />
                 <span>Verifikasi PIN Monetra (6 Digit)</span>
               </label>
               <input
@@ -789,12 +800,12 @@ export function BackupRestoreSheet({
                 value={backupPin}
                 onChange={(e) => setBackupPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="••••••"
-                className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-emerald-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="mt-2 min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 text-center text-base font-bold tracking-[0.4em] tabular-nums text-slate-900 outline-none focus:border-monetra-cobalt disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
               />
             </div>
 
             {/* Amber Zero-Knowledge Warning */}
-            <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               <span>
                 Server Monetra <strong>tidak pernah menyimpan</strong> kata sandi atau
@@ -815,7 +826,7 @@ export function BackupRestoreSheet({
             )}
 
             {backupSuccess && (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200">
+              <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200">
                 <div className="flex items-center gap-2 font-bold">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                   <span>Backup terenkripsi berhasil diunduh!</span>
@@ -823,7 +834,7 @@ export function BackupRestoreSheet({
                 <p className="mt-1 break-all font-mono text-[11px] opacity-90">
                   {backupSuccess.fileName}
                 </p>
-                <p className="mt-1 text-[11px]">
+                <p className="mt-1 text-[11px] tabular-nums">
                   Isi: {backupSuccess.walletCount} dompet • {backupSuccess.transactionCount}{" "}
                   transaksi • {backupSuccess.debtCount} utang/piutang.
                 </p>
@@ -839,7 +850,7 @@ export function BackupRestoreSheet({
                         },
                       )
                     }
-                    className="inline-flex min-h-[36px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    className="inline-flex min-h-[40px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Unduh Ulang</span>
@@ -877,7 +888,7 @@ export function BackupRestoreSheet({
                               // User cancelled share sheet
                             });
                         }}
-                        className="inline-flex min-h-[36px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                        className="inline-flex min-h-[40px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                       >
                         <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Bagikan File</span>
@@ -890,7 +901,7 @@ export function BackupRestoreSheet({
             <button
               type="submit"
               disabled={!canSubmitBackup}
-              className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
             >
               {isCreatingBackup ? (
                 <>
@@ -912,7 +923,7 @@ export function BackupRestoreSheet({
           <div className="mt-4 space-y-3.5">
             {/* Step Indicator */}
             {restoreStep < 4 && (
-              <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center justify-between gap-2">
                 {[
                   { step: 1, label: "1. File & Kunci" },
                   { step: 2, label: "2. Pratinjau" },
@@ -920,12 +931,12 @@ export function BackupRestoreSheet({
                 ].map((s) => (
                   <div
                     key={s.step}
-                    className={`flex-1 rounded-xl py-1.5 text-center text-[11px] font-bold ${
+                    className={`flex-1 rounded-full py-1.5 text-center text-[11px] font-bold ${
                       restoreStep === s.step
-                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
+                        ? "bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-blue-200"
                         : restoreStep > s.step
-                          ? "bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                          : "bg-slate-100 text-slate-400 dark:bg-slate-900 dark:text-slate-500"
+                          ? "bg-monetra-lightMuted text-slate-700 dark:bg-monetra-darkMuted dark:text-slate-300"
+                          : "bg-monetra-lightCard text-slate-400 dark:bg-monetra-darkCard dark:text-slate-500"
                     }`}
                   >
                     {s.label}
@@ -937,7 +948,7 @@ export function BackupRestoreSheet({
             {/* STEP 1: Pick file + Decrypt + Validate */}
             {restoreStep === 1 && (
               <form onSubmit={(e) => void handleDecryptAndValidate(e)} className="space-y-3.5">
-                <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                   <label
                     htmlFor="restore-file-input"
                     className="block text-xs font-bold text-slate-800 dark:text-slate-100"
@@ -953,18 +964,18 @@ export function BackupRestoreSheet({
                     type="file"
                     accept=".monetra-backup,.json,application/json"
                     onChange={(e) => void handleSelectBackupFile(e)}
-                    className="mt-2.5 block w-full text-xs text-slate-600 file:mr-3 file:min-h-[38px] file:rounded-xl file:border-0 file:bg-emerald-50 file:px-3 file:text-xs file:font-bold file:text-emerald-700 hover:file:bg-emerald-100 dark:text-slate-300 dark:file:bg-emerald-950/70 dark:file:text-emerald-300"
+                    className="mt-2.5 block w-full text-xs text-slate-600 file:mr-3 file:min-h-[40px] file:rounded-xl file:border-0 file:bg-monetra-cobaltSoft file:px-3.5 file:text-xs file:font-bold file:text-monetra-cobaltStrong hover:file:bg-blue-100 dark:text-slate-300 dark:file:bg-blue-950/70 dark:file:text-blue-200"
                   />
 
                   {parsedEnvelope && selectedFileName && (
-                    <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/30">
-                      <div className="truncate font-bold text-emerald-900 dark:text-emerald-200">
+                    <div className="mt-3 rounded-2xl border border-blue-200/80 bg-monetra-cobaltSoft/70 p-3 text-xs dark:border-blue-900/60 dark:bg-blue-950/40">
+                      <div className="truncate font-bold text-slate-900 dark:text-blue-100">
                         {selectedFileName}
                       </div>
-                      <div className="mt-1 text-[11px] text-emerald-800/90 dark:text-emerald-300/90">
+                      <div className="mt-1 text-[11px] text-slate-600 dark:text-blue-200/80">
                         Dibuat: {formatWibDateTime(parsedEnvelope.createdAt)}
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-2 text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
+                      <div className="mt-1 flex flex-wrap gap-2 text-[11px] font-semibold tabular-nums text-monetra-cobaltStrong dark:text-blue-200">
                         <span>{parsedEnvelope.summaryHint.walletCount} dompet</span>
                         <span>•</span>
                         <span>{parsedEnvelope.summaryHint.transactionCount} transaksi</span>
@@ -976,7 +987,7 @@ export function BackupRestoreSheet({
                 </div>
 
                 {parsedEnvelope && (
-                  <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                     <label
                       htmlFor="restore-secret-input"
                       className="block text-xs font-bold text-slate-800 dark:text-slate-100"
@@ -991,13 +1002,13 @@ export function BackupRestoreSheet({
                         value={restoreSecret}
                         onChange={(e) => setRestoreSecret(e.target.value)}
                         placeholder="Masukkan kata sandi atau kunci 64 karakter"
-                        className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 pr-10 text-sm text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                       />
                       <button
                         type="button"
                         aria-label={showRestoreSecret ? "Sembunyikan kunci" : "Tampilkan kunci"}
                         onClick={() => setShowRestoreSecret((v) => !v)}
-                        className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700"
+                        className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-700"
                       >
                         {showRestoreSecret ? (
                           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -1025,7 +1036,7 @@ export function BackupRestoreSheet({
                     restoreSecret.length < MIN_PASSPHRASE_LENGTH ||
                     isBusy
                   }
-                  className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                 >
                   {isRestoringBusy ? (
                     <>
@@ -1042,7 +1053,7 @@ export function BackupRestoreSheet({
             {/* STEP 2: Comparison Preview */}
             {restoreStep === 2 && validationResult && (
               <div className="space-y-3.5">
-                <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
                       Perbandingan Data
@@ -1052,16 +1063,16 @@ export function BackupRestoreSheet({
                     </span>
                   </div>
 
-                  <div className="mt-2.5 overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800">
+                  <div className="mt-2.5 overflow-hidden rounded-2xl border border-monetra-lightBorder dark:border-monetra-darkBorder">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-bold text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
+                      <thead className="bg-monetra-lightMuted text-[11px] font-bold text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-300">
                         <tr>
                           <th className="px-3 py-2">Jenis Data</th>
                           <th className="px-2 py-2 text-right">Saat Ini</th>
                           <th className="px-3 py-2 text-right">Backup</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      <tbody className="divide-y divide-monetra-lightBorder dark:divide-monetra-darkBorder">
                         {COMPARISON_ROWS.map((row) => {
                           const curr = validationResult.currentCounts[row.key] ?? 0;
                           const next = validationResult.backupCounts[row.key] ?? 0;
@@ -1077,7 +1088,7 @@ export function BackupRestoreSheet({
                               <td
                                 className={`px-3 py-1.5 text-right font-bold tabular-nums ${
                                   changed
-                                    ? "text-emerald-700 dark:text-emerald-300"
+                                    ? "text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
                                     : "text-slate-700 dark:text-slate-300"
                                 }`}
                               >
@@ -1098,7 +1109,7 @@ export function BackupRestoreSheet({
                   return (
                     <div
                       data-testid="restore-legacy-warnings"
-                      className="space-y-1.5 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200"
+                      className="space-y-1.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200"
                     >
                       {allWarnings.map((w, idx) => (
                         <p key={idx} className="leading-relaxed">
@@ -1109,7 +1120,7 @@ export function BackupRestoreSheet({
                   );
                 })()}
 
-                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                   <span>
                     Seluruh data keuangan saat ini akan diganti dengan isi file backup secara
@@ -1124,7 +1135,7 @@ export function BackupRestoreSheet({
                     setSafetyBackupNotice(true);
                     setActiveTab("backup");
                   }}
-                  className="flex min-h-[42px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:bg-monetra-darkMuted"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Simpan Backup Data Saat Ini Dulu</span>
@@ -1137,7 +1148,7 @@ export function BackupRestoreSheet({
                       setRestoreStep(1);
                       setRestoreError(null);
                     }}
-                    className="flex min-h-[46px] items-center justify-center gap-1 rounded-2xl border border-slate-300 bg-slate-100 px-4 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    className="flex min-h-[46px] touch-manipulation items-center justify-center gap-1 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 text-xs font-bold text-slate-700 transition-colors hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:bg-monetra-darkMuted"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Kembali</span>
@@ -1148,7 +1159,7 @@ export function BackupRestoreSheet({
                       setRestoreStep(3);
                       setRestoreError(null);
                     }}
-                    className="flex min-h-[46px] flex-1 touch-manipulation items-center justify-center rounded-2xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98]"
+                    className="flex min-h-[46px] flex-1 touch-manipulation items-center justify-center rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                   >
                     Lanjut ke Konfirmasi
                   </button>
@@ -1161,11 +1172,11 @@ export function BackupRestoreSheet({
               <form onSubmit={(e) => void handleExecuteRestore(e)} className="space-y-3.5">
                 <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-3.5 text-xs leading-relaxed text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
                   <strong>Konfirmasi Akhir:</strong> Tindakan ini mengganti catatan keuangan
-                  saat ini dengan data backup. Jika terjadi selisih ledger, sistem otomatis
+                  saat ini dengan data backup. Jika terjadi selisih saldo, sistem otomatis
                   membatalkan seluruh proses agar datamu tidak rusak.
                 </div>
 
-                <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                   <label
                     htmlFor="restore-confirm-word"
                     className="block text-xs font-bold text-slate-800 dark:text-slate-100"
@@ -1179,7 +1190,7 @@ export function BackupRestoreSheet({
                     value={confirmationText}
                     onChange={(e) => setConfirmationText(e.target.value)}
                     placeholder="PULIHKAN"
-                    className="mt-2 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold uppercase tracking-wider text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="mt-2 min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 text-sm font-bold uppercase tracking-wider text-slate-900 outline-none focus:border-rose-500 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100"
                   />
 
                   <label
@@ -1199,7 +1210,7 @@ export function BackupRestoreSheet({
                       setRestorePin(e.target.value.replace(/\D/g, "").slice(0, 6))
                     }
                     placeholder="••••••"
-                    className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-rose-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="mt-2 min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 text-center text-base font-bold tracking-[0.4em] tabular-nums text-slate-900 outline-none focus:border-rose-500 disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100"
                   />
                 </div>
 
@@ -1223,7 +1234,7 @@ export function BackupRestoreSheet({
                       setRestoreStep(2);
                       setRestoreError(null);
                     }}
-                    className="flex min-h-[48px] items-center justify-center gap-1 rounded-2xl border border-slate-300 bg-slate-100 px-4 text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    className="flex min-h-[48px] touch-manipulation items-center justify-center gap-1 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 text-xs font-bold text-slate-700 transition-colors hover:bg-monetra-lightMuted disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:bg-monetra-darkMuted"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Kembali</span>
@@ -1254,7 +1265,7 @@ export function BackupRestoreSheet({
             {/* STEP 4: Restore Completed */}
             {restoreStep === 4 && restoreResult && (
               <div className="space-y-4">
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-center dark:border-emerald-900/70 dark:bg-emerald-950/40">
+                <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-center dark:border-emerald-900/70 dark:bg-emerald-950/40">
                   <CheckCircle2
                     className="mx-auto h-10 w-10 text-emerald-600 dark:text-emerald-400"
                     aria-hidden="true"
@@ -1263,27 +1274,27 @@ export function BackupRestoreSheet({
                     Data Berhasil Dipulihkan!
                   </h3>
                   <p className="mt-1 text-xs text-emerald-800 dark:text-emerald-300">
-                    Integritas saldo ledger telah diverifikasi (selisih Rp0).
+                    Integritas seluruh saldo telah diverifikasi (selisih Rp0).
                   </p>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
-                    <div className="rounded-xl bg-white/90 p-2 dark:bg-slate-900/80">
-                      <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    <div className="rounded-2xl bg-white/95 p-2.5 dark:bg-slate-900/80">
+                      <div className="text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
                         {restoreResult.restoredCounts.wallets}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
                         Dompet
                       </div>
                     </div>
-                    <div className="rounded-xl bg-white/90 p-2 dark:bg-slate-900/80">
-                      <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    <div className="rounded-2xl bg-white/95 p-2.5 dark:bg-slate-900/80">
+                      <div className="text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
                         {restoreResult.restoredCounts.transactions}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
                         Transaksi
                       </div>
                     </div>
-                    <div className="rounded-xl bg-white/90 p-2 dark:bg-slate-900/80">
-                      <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    <div className="rounded-2xl bg-white/95 p-2.5 dark:bg-slate-900/80">
+                      <div className="text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
                         {restoreResult.restoredCounts.debts}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1296,7 +1307,7 @@ export function BackupRestoreSheet({
                 <button
                   type="button"
                   onClick={resetAndClose}
-                  className="flex min-h-[48px] w-full touch-manipulation items-center justify-center rounded-2xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98]"
+                  className="flex min-h-[48px] w-full touch-manipulation items-center justify-center rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                 >
                   Selesai & Lihat Dashboard
                 </button>

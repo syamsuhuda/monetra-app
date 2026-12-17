@@ -19,12 +19,26 @@ export default {
       },
       colors: {
         monetra: {
-          lightBg: "#F7F9FC",
+          // Neo-Bank Bento surfaces (also back-compatible with existing lightBg/darkBg classes)
+          lightBg: "#F2F4F7",
           lightCard: "#FFFFFF",
-          lightBorder: "#E2E8F0",
-          darkBg: "#0B1120",
-          darkCard: "#151F32",
-          darkBorder: "#1E293B",
+          lightMuted: "#F6F8FB",
+          lightBorder: "#E4E7EC",
+          darkBg: "#0B0E14",
+          darkCard: "#141923",
+          darkMuted: "#1B2230",
+          darkBorder: "#232B3B",
+          // Primary Brand Accent (Electric Cobalt)
+          cobalt: "#2563EB",
+          cobaltStrong: "#1D4ED8",
+          cobaltSoft: "#EFF6FF",
+          cobaltDark: "#3B82F6",
+          cobaltDarkText: "#60A5FA",
+          // Hero Obsidian Card surface
+          obsidian: "#0F172A",
+          obsidianDark: "#161E2E",
+          obsidianBorder: "#2A354D",
+          // Semantic finance colors (retained emerald tokens for Phase 2/3 components + positive meaning)
           emerald: "#10B981",
           emeraldDark: "#059669",
         },

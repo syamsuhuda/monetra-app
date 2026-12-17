@@ -625,7 +625,7 @@ export function ChatTab({
   );
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-monetra-lightBg dark:bg-monetra-darkBg">
       <ChatHeader
         urgentDebtCount={reminders?.urgentCount ?? 0}
         onBellClick={() => void handleBellClick()}
@@ -634,12 +634,12 @@ export function ChatTab({
 
       {/* Notification Info Banner */}
       {notifInfoBanner && (
-        <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-monetra-cobalt/30 bg-monetra-cobaltSoft px-3.5 py-2.5 text-xs font-semibold text-monetra-cobaltStrong dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200">
           <span>{notifInfoBanner}</span>
           <button
             type="button"
             onClick={() => setNotifInfoBanner(null)}
-            className="rounded p-1 hover:bg-emerald-200/50"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-blue-200/50 dark:hover:bg-blue-900/50"
             aria-label="Tutup info notifikasi"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -651,13 +651,13 @@ export function ChatTab({
       {errorBanner && (
         <div
           role="alert"
-          className="animate-slide-up-fade mx-3 mt-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300"
+          className="animate-slide-up-fade mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-200"
         >
           <span className="whitespace-pre-line break-words">{errorBanner}</span>
           <button
             type="button"
             onClick={() => setErrorBanner(null)}
-            className="touch-manipulation rounded p-1 hover:bg-rose-200/50 active:scale-[0.96] dark:hover:bg-rose-900/50"
+            className="flex h-8 w-8 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-rose-200/60 active:scale-[0.96] dark:hover:bg-rose-900/50"
             aria-label="Tutup pesan error"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -670,19 +670,19 @@ export function ChatTab({
         <div
           role="alertdialog"
           aria-label="Konfirmasi upload struk duplikat"
-          className="animate-slide-up-fade mx-3 mt-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 shadow-sm dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100"
+          className="animate-slide-up-fade mx-3 mt-2.5 rounded-3xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100"
         >
           <p className="font-semibold leading-snug">
             Struk yang sama persis baru saja diunggah pada{" "}
             {duplicateReceiptPrompt.duplicateOf.uploadedAtWib} (
             {duplicateReceiptPrompt.duplicateOf.summary}). Tetap proses ulang?
           </p>
-          <div className="mt-2 flex items-center justify-end gap-2">
+          <div className="mt-2.5 flex items-center justify-end gap-2">
             <button
               type="button"
               disabled={isSending}
               onClick={dismissDuplicateReceipt}
-              className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 disabled:opacity-50 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+              className="min-h-[36px] rounded-xl border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 disabled:opacity-50 dark:border-amber-700 dark:bg-monetra-darkCard dark:text-amber-200"
             >
               Batal
             </button>
@@ -690,7 +690,7 @@ export function ChatTab({
               type="button"
               disabled={isSending}
               onClick={() => void confirmDuplicateReceipt()}
-              className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+              className="min-h-[36px] rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
             >
               Tetap Proses
             </button>
@@ -704,19 +704,19 @@ export function ChatTab({
           ref={scrollContainerRef}
           onScroll={handleScroll}
           onClick={handleChatAreaClick}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 py-4 sm:px-4"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3.5 py-4 sm:px-4"
         >
           {/* Daily Debt Reminder Card */}
           {reminders &&
             reminders.urgentCount > 0 &&
             reminders.needsDailyChatReminder && (
-              <div className="mb-4 rounded-3xl border border-amber-200 bg-amber-50/90 p-4 shadow-sm dark:border-amber-900/60 dark:bg-amber-950/40">
-                <div className="text-xs font-bold text-amber-900 dark:text-amber-200">
+              <div className="mb-4 rounded-3xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/40">
+                <div className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
                   Pengingat Pinjaman Harian
                 </div>
                 <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
                   Ada {reminders.urgentCount} pinjaman yang sudah lewat atau
-                  mendekati jatuh tempo, Bos:
+                  mendekati jatuh tempo:
                 </p>
                 <ul className="mt-2 space-y-1 text-xs font-semibold text-amber-900 dark:text-amber-100">
                   {[...reminders.overdue, ...reminders.dueSoon]
@@ -724,10 +724,10 @@ export function ChatTab({
                     .map((item) => (
                       <li
                         key={item.id}
-                        className="flex items-center justify-between"
+                        className="flex items-center justify-between gap-2"
                       >
-                        <span>• {item.counterpartyName}</span>
-                        <span className="tabular-nums">
+                        <span className="truncate">• {item.counterpartyName}</span>
+                        <span className="shrink-0 tabular-nums">
                           Rp{item.remainingAmount.toLocaleString("id-ID")}
                         </span>
                       </li>
@@ -739,7 +739,7 @@ export function ChatTab({
                     const first = reminders.overdue[0] ?? reminders.dueSoon[0];
                     onGoToDebts?.(first?.id);
                   }}
-                  className="mt-3 inline-flex touch-manipulation items-center justify-center rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm active:scale-95"
+                  className="mt-3 inline-flex min-h-[38px] touch-manipulation items-center justify-center rounded-2xl bg-amber-700 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-800 active:scale-95 dark:bg-amber-600 dark:hover:bg-amber-500"
                 >
                   Lihat & Bayar
                 </button>
@@ -747,24 +747,24 @@ export function ChatTab({
             )}
 
           {isLoadingHistory ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-400 dark:text-slate-500">
+            <div className="flex h-full flex-col items-center justify-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-400">
               <Loader2
-                className="h-6 w-6 animate-spin text-emerald-500"
+                className="h-6 w-6 animate-spin text-monetra-cobalt dark:text-monetra-cobaltDarkText"
                 aria-hidden="true"
               />
-              <span>Memuat obrolan Bos...</span>
+              <span>Memuat obrolan...</span>
             </div>
           ) : messages.length === 0 ? (
-            <div className="animate-view-enter mx-auto mt-6 max-w-[320px] rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 text-center shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <div className="animate-view-enter mx-auto mt-6 max-w-[336px] rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 text-center dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
               <div className="mx-auto mb-3 flex w-fit">
                 <MonetraLogo size={48} />
               </div>
-              <h2 className="text-base font-bold text-slate-800 dark:text-slate-100">
-                Siap bantu, Bos!
+              <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+                Catat cepat lewat chat
               </h2>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Catat uang masuk/keluar, kirim foto struk, atau pilih pintasan
-                di bawah:
+                Ketik pengeluaran, pemasukan, kirim foto struk, atau pilih
+                pintasan di bawah.
               </p>
               <div className="mt-4 flex flex-col gap-2">
                 {EMPTY_EXAMPLES.map((example) => (
@@ -773,10 +773,10 @@ export function ChatTab({
                     type="button"
                     disabled={isSending}
                     onClick={() => handleSendTextFromComposer(example.text)}
-                    className="flex touch-manipulation items-center justify-between rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 transition-transform duration-100 hover:border-emerald-400 hover:text-emerald-700 active:scale-[0.96] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
+                    className="flex min-h-[44px] touch-manipulation items-center justify-between rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 transition-colors duration-150 hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/50 dark:hover:text-blue-200"
                   >
                     <span>&ldquo;{example.label}&rdquo;</span>
-                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="text-[11px] font-bold text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText">
                       Kirim
                     </span>
                   </button>
@@ -840,10 +840,10 @@ export function ChatTab({
               {isSending && (
                 <div className="animate-message-in flex w-full items-end gap-2">
                   <MonetraAvatar size={28} className="mb-0.5" />
-                  <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-sm border border-monetra-lightBorder bg-monetra-lightCard px-4 py-3 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-                    <span className="typing-dot-1 h-2 w-2 rounded-full bg-emerald-500" />
-                    <span className="typing-dot-2 h-2 w-2 rounded-full bg-emerald-500" />
-                    <span className="typing-dot-3 h-2 w-2 rounded-full bg-emerald-500" />
+                  <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-sm border border-monetra-lightBorder bg-monetra-lightCard px-4 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+                    <span className="typing-dot-1 h-2 w-2 rounded-full bg-monetra-cobalt dark:bg-monetra-cobaltDarkText" />
+                    <span className="typing-dot-2 h-2 w-2 rounded-full bg-monetra-cobalt dark:bg-monetra-cobaltDarkText" />
+                    <span className="typing-dot-3 h-2 w-2 rounded-full bg-monetra-cobalt dark:bg-monetra-cobaltDarkText" />
                   </div>
                 </div>
               )}
@@ -857,7 +857,7 @@ export function ChatTab({
           <div
             role="status"
             aria-live="polite"
-            className="animate-slide-up-fade pointer-events-none absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-slate-900/90 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg dark:bg-slate-100 dark:text-slate-900"
+            className="animate-slide-up-fade pointer-events-none absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg dark:bg-slate-100 dark:text-slate-900"
           >
             <Check
               className="h-3.5 w-3.5 text-emerald-400 dark:text-emerald-600"
@@ -874,7 +874,7 @@ export function ChatTab({
               type="button"
               onClick={() => scrollToBottom("smooth")}
               aria-label="Gulir ke pesan terbaru"
-              className="animate-slide-up-fade pointer-events-auto flex h-9 w-9 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 shadow-md transition-transform duration-100 hover:text-emerald-600 active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:text-emerald-400"
+              className="animate-slide-up-fade pointer-events-auto flex h-11 w-11 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 shadow-md transition-colors duration-150 hover:border-monetra-cobalt/40 hover:text-monetra-cobaltStrong active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:text-monetra-cobaltDarkText"
             >
               <ArrowDown className="h-4 w-4" aria-hidden="true" />
             </button>

@@ -129,7 +129,7 @@ export function ChatReconciliationCard({
     return (
       <div
         data-testid="chat-reconcile-cancelled"
-        className="mt-2 ml-9 flex max-w-[90%] items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400"
+        className="mt-2 ml-9 flex max-w-[90%] items-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 text-xs font-medium text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-400"
       >
         <XCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>Rekonsiliasi saldo {preview.accountName} dibatalkan.</span>
@@ -140,42 +140,45 @@ export function ChatReconciliationCard({
   return (
     <div
       data-testid="chat-reconcile-card"
-      className="mt-2 ml-9 w-full max-w-[calc(100%-2.5rem)] rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-3.5 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className="mt-2 ml-9 w-full max-w-[calc(100%-2.5rem)] rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
     >
       {/* Header */}
       <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-        <Scale
-          className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-          aria-hidden="true"
-        />
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
+          <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
         <span>Konfirmasi Cocokkan Saldo · {preview.accountName}</span>
       </div>
 
       {/* Balance Comparison */}
-      <div className="mt-2.5 space-y-1 rounded-xl bg-[#F7F9FC] p-2.5 text-xs tabular-nums dark:bg-[#0B1120]">
+      <div className="mt-3 space-y-1.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 text-xs tabular-nums dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
         <div className="flex items-center justify-between">
-          <span className="text-slate-500 dark:text-slate-400">
+          <span className="font-medium text-slate-600 dark:text-slate-400">
             Saldo Monetra
           </span>
-          <span className="font-semibold text-slate-700 dark:text-slate-200">
+          <span className="font-semibold text-slate-800 dark:text-slate-200">
             {formatRupiah(preview.recordedBalance)}
           </span>
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-slate-500 dark:text-slate-400">Saldo Nyata</span>
+          <span className="font-medium text-slate-600 dark:text-slate-400">
+            Saldo Nyata
+          </span>
           <span className="font-extrabold text-slate-900 dark:text-slate-50">
             {formatRupiah(preview.actualBalance)}
           </span>
         </div>
-        <div className="flex items-center justify-between border-t border-slate-200/80 pt-1 dark:border-slate-800">
-          <span className="text-slate-500 dark:text-slate-400">Selisih</span>
+        <div className="flex items-center justify-between border-t border-monetra-lightBorder pt-1.5 dark:border-monetra-darkBorder">
+          <span className="font-semibold text-slate-600 dark:text-slate-400">
+            Selisih
+          </span>
           <span
             className={`font-extrabold ${
               preview.delta === 0
-                ? "text-emerald-600 dark:text-emerald-400"
+                ? "text-emerald-700 dark:text-emerald-400"
                 : preview.delta > 0
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-rose-600 dark:text-rose-400"
+                  ? "text-emerald-700 dark:text-emerald-400"
+                  : "text-rose-700 dark:text-rose-400"
             }`}
           >
             {signedDelta}
@@ -185,23 +188,23 @@ export function ChatReconciliationCard({
 
       {/* Collapsible Recent Transactions */}
       {preview.recentTransactions.length > 0 && (
-        <div className="mt-2 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+        <div className="mt-2.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
           <button
             type="button"
             onClick={() => setShowRecent((v) => !v)}
-            className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+            className="flex min-h-[38px] w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300"
           >
             <span>
               {preview.recentTransactions.length} mutasi terakhir sejak cek
             </span>
             {showRecent ? (
-              <ChevronUp className="h-3.5 w-3.5" />
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             )}
           </button>
           {showRecent && (
-            <div className="space-y-1 border-t border-monetra-lightBorder px-2.5 py-2 text-[11px] dark:border-monetra-darkBorder">
+            <div className="space-y-1.5 border-t border-monetra-lightBorder px-3 py-2.5 text-[11px] dark:border-monetra-darkBorder">
               {preview.recentTransactions.map((tx) => {
                 const signedDelta =
                   typeof tx.signedDelta === "number"
@@ -221,8 +224,8 @@ export function ChatReconciliationCard({
                     <span
                       className={`shrink-0 font-bold tabular-nums ${
                         isPositive
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400"
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : "text-rose-700 dark:text-rose-400"
                       }`}
                     >
                       {isPositive ? "+" : "-"}
@@ -237,25 +240,25 @@ export function ChatReconciliationCard({
       )}
 
       {errorMsg && (
-        <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        <div className="mt-2.5 flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Action Buttons */}
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      <div className="mt-3 flex flex-wrap gap-2">
         {preview.delta === 0 ? (
           <button
             type="button"
             disabled={isSubmitting}
             onClick={() => void handleConfirm("matched")}
-            className="inline-flex flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+            className="inline-flex min-h-[40px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
             {isSubmitting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Check className="h-3.5 w-3.5" />
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>Tandai Sudah Cocok</span>
           </button>
@@ -265,16 +268,18 @@ export function ChatReconciliationCard({
               type="button"
               disabled={isSubmitting}
               onClick={() => void handleConfirm("adjustment")}
-              className="inline-flex flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+              className="inline-flex min-h-[40px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
             >
-              {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {isSubmitting && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              )}
               <span>Sesuaikan Saldo (Adjustment)</span>
             </button>
             <button
               type="button"
               disabled={isSubmitting}
               onClick={() => void handleConfirm("recorded_mutation")}
-              className="inline-flex touch-manipulation items-center justify-center rounded-xl border border-emerald-500/50 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200"
+              className="inline-flex min-h-[40px] touch-manipulation items-center justify-center rounded-2xl border border-monetra-cobalt/35 bg-monetra-cobaltSoft px-3.5 py-2 text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 active:scale-[0.98] disabled:opacity-60 dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
             >
               Catat sebagai Mutasi
             </button>
@@ -285,7 +290,7 @@ export function ChatReconciliationCard({
           type="button"
           disabled={isSubmitting}
           onClick={() => setStatus("cancelled")}
-          className="inline-flex touch-manipulation items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          className="inline-flex min-h-[40px] touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-200/70 active:scale-[0.98] disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-800"
         >
           Batal
         </button>

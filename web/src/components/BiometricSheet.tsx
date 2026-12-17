@@ -182,7 +182,7 @@ export function BiometricSheet({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/45 p-3 sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busyAction) onClose();
       }}
@@ -191,17 +191,19 @@ export function BiometricSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby="biometric-sheet-title"
-        className="animate-slide-up-fade w-full max-w-[440px] rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-xl dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
                 showBiometric && !showChangePin
                   ? isEnabled
-                    ? "bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400"
-                    : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                  : "bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400"
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                    : "bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText"
+                  : "bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText"
               }`}
             >
               {mode === "change_pin" ? (
@@ -213,7 +215,7 @@ export function BiometricSheet({
             <div>
               <h2
                 id="biometric-sheet-title"
-                className="text-sm font-bold text-slate-900 dark:text-slate-50"
+                className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50"
               >
                 {mode === "biometric"
                   ? "Login Sidik Jari"
@@ -234,14 +236,14 @@ export function BiometricSheet({
             onClick={onClose}
             disabled={Boolean(busyAction)}
             aria-label="Tutup pengaturan keamanan"
-            className="touch-manipulation rounded-full p-1.5 text-slate-400 transition-transform duration-100 hover:bg-slate-100 hover:text-slate-600 active:scale-[0.96] disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 active:scale-[0.96] disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {showBiometric && (
-          <div className="mt-4 rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-3 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+          <div className="mt-4 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-500 dark:text-slate-400">
                 Status Sidik Jari
@@ -263,7 +265,7 @@ export function BiometricSheet({
         {feedback && (
           <div
             role="status"
-            className={`mt-3 rounded-2xl border px-3 py-2 text-xs font-medium ${
+            className={`mt-3 rounded-2xl border px-3.5 py-2.5 text-xs font-medium ${
               feedback.kind === "success"
                 ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
                 : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
@@ -283,7 +285,7 @@ export function BiometricSheet({
             type="button"
             disabled={Boolean(busyAction)}
             onClick={() => void handleRegister()}
-            className="mt-4 flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-emerald-500/25 transition-transform duration-100 hover:bg-emerald-600 active:scale-[0.96] disabled:opacity-50"
+            className="mt-4 flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
             {busyAction === "register" ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -298,7 +300,7 @@ export function BiometricSheet({
               type="button"
               disabled={Boolean(busyAction)}
               onClick={() => void handleRegister()}
-              className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-500/20 transition-transform duration-100 hover:bg-emerald-600 active:scale-[0.96] disabled:opacity-50"
+              className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
             >
               {busyAction === "register" ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -312,7 +314,7 @@ export function BiometricSheet({
               type="button"
               disabled={Boolean(busyAction)}
               onClick={() => void handleDisable()}
-              className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-600 transition-transform duration-100 hover:bg-rose-100 active:scale-[0.96] disabled:opacity-50 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70"
+              className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.98] disabled:opacity-50 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
             >
               {busyAction === "delete" ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -336,25 +338,25 @@ export function BiometricSheet({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <KeyRound
-                className="h-4 w-4 text-emerald-600 dark:text-emerald-400"
+                className="h-4 w-4 text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
                 aria-hidden="true"
               />
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">
                 Ganti PIN (Verifikasi Email)
               </h3>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">
+            <span className="text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
               Langkah {pinStep}/3
             </span>
           </div>
 
-          <div className="mt-2 grid grid-cols-3 gap-1">
+          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
             {[1, 2, 3].map((s) => (
               <div
                 key={s}
-                className={`h-1 rounded-full ${
+                className={`h-1.5 rounded-full transition-colors ${
                   s <= pinStep
-                    ? "bg-emerald-500"
+                    ? "bg-monetra-cobalt dark:bg-monetra-cobaltDarkText"
                     : "bg-slate-200 dark:bg-slate-800"
                 }`}
               />
@@ -362,7 +364,7 @@ export function BiometricSheet({
           </div>
 
           {isRateLimited && otpCountdown.isActive && (
-            <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold tabular-nums text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="mt-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold tabular-nums text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
               Terlalu sering minta kode. Coba lagi dalam{" "}
               {otpCountdown.humanLabel}
             </div>
@@ -407,7 +409,7 @@ export function BiometricSheet({
                   setBusyAction(null);
                 }
               }}
-              className="mt-3 flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-4 py-2.5 text-xs font-bold tabular-nums text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-200 dark:hover:bg-slate-800"
+              className="mt-3 flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 py-2.5 text-xs font-bold tabular-nums text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
             >
               {busyAction === "pin_req" ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -454,7 +456,7 @@ export function BiometricSheet({
               }}
               className="mt-3 space-y-2.5"
             >
-              <div className="flex items-center justify-between rounded-xl bg-[#F7F9FC] px-3 py-2 text-[11px] dark:bg-[#0B1120]">
+              <div className="flex items-center justify-between rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-[11px] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
                 <span className="text-slate-600 dark:text-slate-300">
                   Kode ke <strong>{maskedEmail}</strong>
                 </span>
@@ -496,7 +498,7 @@ export function BiometricSheet({
                       setBusyAction(null);
                     }
                   }}
-                  className="font-bold tabular-nums text-emerald-600 disabled:text-slate-400 dark:text-emerald-400"
+                  className="font-bold tabular-nums text-monetra-cobaltStrong disabled:text-slate-400 dark:text-monetra-cobaltDarkText"
                 >
                   {otpCountdown.isActive
                     ? `Tunggu ${otpCountdown.humanLabel}`
@@ -517,13 +519,13 @@ export function BiometricSheet({
                   setOtp(digits);
                 }}
                 placeholder="Masukkan 6 angka kode verifikasi"
-                className="w-full rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2 text-center text-sm font-bold tracking-[0.25em] tabular-nums text-slate-900 placeholder:tracking-normal placeholder:font-normal focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-center text-sm font-bold tracking-[0.25em] tabular-nums text-slate-900 placeholder:font-normal placeholder:tracking-normal focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
               />
 
               <button
                 type="submit"
                 disabled={Boolean(busyAction) || otp.length !== 6}
-                className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-500 py-2.5 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
               >
                 {busyAction === "pin_verify" && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -595,7 +597,7 @@ export function BiometricSheet({
                 <button
                   type="button"
                   onClick={() => setShowPins((s) => !s)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
                 >
                   {showPins ? (
                     <>
@@ -625,7 +627,7 @@ export function BiometricSheet({
                     setNewPin(digits);
                   }}
                   placeholder="PIN baru"
-                  className="w-full rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2 text-xs font-bold tracking-widest tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                  className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs font-bold tracking-widest tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                 />
                 <input
                   type={showPins ? "text" : "password"}
@@ -640,7 +642,7 @@ export function BiometricSheet({
                     setConfirmPin(digits);
                   }}
                   placeholder="Konfirmasi PIN"
-                  className="w-full rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2 text-xs font-bold tracking-widest tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                  className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2 text-xs font-bold tracking-widest tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                 />
               </div>
 
@@ -660,7 +662,7 @@ export function BiometricSheet({
                   confirmPin.length !== 6 ||
                   newPin !== confirmPin
                 }
-                className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-500 py-2.5 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
               >
                 {busyAction === "pin_confirm" && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

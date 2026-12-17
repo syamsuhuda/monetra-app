@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Scale,
   ShieldCheck,
-  Sparkles,
   Wallet,
   X,
 } from "lucide-react";
@@ -240,7 +239,7 @@ export function AuditReconcileSheet({
       if (seq !== healthSeqRef.current || isAbortError(err)) return;
       if (err instanceof ApiError && err.status === 401) return;
       setGlobalError(
-        toFriendlyErrorMessage(err, "Gagal memeriksa kesehatan ledger."),
+        toFriendlyErrorMessage(err, "Gagal memeriksa integritas saldo."),
       );
     } finally {
       if (seq === healthSeqRef.current) {
@@ -424,6 +423,20 @@ export function AuditReconcileSheet({
 
   const flaggedCount = health?.flaggedTransactions.length ?? 0;
   const driftCount = health?.totalDriftCount ?? 0;
+  const isAnySubmitting =
+    repairingAccountId !== null ||
+    Object.values(drafts).some((d) => d.submitting);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isAnySubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isAnySubmitting, onClose]);
 
   const badgeAlertCount = useMemo(
     () => flaggedCount + driftCount,
@@ -434,36 +447,38 @@ export function AuditReconcileSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[1px] sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Audit & Cocokkan Saldo"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isAnySubmitting) onClose();
       }}
     >
-      <div className="safe-pb flex h-[92dvh] max-h-[820px] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl border-t border-monetra-lightBorder bg-[#F7F9FC] shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+      <div className="safe-pb animate-slide-up-fade flex h-[92dvh] max-h-[820px] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightBg shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkBg">
         {/* Sticky Header */}
-        <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-4 py-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                <Scale className="h-4 w-4" aria-hidden="true" />
+        <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-5 pb-3.5 pt-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
+                <Scale className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <h2 className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                <h2 className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-slate-50">
                   Audit & Cocokkan Saldo
                 </h2>
-                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  Samakan saldo nyata & cek kesehatan ledger
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                  Samakan saldo nyata & cek integritas saldo
                 </p>
               </div>
             </div>
             <button
               type="button"
+              disabled={isAnySubmitting}
               onClick={onClose}
               aria-label="Tutup panel audit"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 active:scale-[0.96] disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-700"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -473,17 +488,17 @@ export function AuditReconcileSheet({
           <div
             role="tablist"
             aria-label="Tab Audit Saldo"
-            className="mt-3 grid grid-cols-2 gap-1 rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] p-1 dark:border-monetra-darkBorder dark:bg-[#0B1120]"
+            className="mt-3.5 grid grid-cols-2 gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "reconcile"}
               onClick={() => setActiveTab("reconcile")}
-              className={`rounded-xl px-2.5 py-2 text-xs font-bold transition-colors ${
+              className={`min-h-[38px] touch-manipulation rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                 activeTab === "reconcile"
-                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400"
+                  ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               Cocokkan Saldo
@@ -493,15 +508,15 @@ export function AuditReconcileSheet({
               role="tab"
               aria-selected={activeTab === "health"}
               onClick={() => setActiveTab("health")}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition-colors ${
+              className={`inline-flex min-h-[38px] touch-manipulation items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
                 activeTab === "health"
-                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400"
+                  ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
-              <span>Kesehatan Ledger</span>
+              <span>Integritas Saldo</span>
               {badgeAlertCount > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-white">
                   {badgeAlertCount}
                 </span>
               )}
@@ -535,8 +550,8 @@ export function AuditReconcileSheet({
             <>
               {isLoadingOverview && !overview ? (
                 <div className="space-y-3">
-                  <div className="h-32 animate-pulse rounded-2xl bg-monetra-lightCard dark:bg-monetra-darkCard" />
-                  <div className="h-32 animate-pulse rounded-2xl bg-monetra-lightCard dark:bg-monetra-darkCard" />
+                  <div className="h-32 animate-pulse rounded-3xl bg-monetra-lightCard dark:bg-monetra-darkCard" />
+                  <div className="h-32 animate-pulse rounded-3xl bg-monetra-lightCard dark:bg-monetra-darkCard" />
                 </div>
               ) : (
                 (overview?.wallets ?? []).map((wallet) => {
@@ -557,20 +572,20 @@ export function AuditReconcileSheet({
                       ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
                       : freshness.status === "stale"
                         ? "bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300";
+                        : "bg-monetra-lightMuted text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-300";
 
                   return (
                     <article
                       key={wallet.accountId}
                       data-testid={`reconcile-wallet-card-${wallet.accountId}`}
-                      className="min-w-0 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-3.5 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+                      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
                     >
                       {/* Wallet Header */}
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <Wallet
-                              className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              className="h-3.5 w-3.5 shrink-0 text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
                               aria-hidden="true"
                             />
                             <h3 className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
@@ -586,7 +601,7 @@ export function AuditReconcileSheet({
                         </div>
 
                         <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${freshnessTone}`}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${freshnessTone}`}
                         >
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
@@ -630,7 +645,7 @@ export function AuditReconcileSheet({
                                 idempotencyKey: generateIdempotencyKey(),
                               })
                             }
-                            className="w-full rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] py-2 pl-9 pr-3 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                            className="min-h-[44px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted py-2 pl-9 pr-3 text-sm font-bold tabular-nums text-slate-900 focus:border-monetra-cobalt focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                           />
                         </div>
                       </div>
@@ -670,7 +685,7 @@ export function AuditReconcileSheet({
                                   "matched",
                                 )
                               }
-                              className="flex w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald py-2.5 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+                              className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                             >
                               {draft.submitting ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -682,7 +697,7 @@ export function AuditReconcileSheet({
                           ) : (
                             <>
                               {/* Collapsible Recent Transactions Since Checkpoint */}
-                              <div className="rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+                              <div className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -690,7 +705,7 @@ export function AuditReconcileSheet({
                                       showRecent: !draft.showRecent,
                                     })
                                   }
-                                  className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                  className="flex min-h-[38px] w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
                                 >
                                   <span>
                                     Mutasi Sejak Cek Terakhir (
@@ -759,7 +774,7 @@ export function AuditReconcileSheet({
 
                               {/* Resolution Mode Picker */}
                               <div className="space-y-1.5">
-                                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-2.5 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+                                <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
                                   <input
                                     type="radio"
                                     name={`res-mode-${wallet.accountId}`}
@@ -772,7 +787,7 @@ export function AuditReconcileSheet({
                                         idempotencyKey: generateIdempotencyKey(),
                                       })
                                     }
-                                    className="mt-0.5 accent-emerald-600"
+                                    className="mt-0.5 accent-monetra-cobalt"
                                   />
                                   <div className="min-w-0">
                                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -785,7 +800,7 @@ export function AuditReconcileSheet({
                                   </div>
                                 </label>
 
-                                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-2.5 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+                                <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
                                   <input
                                     type="radio"
                                     name={`res-mode-${wallet.accountId}`}
@@ -799,7 +814,7 @@ export function AuditReconcileSheet({
                                         idempotencyKey: generateIdempotencyKey(),
                                       })
                                     }
-                                    className="mt-0.5 accent-emerald-600"
+                                    className="mt-0.5 accent-monetra-cobalt"
                                   />
                                   <div className="min-w-0">
                                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -808,7 +823,7 @@ export function AuditReconcileSheet({
                                       Nyata
                                     </div>
                                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                      Masuk hitungan KPI & grafik Dashboard
+                                      Masuk hitungan ringkasan & grafik Dashboard
                                     </div>
                                   </div>
                                 </label>
@@ -816,7 +831,7 @@ export function AuditReconcileSheet({
 
                               {/* Category & Note when recorded_mutation */}
                               {draft.resolutionType === "recorded_mutation" && (
-                                <div className="space-y-2 rounded-xl bg-[#F7F9FC] p-2.5 dark:bg-[#0B1120]">
+                                <div className="space-y-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
                                   <div>
                                     <label
                                       htmlFor={`reconcile-cat-${wallet.accountId}`}
@@ -834,7 +849,7 @@ export function AuditReconcileSheet({
                                           idempotencyKey: generateIdempotencyKey(),
                                         })
                                       }
-                                      className="w-full rounded-xl border border-monetra-lightBorder bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-slate-900 dark:text-slate-100"
+                                      className="min-h-[40px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 py-2 text-xs text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                                     >
                                       <option value="">
                                         Otomatis (Lainnya)
@@ -857,7 +872,7 @@ export function AuditReconcileSheet({
                                         idempotencyKey: generateIdempotencyKey(),
                                       })
                                     }
-                                    className="w-full rounded-xl border border-monetra-lightBorder bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-slate-900 dark:text-slate-100"
+                                    className="min-h-[40px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 text-xs text-slate-900 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                                   />
                                 </div>
                               )}
@@ -872,7 +887,7 @@ export function AuditReconcileSheet({
                                     draft.resolutionType,
                                   )
                                 }
-                                className="flex w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald py-2.5 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+                                className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                               >
                                 {draft.submitting && (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -889,13 +904,13 @@ export function AuditReconcileSheet({
                       )}
 
                       {draft.error && (
-                        <div className="mt-2 whitespace-pre-line break-words rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                        <div className="mt-2 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
                           {draft.error}
                         </div>
                       )}
 
                       {draft.doneMessage && (
-                        <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                        <div className="mt-2 flex items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                           <span>{draft.doneMessage}</span>
                         </div>
@@ -907,11 +922,11 @@ export function AuditReconcileSheet({
             </>
           )}
 
-          {/* TAB 2: KESEHATAN LEDGER & ANTREAN "PERLU DICEK" */}
+          {/* TAB 2: INTEGRITAS SALDO & ANTREAN "PERLU DICEK" */}
           {activeTab === "health" && (
             <>
-              {/* Ledger Health Check Card */}
-              <section className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              {/* Balance Integrity Check Card */}
+              <section className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <ShieldCheck
@@ -923,14 +938,14 @@ export function AuditReconcileSheet({
                       aria-hidden="true"
                     />
                     <h3 className="text-xs font-bold text-slate-900 dark:text-slate-50">
-                      Ledger Health Check
+                      Cek Integritas Saldo
                     </h3>
                   </div>
                   <button
                     type="button"
                     disabled={isLoadingHealth}
                     onClick={() => void loadHealthAndHistory()}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-60 dark:bg-slate-800 dark:text-slate-200"
+                    className="inline-flex min-h-[34px] touch-manipulation items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-200/70 disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${isLoadingHealth ? "animate-spin" : ""}`}
@@ -940,17 +955,17 @@ export function AuditReconcileSheet({
                 </div>
 
                 {isLoadingHealth && !health ? (
-                  <div className="mt-3 h-16 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                  <div className="mt-3 h-16 animate-pulse rounded-2xl bg-monetra-lightMuted dark:bg-monetra-darkMuted" />
                 ) : health ? (
                   <div className="mt-3 space-y-2">
                     {health.isAllHealthy ? (
-                      <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                      <div className="flex items-center gap-2 rounded-2xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                         <CheckCircle2 className="h-4 w-4 shrink-0" />
-                        <span>Semua dompet sinkron 100% dengan ledger</span>
+                        <span>Semua dompet sinkron 100% dengan catatan transaksi</span>
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                        <div className="flex items-center gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
                           <AlertTriangle className="h-4 w-4 shrink-0" />
                           <span>
                             Terdeteksi {health.totalDriftCount} dompet dengan
@@ -962,15 +977,15 @@ export function AuditReconcileSheet({
                           .map((acc) => (
                             <div
                               key={acc.accountId}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30"
+                              className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/30"
                             >
                               <div className="min-w-0">
                                 <div className="font-bold text-slate-900 dark:text-slate-100">
                                   {acc.accountName}
                                 </div>
                                 <div className="text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-                                  Cache: {formatRupiah(acc.storedBalance)} ·
-                                  Ledger: {formatRupiah(acc.computedBalance)}
+                                  Tercatat: {formatRupiah(acc.storedBalance)} ·
+                                  Hitungan: {formatRupiah(acc.computedBalance)}
                                 </div>
                               </div>
                               <button
@@ -979,7 +994,7 @@ export function AuditReconcileSheet({
                                 onClick={() =>
                                   void handleRepairCache(acc.accountId)
                                 }
-                                className="shrink-0 rounded-xl bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                                className="min-h-[36px] shrink-0 touch-manipulation rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-amber-700 disabled:opacity-60"
                               >
                                 {repairingAccountId === acc.accountId
                                   ? "Menyinkronkan..."
@@ -994,10 +1009,10 @@ export function AuditReconcileSheet({
               </section>
 
               {/* Flagged Transactions ("Perlu Dicek") */}
-              <section className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              <section className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Sparkles
+                    <AlertTriangle
                       className="h-4 w-4 text-amber-500"
                       aria-hidden="true"
                     />
@@ -1005,19 +1020,19 @@ export function AuditReconcileSheet({
                       Antrean Perlu Dicek
                     </h3>
                   </div>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  <span className="rounded-full bg-monetra-lightMuted px-2.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-600 dark:bg-monetra-darkMuted dark:text-slate-300">
                     {flaggedCount} item
                   </span>
                 </div>
 
                 {!health ? (
-                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                  <p className="mt-2.5 rounded-2xl bg-monetra-lightMuted px-3 py-3 text-center text-xs text-slate-500 dark:bg-monetra-darkMuted dark:text-slate-400">
                     {isLoadingHealth
                       ? "Memuat data pemeriksaan..."
                       : "Data pemeriksaan belum tersedia. Tekan Periksa Ulang."}
                   </p>
                 ) : flaggedCount === 0 ? (
-                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                  <p className="mt-2.5 rounded-2xl bg-monetra-lightMuted px-3 py-3 text-center text-xs text-slate-500 dark:bg-monetra-darkMuted dark:text-slate-400">
                     Tidak ada transaksi janggal sejak pemeriksaan terakhir.
                   </p>
                 ) : (
@@ -1025,7 +1040,7 @@ export function AuditReconcileSheet({
                     {health?.flaggedTransactions.map((item) => (
                       <div
                         key={`${item.transactionId}-${item.flagCode}`}
-                        className="rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-3 text-xs dark:border-monetra-darkBorder dark:bg-[#0B1120]"
+                        className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 text-xs dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span
@@ -1059,7 +1074,7 @@ export function AuditReconcileSheet({
                                 onClose();
                                 onJumpToHistory();
                               }}
-                              className="font-bold text-emerald-600 hover:underline dark:text-emerald-400"
+                              className="font-bold text-monetra-cobaltStrong hover:underline dark:text-monetra-cobaltDarkText"
                             >
                               Cek di Riwayat →
                             </button>
@@ -1072,7 +1087,7 @@ export function AuditReconcileSheet({
               </section>
 
               {/* Recent Checkpoint History */}
-              <section className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+              <section className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                 <div className="flex items-center gap-2">
                   <History
                     className="h-4 w-4 text-slate-500"
@@ -1084,13 +1099,13 @@ export function AuditReconcileSheet({
                 </div>
 
                 {history.length === 0 && !health ? (
-                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                  <p className="mt-2.5 rounded-2xl bg-monetra-lightMuted px-3 py-3 text-center text-xs text-slate-500 dark:bg-monetra-darkMuted dark:text-slate-400">
                     {isLoadingHealth
                       ? "Memuat riwayat pemeriksaan..."
                       : "Riwayat pemeriksaan belum tersedia."}
                   </p>
                 ) : history.length === 0 ? (
-                  <p className="mt-2.5 rounded-xl bg-[#F7F9FC] px-3 py-3 text-center text-xs text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+                  <p className="mt-2.5 rounded-2xl bg-monetra-lightMuted px-3 py-3 text-center text-xs text-slate-500 dark:bg-monetra-darkMuted dark:text-slate-400">
                     Belum ada riwayat rekonsiliasi saldo.
                   </p>
                 ) : (
@@ -1098,14 +1113,14 @@ export function AuditReconcileSheet({
                     {history.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-[#F7F9FC] px-3 py-2 text-[11px] dark:bg-[#0B1120]"
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-[11px] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate font-bold text-slate-800 dark:text-slate-100">
                               {item.accountName}
                             </span>
-                            <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            <span className="rounded-full bg-monetra-lightCard px-2 py-0.5 text-[9px] font-bold text-slate-600 dark:bg-monetra-darkCard dark:text-slate-300">
                               {resolutionLabel(item.resolutionType)}
                             </span>
                           </div>

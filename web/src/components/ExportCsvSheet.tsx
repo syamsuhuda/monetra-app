@@ -253,7 +253,7 @@ export function ExportCsvSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isBusy) onClose();
       }}
@@ -269,18 +269,18 @@ export function ExportCsvSheet({
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
               <FileSpreadsheet className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2
                 id="export-csv-title"
-                className="text-sm font-bold text-slate-900 dark:text-slate-50"
+                className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50"
               >
                 Unduh Laporan Keuangan
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Laporan Excel eksekutif 6 sheet atau CSV transaksi
+                Laporan Excel 6 sheet atau CSV transaksi
               </p>
             </div>
           </div>
@@ -289,14 +289,14 @@ export function ExportCsvSheet({
             disabled={isBusy}
             onClick={onClose}
             aria-label="Tutup unduh laporan"
-            className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-slate-100/80 text-slate-600 transition-colors hover:bg-slate-200/70 disabled:opacity-40 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 active:scale-[0.96] disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Period Mode Selector */}
-        <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mt-4 grid grid-cols-3 gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
           {(
             [
               { id: "month", label: "Pilih Bulan" },
@@ -314,9 +314,9 @@ export function ExportCsvSheet({
                   setPeriodMode(item.id);
                   setFeedback(null);
                 }}
-                className={`min-h-[40px] touch-manipulation rounded-xl px-2 text-xs font-bold transition-all ${
+                className={`min-h-[38px] touch-manipulation rounded-full px-2 text-xs font-bold transition-all ${
                   active
-                    ? "bg-white text-emerald-700 shadow-sm dark:bg-slate-800 dark:text-emerald-300"
+                    ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
@@ -328,14 +328,14 @@ export function ExportCsvSheet({
 
         {/* Period Detail Controls */}
         {periodMode === "month" && (
-          <div className="mt-3 rounded-2xl border border-slate-200/90 bg-[#F7F9FC] p-3.5 dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="mt-3 rounded-3xl border border-monetra-lightBorder bg-monetra-lightMuted p-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
             <div className="flex items-center justify-between">
               <button
                 type="button"
                 disabled={isBusy || selectedYear <= 2000}
                 onClick={() => handleYearChange(-1)}
                 aria-label="Tahun sebelumnya"
-                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200"
               >
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -347,7 +347,7 @@ export function ExportCsvSheet({
                 disabled={isBusy || selectedYear >= currentWib.year}
                 onClick={() => handleYearChange(1)}
                 aria-label="Tahun berikutnya"
-                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200"
               >
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -367,12 +367,12 @@ export function ExportCsvSheet({
                       setSelectedMonth(mNum);
                       setFeedback(null);
                     }}
-                    className={`min-h-[40px] touch-manipulation rounded-xl text-xs font-semibold transition-all ${
+                    className={`min-h-[40px] touch-manipulation rounded-xl text-xs font-bold transition-all ${
                       active
-                        ? "bg-emerald-500 text-white shadow-sm"
+                        ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
                         : disabled
                           ? "cursor-not-allowed text-slate-300 dark:text-slate-700"
-                          : "border border-slate-200/80 bg-white text-slate-700 hover:border-emerald-400 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-200"
+                          : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-700 hover:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:border-monetra-cobaltDarkText"
                     }`}
                   >
                     {label}
@@ -384,7 +384,7 @@ export function ExportCsvSheet({
         )}
 
         {periodMode === "custom" && (
-          <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-200/90 bg-[#F7F9FC] p-3.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-3xl border border-monetra-lightBorder bg-monetra-lightMuted p-3.5 sm:grid-cols-2 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
             <label className="block">
               <span className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                 Dari Tanggal (WIB)
@@ -398,7 +398,7 @@ export function ExportCsvSheet({
                   setCustomFrom(e.target.value);
                   setFeedback(null);
                 }}
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-11 w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 text-xs font-semibold tabular-nums text-slate-800 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
               />
             </label>
             <label className="block">
@@ -414,14 +414,14 @@ export function ExportCsvSheet({
                   setCustomTo(e.target.value);
                   setFeedback(null);
                 }}
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-11 w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 text-xs font-semibold tabular-nums text-slate-800 focus:border-monetra-cobalt focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
               />
             </label>
           </div>
         )}
 
         {periodMode === "all" && (
-          <div className="mt-3 rounded-2xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+          <div className="mt-3 rounded-2xl border border-blue-200/80 bg-monetra-cobaltSoft/80 px-3.5 py-3 text-xs leading-relaxed text-slate-800 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-100">
             Mencakup seluruh riwayat keuangan aktif dari transaksi pertama hingga hari ini (maks. 25.000 catatan).
           </div>
         )}
@@ -430,7 +430,7 @@ export function ExportCsvSheet({
         {feedback && (
           <div
             role="status"
-            className={`mt-3 flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-medium ${
+            className={`mt-3 flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-medium ${
               feedback.kind === "success"
                 ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
                 : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
@@ -449,7 +449,7 @@ export function ExportCsvSheet({
             type="button"
             disabled={isBusy}
             onClick={() => void handleDownloadExcel()}
-            className="flex h-12 w-full touch-manipulation items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm shadow-emerald-600/20 transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
             {activeAction === "excel" ? (
               <>
@@ -469,12 +469,12 @@ export function ExportCsvSheet({
         </div>
 
         {/* Secondary Action: CSV Transaksi */}
-        <div className="mt-4 border-t border-slate-200/80 pt-3.5 dark:border-slate-800">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Alternatif Ringan (CSV Transaksi)
+        <div className="mt-4 rounded-3xl border border-monetra-lightBorder bg-monetra-lightMuted p-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              Alternatif Ringan (CSV)
             </span>
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightCard p-0.5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
               {(
                 [
                   { id: "comma", label: "Koma (,)" },
@@ -488,10 +488,10 @@ export function ExportCsvSheet({
                     type="button"
                     disabled={isBusy}
                     onClick={() => setDelimiter(opt.id)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
                       active
-                        ? "bg-white text-emerald-700 shadow-sm dark:bg-slate-800 dark:text-emerald-300"
-                        : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                        ? "bg-monetra-cobalt text-white shadow-sm dark:bg-monetra-cobaltStrong"
+                        : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                     }`}
                   >
                     {opt.label}
@@ -505,7 +505,7 @@ export function ExportCsvSheet({
             type="button"
             disabled={isBusy}
             onClick={() => void handleDownloadCsv()}
-            className="flex h-10 w-full touch-manipulation items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:bg-slate-800"
           >
             {activeAction === "csv" ? (
               <>

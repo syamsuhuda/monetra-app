@@ -189,4 +189,61 @@ describe("QuickAddSheet", () => {
       );
     });
   });
+
+  it("supports preset amount chips, wallet chip switching, and Escape key dismissal when idle", async () => {
+    vi.spyOn(api, "fetchManagedWallets").mockResolvedValue({
+      defaultWalletId: "w-bca",
+      wallets: [
+        {
+          id: "w-bca",
+          name: "BCA",
+          slug: "bca",
+          type: "bank",
+          initialBalance: 2_000_000,
+          currentBalance: 2_000_000,
+          isArchived: false,
+          archivedAt: null,
+          lastReconciledAt: null,
+          isDefault: true,
+        },
+        {
+          id: "w-gopay",
+          name: "GoPay",
+          slug: "gopay",
+          type: "ewallet",
+          initialBalance: 300_000,
+          currentBalance: 300_000,
+          isArchived: false,
+          archivedAt: null,
+          lastReconciledAt: null,
+          isDefault: false,
+        },
+      ],
+    });
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <QuickAddSheet
+        isOpen={true}
+        onClose={onClose}
+        token="test-token"
+        onUnauthorized={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Dompet")).toHaveValue("w-bca");
+    });
+
+    await user.click(screen.getByRole("button", { name: "50rb" }));
+    expect(screen.getByLabelText("Nominal (Rp)")).toHaveValue("50.000");
+
+    await user.click(screen.getByRole("button", { name: "GoPay" }));
+    expect(screen.getByLabelText("Dompet")).toHaveValue("w-gopay");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

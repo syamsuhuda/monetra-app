@@ -35,7 +35,7 @@ export function AppUpdateModal({
 
   return (
     <div
-      className="animate-menu-fade-in fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      className="animate-menu-fade-in fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isUpdating) {
           onLater();
@@ -50,7 +50,7 @@ export function AppUpdateModal({
         className="animate-menu-pop-in w-full max-w-[360px] rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
         <div className="flex items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobaltSoft text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-monetra-cobaltDarkText">
             {isUpdating ? (
               <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
             ) : (
@@ -60,7 +60,7 @@ export function AppUpdateModal({
           <div className="min-w-0 flex-1">
             <h2
               id="app-update-modal-title"
-              className="text-base font-bold text-slate-900 dark:text-slate-50"
+              className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50"
             >
               Versi Baru Tersedia
             </h2>
@@ -78,7 +78,7 @@ export function AppUpdateModal({
             type="button"
             disabled={isUpdating}
             onClick={onLater}
-            className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center rounded-xl border border-slate-300 bg-slate-100 px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-200/80 active:scale-[0.98] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-200/80 active:scale-[0.98] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-slate-700"
           >
             Nanti
           </button>
@@ -87,7 +87,7 @@ export function AppUpdateModal({
             type="button"
             disabled={isUpdating}
             onClick={onUpdate}
-            className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-75 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            className="flex min-h-[44px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-cobalt px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-75 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
             {isUpdating ? (
               <>

@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import worker, {
+import * as workerModule from './index';
+import worker from './index';
+import {
   IMMUTABLE_CACHE_CONTROL,
   NO_CACHE_CONTROL,
   applyAssetCacheHeaders,
-} from './index';
+} from './lib/assetCacheHeaders';
 import type { Env } from './types/env';
 
 function createMockEnv(assetsFetch: (req: Request) => Promise<Response>): Env {
@@ -101,5 +103,9 @@ describe('Worker asset cache headers & edge _headers parity', () => {
       expect(headersFile).toContain(`${pathname}\n  Cache-Control: ${NO_CACHE_CONTROL}`);
     }
     expect(headersFile).toContain(`/assets/*\n  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`);
+  });
+
+  it('exports only default handler from Worker entrypoint src/index.ts for workerd compatibility', () => {
+    expect(Object.keys(workerModule)).toEqual(['default']);
   });
 });

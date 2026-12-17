@@ -295,13 +295,13 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
           }
         }}
         style={{ WebkitTouchCallout: "none" }}
-        className={`group relative w-full select-none rounded-2xl transition-all duration-300 md:select-text ${
+        className={`group relative w-full select-none rounded-2xl transition-all duration-200 md:select-text ${
           isMenuSelected
-            ? "relative z-20 bg-emerald-500/10 ring-2 ring-emerald-400/75 dark:bg-emerald-400/10 dark:ring-emerald-400/75"
+            ? "relative z-20 bg-monetra-cobalt/10 ring-2 ring-monetra-cobalt/70 dark:bg-monetra-cobaltDark/15 dark:ring-monetra-cobaltDarkText/75"
             : isCopied
-              ? "scale-[0.985] bg-emerald-500/15 ring-2 ring-emerald-400/60 dark:bg-emerald-400/15 dark:ring-emerald-400/60"
+              ? "scale-[0.985] bg-monetra-cobalt/12 ring-2 ring-monetra-cobalt/60 dark:bg-monetra-cobaltDark/15 dark:ring-monetra-cobaltDarkText/60"
               : isHighlighted
-                ? "bg-emerald-500/15 ring-2 ring-emerald-400/70 dark:bg-emerald-400/15 dark:ring-emerald-400/60"
+                ? "bg-monetra-cobalt/12 ring-2 ring-monetra-cobalt/70 dark:bg-monetra-cobaltDark/15 dark:ring-monetra-cobaltDarkText/60"
                 : ""
         }`}
       >
@@ -313,10 +313,10 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
               opacity: progress,
               transform: `translateY(-50%) scale(${0.7 + 0.3 * progress})`,
             }}
-            className={`pointer-events-none absolute left-1 top-1/2 z-0 flex h-8 w-8 items-center justify-center rounded-full shadow-sm ${
+            className={`pointer-events-none absolute left-1 top-1/2 z-0 flex h-8 w-8 items-center justify-center rounded-full ${
               reachedThreshold
-                ? "bg-emerald-500 text-white"
-                : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-200"
+                ? "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
+                : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
             }`}
           >
             <Reply className="h-4 w-4" />
@@ -340,7 +340,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   onClick={() => onCopyMessage(msg.id, msg.text)}
                   aria-label="Salin pesan"
                   title="Salin pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-emerald-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -351,7 +351,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   onClick={() => onTriggerReply(msg)}
                   aria-label="Balas pesan"
                   title="Balas pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-emerald-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
                 >
                   <Reply className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -369,7 +369,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
 
           <div
             data-chat-bubble="true"
-            className={`w-fit min-w-[76px] px-3.5 py-2.5 shadow-sm ${
+            className={`w-fit min-w-[76px] px-3.5 py-2.5 ${
               isUser
                 ? "max-w-[82%] sm:max-w-[72%] md:max-w-[560px]"
                 : "max-w-[calc(100%-3.25rem)] sm:max-w-[74%] md:max-w-[580px]"
@@ -381,8 +381,8 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
               isUser
                 ? isFailed
                   ? "bg-rose-600 text-white dark:bg-rose-700"
-                  : "bg-monetra-emerald text-white dark:bg-monetra-emeraldDark"
-                : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-800 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
+                  : "bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong"
+                : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-900 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
             }`}
           >
             {msg.replyTo && (
@@ -391,15 +391,15 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                 onClick={() => onJumpToMessage(msg.replyTo!.id)}
                 className={`mb-2 block w-full rounded-xl border-l-2 px-2.5 py-1.5 text-left transition-opacity hover:opacity-90 ${
                   isUser
-                    ? "border-white/80 bg-black/15 text-white/95"
-                    : "border-emerald-500 bg-slate-100/90 text-slate-700 dark:border-emerald-400 dark:bg-slate-800/80 dark:text-slate-200"
+                    ? "border-white/85 bg-black/15 text-white"
+                    : "border-monetra-cobalt bg-monetra-lightMuted text-slate-700 dark:border-monetra-cobaltDarkText dark:bg-monetra-darkMuted dark:text-slate-200"
                 }`}
               >
                 <div
-                  className={`flex items-center gap-1 text-[10.5px] font-bold ${
+                  className={`flex items-center gap-1 text-[11px] font-bold ${
                     isUser
-                      ? "text-emerald-100"
-                      : "text-emerald-700 dark:text-emerald-400"
+                      ? "text-white"
+                      : "text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText"
                   }`}
                 >
                   <span>
@@ -407,7 +407,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   </span>
                   {msg.replyTo.hasImage && (
                     <Image
-                      className="h-3 w-3 opacity-80"
+                      className="h-3 w-3 opacity-85"
                       aria-hidden="true"
                     />
                   )}
@@ -440,7 +440,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   type="button"
                   data-interactive="true"
                   onClick={() => onShareSplitBill(msg.splitBillPayload!)}
-                  className="inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition-all hover:bg-emerald-100 active:scale-[0.97] dark:border-emerald-500/40 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900/70"
+                  className="inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-full border border-monetra-cobalt/35 bg-monetra-cobaltSoft px-3 py-1.5 text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 active:scale-[0.97] dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
                 >
                   <ReceiptText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Format Tagihan WA</span>
@@ -462,17 +462,17 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                 return (
                   <div
                     data-interactive="true"
-                    className="mt-2.5 space-y-2 border-t border-slate-200/70 pt-2 dark:border-slate-700/70"
+                    className="mt-2.5 space-y-2 border-t border-monetra-lightBorder pt-2.5 dark:border-monetra-darkBorder"
                   >
                     {hasWarnings && (
                       <div className="flex flex-col gap-1">
                         {combinedWarnings.map((warn, wIdx) => (
                           <div
                             key={wIdx}
-                            className="inline-flex items-start gap-1.5 rounded-xl border border-amber-300/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-semibold leading-snug text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-200"
+                            className="inline-flex items-start gap-1.5 rounded-xl border border-amber-300/80 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold leading-snug text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-200"
                           >
                             <AlertTriangle
-                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400"
                               aria-hidden="true"
                             />
                             <span className="min-w-0 break-words">{warn}</span>
@@ -483,7 +483,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
 
                     {txMeta &&
                       (txMeta.cancelled ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-300/80 bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                        <div className="inline-flex items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-400">
                           <span>Dibatalkan</span>
                         </div>
                       ) : confirmingCancelTx ? (
@@ -505,7 +505,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                                 setConfirmingCancelTx(false);
                               }
                             }}
-                            className="inline-flex min-h-[30px] touch-manipulation items-center gap-1 rounded-full bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white transition-transform active:scale-[0.97] disabled:opacity-50"
+                            className="inline-flex min-h-[32px] touch-manipulation items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold text-white transition-transform hover:bg-rose-700 active:scale-[0.97] disabled:opacity-50"
                           >
                             {isCancellingTx && (
                               <Loader2
@@ -520,7 +520,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                             data-interactive="true"
                             disabled={isCancellingTx}
                             onClick={() => setConfirmingCancelTx(false)}
-                            className="inline-flex min-h-[30px] touch-manipulation items-center rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                            className="inline-flex min-h-[32px] touch-manipulation items-center rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-semibold text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200"
                           >
                             Tidak
                           </button>
@@ -534,7 +534,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                                 data-interactive="true"
                                 disabled={isSending}
                                 onClick={() => onEditTransaction(msg.id, txMeta)}
-                                className="inline-flex min-h-[32px] touch-manipulation items-center gap-1 rounded-full border border-slate-300/90 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-all hover:border-emerald-500/60 hover:bg-emerald-50 hover:text-emerald-700 active:scale-[0.97] disabled:opacity-50 dark:border-slate-600/80 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:text-emerald-300"
+                                className="inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.97] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/60 dark:hover:text-blue-200"
                               >
                                 <Pencil
                                   className="h-3 w-3 shrink-0"
@@ -549,7 +549,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                                 data-interactive="true"
                                 disabled={isSending}
                                 onClick={() => setConfirmingCancelTx(true)}
-                                className="inline-flex min-h-[32px] touch-manipulation items-center gap-1 rounded-full border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] font-bold text-rose-700 transition-all hover:bg-rose-100 active:scale-[0.97] disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
+                                className="inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.97] disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
                               >
                                 <Undo2
                                   className="h-3 w-3 shrink-0"
@@ -567,9 +567,9 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
 
             {(isLastInGroup || isFailed || msg.status === "sending") && (
               <div
-                className={`mt-1 flex select-none items-center justify-end gap-1.5 whitespace-nowrap text-[11px] opacity-75 tabular-nums ${
+                className={`mt-1 flex select-none items-center justify-end gap-1.5 whitespace-nowrap text-[11px] tabular-nums ${
                   isUser
-                    ? "text-emerald-50"
+                    ? "text-white/90"
                     : "text-slate-500 dark:text-slate-400"
                 }`}
               >
@@ -588,7 +588,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   onClick={() => onTriggerReply(msg)}
                   aria-label="Balas pesan"
                   title="Balas pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-emerald-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
                 >
                   <Reply className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -599,7 +599,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                   onClick={() => onCopyMessage(msg.id, msg.text)}
                   aria-label="Salin pesan"
                   title="Salin pesan"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-200/80 hover:text-emerald-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong dark:text-slate-400 dark:hover:bg-monetra-darkCard dark:hover:text-monetra-cobaltDarkText"
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -667,12 +667,12 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
 
             const buttonToneClass =
               isDisabled && !isSpinning
-                ? "cursor-not-allowed border-slate-200 bg-slate-100/80 text-slate-400 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-500"
+                ? "cursor-not-allowed border-monetra-lightBorder bg-monetra-lightMuted text-slate-400 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-500"
                 : isConfirmAction
-                  ? "border-emerald-600 bg-monetra-emerald text-white shadow-sm shadow-emerald-500/20 hover:bg-emerald-600 dark:border-emerald-500 dark:bg-monetra-emeraldDark dark:hover:bg-emerald-500"
+                  ? "border-monetra-cobalt bg-monetra-cobalt text-white hover:bg-monetra-cobaltStrong dark:border-monetra-cobaltStrong dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                   : isSecondaryCancelOrUndo
-                    ? "border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50 dark:border-slate-600/80 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                    : "border-emerald-500/50 bg-emerald-50 text-emerald-800 shadow-sm hover:bg-emerald-100 dark:border-emerald-500/50 dark:bg-emerald-950/70 dark:text-emerald-200 dark:hover:bg-emerald-900/70";
+                    ? "border-monetra-lightBorder bg-monetra-lightCard text-slate-700 hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:hover:bg-monetra-darkMuted"
+                    : "border-monetra-cobalt/35 bg-monetra-cobaltSoft text-monetra-cobaltStrong hover:bg-blue-100 dark:border-monetra-cobaltDark/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60";
 
             return (
               <button
@@ -680,7 +680,7 @@ export const SwipeableMessageRow = memo(function SwipeableMessageRow({
                 type="button"
                 disabled={isDisabled}
                 onClick={() => onActionClick(msg.id, btn, idx)}
-                className={`inline-flex h-9 touch-manipulation items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-all duration-100 active:scale-[0.97] ${buttonToneClass}`}
+                className={`inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors duration-150 active:scale-[0.97] ${buttonToneClass}`}
               >
                 {isSpinning && (
                   <Loader2

@@ -276,5 +276,10 @@ describe("PinLoginScreen (AUD-07 PIN Lockout UX)", () => {
     fireEvent.click(resetBtn);
 
     expect(screen.getByRole("dialog", { name: "Reset PIN" })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(
+      screen.queryByRole("dialog", { name: "Reset PIN" }),
+    ).not.toBeInTheDocument();
   });
 });

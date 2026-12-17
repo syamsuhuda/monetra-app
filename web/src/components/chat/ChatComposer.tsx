@@ -79,6 +79,17 @@ export function ChatComposer({
     adjustTextareaHeight();
   }, [inputText, adjustTextareaHeight]);
 
+  useEffect(() => {
+    if (!isReceiptPickerOpen) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsReceiptPickerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isReceiptPickerOpen]);
+
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -124,11 +135,11 @@ export function ChatComposer({
     <>
       <div
         ref={dockRef}
-        className="flex-none shrink-0 border-t border-slate-200/80 bg-white/95 px-3.5 pb-3 pt-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95"
+        className="flex-none shrink-0 bg-monetra-lightBg px-3 pb-2.5 pt-1.5 dark:bg-monetra-darkBg"
       >
         {/* Symmetrical 4-Column Quick Action Bar */}
         {showQuickChips && (
-          <div className="mb-2.5 grid grid-cols-4 gap-2">
+          <div className="mb-2 grid grid-cols-4 gap-1.5">
             {QUICK_ACTIONS.map((action) => {
               const Icon = action.icon;
               return (
@@ -138,13 +149,13 @@ export function ChatComposer({
                   disabled={isSending}
                   onMouseDown={preventFocusSteal}
                   onClick={() => onQuickAction(action.text)}
-                  className="flex h-9 min-w-0 touch-manipulation select-none items-center justify-center gap-1 rounded-xl border border-slate-300/80 bg-slate-100 px-1.5 text-[12px] font-semibold tracking-tight text-slate-800 transition-all hover:border-emerald-500/70 hover:bg-emerald-50/60 hover:text-emerald-700 active:scale-[0.97] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-emerald-500/70 dark:hover:bg-slate-700/90 dark:hover:text-emerald-300"
+                  className="flex min-h-[38px] min-w-0 touch-manipulation select-none items-center justify-center gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightCard px-2 text-xs font-semibold tracking-tight text-slate-700 transition-colors duration-150 hover:border-monetra-cobalt/40 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-[0.97] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200 dark:hover:border-monetra-cobaltDark/50 dark:hover:bg-blue-950/50 dark:hover:text-monetra-cobaltDarkText"
                 >
                   <Icon
-                    className="pointer-events-none h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    className="pointer-events-none h-3.5 w-3.5 shrink-0 text-monetra-cobalt dark:text-monetra-cobaltDarkText"
                     aria-hidden="true"
                   />
-                  <span className="pointer-events-none whitespace-nowrap">
+                  <span className="pointer-events-none truncate">
                     {action.label}
                   </span>
                 </button>
@@ -155,9 +166,9 @@ export function ChatComposer({
 
         {/* Reply Preview Bar above Composer */}
         {replyingTo && (
-          <div className="animate-slide-up-fade mb-2.5 flex items-center gap-2.5 rounded-2xl border border-slate-200/90 border-l-4 border-l-emerald-500 bg-slate-50 px-3 py-2 shadow-sm dark:border-slate-700/80 dark:border-l-emerald-400 dark:bg-slate-800/90">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+          <div className="animate-slide-up-fade mb-2 flex items-center gap-2.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <div className="min-w-0 flex-1 border-l-2 border-monetra-cobalt pl-2.5 dark:border-monetra-cobaltDarkText">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-monetra-cobaltStrong dark:text-monetra-cobaltDarkText">
                 <Reply className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {replyingTo.role === "assistant"
@@ -174,7 +185,7 @@ export function ChatComposer({
               onMouseDown={preventFocusSteal}
               onClick={onCancelReply}
               aria-label="Batalkan balasan"
-              className="flex h-9 w-9 shrink-0 touch-manipulation select-none items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-rose-500 dark:text-slate-400 dark:hover:bg-slate-700"
+              className="flex h-10 w-10 shrink-0 touch-manipulation select-none items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-lightMuted hover:text-rose-600 dark:text-slate-400 dark:hover:bg-monetra-darkMuted dark:hover:text-rose-400"
             >
               <X className="pointer-events-none h-4 w-4" aria-hidden="true" />
             </button>
@@ -183,7 +194,7 @@ export function ChatComposer({
 
         {/* Receipt Thumbnail Preview Card */}
         {pendingReceipt && (
-          <div className="animate-slide-up-fade mb-2.5 flex items-center gap-3 rounded-2xl border border-emerald-500/40 bg-slate-50 p-2 shadow-sm dark:bg-slate-800/80">
+          <div className="animate-slide-up-fade mb-2 flex items-center gap-3 rounded-2xl border border-monetra-cobalt/35 bg-monetra-lightCard p-2 dark:border-monetra-cobaltDark/40 dark:bg-monetra-darkCard">
             <img
               src={pendingReceipt.previewUrl}
               alt="Struk siap dikirim"
@@ -192,11 +203,11 @@ export function ChatComposer({
               className="h-14 w-14 shrink-0 rounded-xl object-cover"
             />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+              <p className="truncate text-xs font-bold text-slate-900 dark:text-slate-50">
                 Struk siap dibaca Monetra
               </p>
-              <p className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                {pendingReceipt.width}×{pendingReceipt.height} •{" "}
+              <p className="text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                {pendingReceipt.width}×{pendingReceipt.height} ·{" "}
                 {Math.max(1, Math.round(pendingReceipt.blob.size / 1024))} KB
               </p>
             </div>
@@ -205,15 +216,18 @@ export function ChatComposer({
               onMouseDown={preventFocusSteal}
               onClick={onRemovePendingReceipt}
               aria-label="Hapus lampiran struk"
-              className="flex h-9 w-9 shrink-0 touch-manipulation select-none items-center justify-center rounded-full text-slate-500 transition-transform duration-100 hover:bg-slate-200/70 hover:text-rose-500 active:scale-[0.96] dark:text-slate-400 dark:hover:bg-slate-700"
+              className="flex h-10 w-10 shrink-0 touch-manipulation select-none items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-monetra-lightMuted hover:text-rose-600 active:scale-[0.96] dark:text-slate-400 dark:hover:bg-monetra-darkMuted dark:hover:text-rose-400"
             >
               <X className="pointer-events-none h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         )}
 
-        {/* Proportional Input Controls (44px Touch Standard, single form submit path) */}
-        <form onSubmit={handleFormSubmit} className="flex items-end gap-2">
+        {/* Floating Capsule Composer (44px Touch Standard, single form submit path) */}
+        <form
+          onSubmit={handleFormSubmit}
+          className="flex items-end gap-1.5 rounded-[26px] border border-monetra-lightBorder bg-monetra-lightCard p-1.5 shadow-[0_6px_20px_rgba(15,23,42,0.06)] transition-colors focus-within:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:shadow-[0_8px_24px_rgba(0,0,0,0.32)] dark:focus-within:border-monetra-cobaltDark"
+        >
           <input
             ref={cameraInputRef}
             type="file"
@@ -237,11 +251,11 @@ export function ChatComposer({
             onClick={() => setIsReceiptPickerOpen(true)}
             title="Kirim foto struk (Kamera atau Galeri)"
             aria-label="Kirim foto struk"
-            className="flex h-11 w-11 shrink-0 touch-manipulation select-none items-center justify-center rounded-2xl border border-slate-300/90 bg-slate-100 text-slate-700 transition-all hover:border-emerald-500/70 hover:bg-emerald-50/70 hover:text-emerald-700 active:scale-95 disabled:opacity-50 dark:border-slate-600/90 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/70 dark:hover:text-emerald-400"
+            className="flex h-11 w-11 shrink-0 touch-manipulation select-none items-center justify-center rounded-full bg-monetra-lightMuted text-slate-700 transition-colors duration-150 hover:bg-monetra-cobaltSoft hover:text-monetra-cobaltStrong active:scale-95 disabled:opacity-50 dark:bg-monetra-darkMuted dark:text-slate-200 dark:hover:bg-blue-950/60 dark:hover:text-monetra-cobaltDarkText"
           >
             {isCompressing ? (
               <Loader2
-                className="pointer-events-none h-5 w-5 animate-spin text-emerald-500"
+                className="pointer-events-none h-5 w-5 animate-spin text-monetra-cobalt dark:text-monetra-cobaltDarkText"
                 aria-hidden="true"
               />
             ) : (
@@ -252,7 +266,7 @@ export function ChatComposer({
           <label htmlFor="chat-message-input" className="sr-only">
             Tulis catatan atau tanya Monetra
           </label>
-          <div className="flex min-h-[44px] flex-1 items-center rounded-2xl border border-slate-300/90 bg-slate-50 px-3.5 py-2.5 transition-all focus-within:border-emerald-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/20 dark:border-slate-600/90 dark:bg-slate-800/90 dark:focus-within:border-emerald-500 dark:focus-within:bg-slate-800">
+          <div className="flex min-h-[44px] flex-1 items-center px-2 py-2.5">
             <textarea
               id="chat-message-input"
               ref={textareaRef}
@@ -269,7 +283,7 @@ export function ChatComposer({
                   ? "Tambah catatan struk (opsional)..."
                   : "Tulis catatan atau tanya Monetra..."
               }
-              className={`max-h-[92px] w-full resize-none bg-transparent text-[14px] leading-5 text-slate-900 placeholder:text-slate-400 !outline-none dark:text-slate-100 dark:placeholder:text-slate-400 ${
+              className={`max-h-[92px] w-full resize-none bg-transparent text-[14px] leading-5 text-slate-900 placeholder:text-slate-500 !outline-none dark:text-slate-100 dark:placeholder:text-slate-400 ${
                 isSending ? "opacity-70" : ""
               }`}
             />
@@ -280,10 +294,10 @@ export function ChatComposer({
             disabled={!canSend}
             onMouseDown={preventFocusSteal}
             aria-label="Kirim pesan"
-            className={`flex h-11 w-11 shrink-0 touch-manipulation select-none items-center justify-center rounded-2xl transition-all ${
+            className={`flex h-11 w-11 shrink-0 touch-manipulation select-none items-center justify-center rounded-full transition-all duration-150 ${
               canSend
-                ? "bg-emerald-500 text-white shadow-sm shadow-emerald-500/25 hover:bg-emerald-600 active:scale-95"
-                : "border border-slate-200 bg-slate-100 text-slate-400 shadow-none dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-500"
+                ? "bg-monetra-cobalt text-white hover:bg-monetra-cobaltStrong active:scale-95 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
+                : "bg-monetra-lightMuted text-slate-400 dark:bg-monetra-darkMuted dark:text-slate-500"
             }`}
           >
             {isSending ? (
@@ -298,7 +312,7 @@ export function ChatComposer({
       {/* Receipt Source Picker Bottom Sheet (Camera vs Gallery) */}
       {isReceiptPickerOpen && (
         <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setIsReceiptPickerOpen(false);
           }}
@@ -310,15 +324,15 @@ export function ChatComposer({
             className="safe-pb animate-slide-up-fade w-full max-w-[440px] rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <h2
                   id="receipt-picker-title"
-                  className="text-base font-bold text-slate-900 dark:text-slate-50"
+                  className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50"
                 >
                   Kirim Foto Struk
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Pilih sumber foto untuk dibaca otomatis
                 </p>
               </div>
@@ -326,7 +340,7 @@ export function ChatComposer({
                 type="button"
                 onClick={() => setIsReceiptPickerOpen(false)}
                 aria-label="Tutup pilihan foto struk"
-                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-slate-100/90 text-slate-600 transition-colors hover:bg-slate-200/70 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-300"
+                className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -339,9 +353,9 @@ export function ChatComposer({
                   setIsReceiptPickerOpen(false);
                   cameraInputRef.current?.click();
                 }}
-                className="flex min-h-[60px] w-full touch-manipulation items-center gap-3.5 rounded-2xl border border-emerald-200/90 bg-emerald-50/70 px-4 py-3 text-left transition-all hover:border-emerald-400 hover:bg-emerald-50 active:scale-[0.98] dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:hover:border-emerald-700"
+                className="flex min-h-[60px] w-full touch-manipulation items-center gap-3.5 rounded-2xl border border-monetra-cobalt/30 bg-monetra-cobaltSoft px-4 py-3 text-left transition-colors hover:border-monetra-cobalt active:scale-[0.98] dark:border-monetra-cobaltDark/40 dark:bg-blue-950/40 dark:hover:border-monetra-cobaltDark"
               >
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-white shadow-sm shadow-emerald-500/20">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-monetra-cobalt text-white dark:bg-monetra-cobaltStrong">
                   <Camera className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -360,9 +374,9 @@ export function ChatComposer({
                   setIsReceiptPickerOpen(false);
                   galleryInputRef.current?.click();
                 }}
-                className="flex min-h-[60px] w-full touch-manipulation items-center gap-3.5 rounded-2xl border border-slate-200/90 bg-slate-50/90 px-4 py-3 text-left transition-all hover:border-slate-300 hover:bg-slate-100 active:scale-[0.98] dark:border-slate-700/80 dark:bg-slate-800/80 dark:hover:border-slate-600"
+                className="flex min-h-[60px] w-full touch-manipulation items-center gap-3.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-4 py-3 text-left transition-colors hover:border-slate-300 hover:bg-slate-100 active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:hover:border-slate-600 dark:hover:bg-slate-800"
               >
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-500 text-white shadow-sm shadow-blue-500/20">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-white dark:bg-slate-700">
                   <Image className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">

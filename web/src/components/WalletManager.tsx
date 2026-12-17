@@ -279,7 +279,7 @@ export function WalletManager({
   return (
     <div className="space-y-3">
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300">
           {errorMsg}
         </div>
       )}
@@ -292,7 +292,7 @@ export function WalletManager({
             setErrorMsg(null);
             setShowAddForm(true);
           }}
-          className="flex w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 py-2.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+          className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-2xl border border-dashed border-monetra-cobalt/40 bg-monetra-cobaltSoft/80 py-2.5 text-xs font-bold text-monetra-cobaltStrong transition-colors hover:bg-monetra-cobaltSoft active:scale-[0.99] dark:border-blue-800/70 dark:bg-blue-950/40 dark:text-blue-200 dark:hover:bg-blue-950/60"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Tambah Dompet</span>
@@ -300,7 +300,7 @@ export function WalletManager({
       ) : (
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50"
+          className="space-y-2.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
@@ -310,7 +310,7 @@ export function WalletManager({
               type="button"
               onClick={() => setShowAddForm(false)}
               aria-label="Batal tambah dompet"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-700"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-700"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -321,7 +321,7 @@ export function WalletManager({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Nama dompet (misal: Bank Jago, Blu)"
-            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 text-xs text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
           />
           <div className="grid grid-cols-2 gap-2">
             <input
@@ -332,7 +332,7 @@ export function WalletManager({
                 setNewBalanceDigits(e.target.value.replace(/[^\d]/g, ""))
               }
               placeholder="Saldo awal (Rp0)"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
             />
             <select
               value={newType}
@@ -340,7 +340,7 @@ export function WalletManager({
                 setNewType(e.target.value as ManagedWalletType)
               }
               aria-label="Tipe dompet"
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="min-h-[42px] w-full rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
             >
               <option value="bank">Bank</option>
               <option value="ewallet">E-Wallet</option>
@@ -348,18 +348,18 @@ export function WalletManager({
               <option value="investment">Investasi</option>
             </select>
           </div>
-          <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2.5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
             <input
               type="checkbox"
               checked={newIsEmergencyFund}
               onChange={(e) => setNewIsEmergencyFund(e.target.checked)}
-              className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-monetra-cobalt"
             />
             <span className="min-w-0">
               <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
                 Tandai sebagai Dana Darurat
               </span>
-              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+              <span className="block text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
                 Saldo tetap masuk Total Kekayaan, namun dipisahkan dari hitungan
                 aman belanja harian.
               </span>
@@ -368,7 +368,7 @@ export function WalletManager({
           <button
             type="submit"
             disabled={isMutating}
-            className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-60"
+            className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-monetra-cobalt text-xs font-bold text-white shadow-sm transition-colors hover:bg-monetra-cobaltStrong active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
           >
             {isMutating && (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -400,7 +400,7 @@ export function WalletManager({
             return (
               <div
                 key={w.id}
-                className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/60"
+                className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
               >
                 {renamingId === w.id ? (
                   <div className="flex items-center gap-2">
@@ -410,13 +410,13 @@ export function WalletManager({
                       value={renameValue}
                       onChange={(e) => setRenameValue(e.target.value)}
                       aria-label={`Nama baru untuk ${w.name}`}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-monetra-cobalt dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:focus:border-monetra-cobaltDarkText"
                     />
                     <button
                       type="button"
                       disabled={isMutating}
                       onClick={() => void handleRenameSubmit(w.id)}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                      className="min-h-[38px] rounded-xl bg-monetra-cobalt px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-monetra-cobaltStrong dark:bg-monetra-cobaltStrong dark:hover:bg-monetra-cobalt"
                     >
                       Simpan
                     </button>
@@ -426,7 +426,7 @@ export function WalletManager({
                         setRenamingId(null);
                         setRenameValue("");
                       }}
-                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                      className="min-h-[38px] rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 py-1.5 text-[11px] font-bold text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
                     >
                       Batal
                     </button>
@@ -434,7 +434,7 @@ export function WalletManager({
                 ) : (
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Wallet
                           className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400"
                           aria-hidden="true"
@@ -443,19 +443,19 @@ export function WalletManager({
                           {w.name}
                         </span>
                         {w.isDefault && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-monetra-cobaltSoft px-2 py-0.5 text-[9px] font-bold text-monetra-cobaltStrong dark:bg-blue-950/60 dark:text-blue-200">
                             <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                             Utama
                           </span>
                         )}
                         {w.isEmergencyFund && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/70 dark:text-sky-300">
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-[9px] font-bold text-sky-800 dark:bg-sky-950/70 dark:text-sky-200">
                             <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
                             Dana Darurat
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                      <div className="mt-0.5 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
                         {formatRupiah(w.currentBalance)}
                       </div>
                       {w.currentBalance !== 0 && activeWallets.length > 1 && (
@@ -473,7 +473,7 @@ export function WalletManager({
                           onClick={() => void handleSetDefault(w.id)}
                           aria-label={`Jadikan ${w.name} utama`}
                           title="Jadikan Utama"
-                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          className="min-h-[36px] touch-manipulation rounded-xl border border-blue-200 bg-monetra-cobaltSoft px-2.5 py-1 text-[10px] font-bold text-monetra-cobaltStrong transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-200 dark:hover:bg-blue-950/80"
                         >
                           Utama
                         </button>
@@ -492,7 +492,7 @@ export function WalletManager({
                             : "Tandai sebagai Dana Darurat"
                         }
                         onClick={() => void handleToggleEmergencyFund(w)}
-                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-50 ${
+                        className={`flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl transition-colors disabled:opacity-50 ${
                           w.isEmergencyFund
                             ? "bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-sky-950/70 dark:text-sky-300"
                             : "text-slate-400 hover:bg-slate-200/70 hover:text-sky-600 dark:hover:bg-slate-700"
@@ -509,7 +509,7 @@ export function WalletManager({
                           setRenamingId(w.id);
                           setRenameValue(w.name);
                         }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-700"
+                        className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-700"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -519,7 +519,7 @@ export function WalletManager({
                         title={archiveHint}
                         aria-label={`Arsipkan ${w.name}`}
                         onClick={() => void handleToggleArchive(w, true)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-600 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-35 dark:text-amber-400 dark:hover:bg-amber-950/60"
+                        className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl text-amber-600 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-35 dark:text-amber-400 dark:hover:bg-amber-950/60"
                       >
                         <Archive className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -538,7 +538,7 @@ export function WalletManager({
           <button
             type="button"
             onClick={() => setShowArchived((v) => !v)}
-            className="flex w-full items-center justify-between rounded-xl px-1 py-1 text-[11px] font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+            className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-1.5 py-1 text-[11px] font-bold text-slate-500 transition-colors hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
           >
             <span>Dompet Diarsipkan ({archivedWallets.length})</span>
             {showArchived ? (
@@ -553,7 +553,7 @@ export function WalletManager({
               {archivedWallets.map((w) => (
                 <div
                   key={w.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-100/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60"
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted/70 px-3.5 py-2.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted/60"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -567,7 +567,7 @@ export function WalletManager({
                     type="button"
                     disabled={isMutating}
                     onClick={() => void handleToggleArchive(w, false)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-700 shadow-sm hover:bg-emerald-50 disabled:opacity-50 dark:bg-slate-800 dark:text-emerald-300"
+                    className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-1.5 text-[11px] font-bold text-monetra-cobaltStrong shadow-sm transition-colors hover:bg-monetra-cobaltSoft disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-monetra-cobaltDarkText dark:hover:bg-blue-950/60"
                   >
                     <ArchiveRestore className="h-3 w-3" aria-hidden="true" />
                     <span>Aktifkan Kembali</span>
@@ -597,11 +597,20 @@ export function WalletManagerSheet({
   onUnauthorized,
   onWalletsChanged,
 }: WalletManagerSheetProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Kelola Dompet"
@@ -609,10 +618,11 @@ export function WalletManagerSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="safe-pb animate-slide-up-fade max-h-[85dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-        <div className="flex items-center justify-between pb-3">
+      <div className="safe-pb animate-slide-up-fade max-h-[88dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+        <div className="flex items-center justify-between gap-3 pb-3.5">
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
+            <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50">
               Kelola Dompet
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -623,7 +633,7 @@ export function WalletManagerSheet({
             type="button"
             onClick={onClose}
             aria-label="Tutup kelola dompet"
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+            className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 active:scale-[0.96] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
