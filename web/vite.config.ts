@@ -80,9 +80,31 @@ export default defineConfig({
       },
       workbox: {
         cleanupOutdatedCaches: true,
-        globIgnores: ["**/version.json", "version.json"],
-        navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
+        globIgnores: [
+          "**/version.json",
+          "version.json",
+          "**/index.html",
+          "index.html",
+        ],
+        navigateFallback: null,
+        runtimeCaching: [
+          {
+            urlPattern: ({ request, url }) =>
+              request.mode === "navigate" &&
+              !url.pathname.startsWith("/api/") &&
+              !url.pathname.startsWith("/assets/") &&
+              url.pathname !== "/version.json" &&
+              !/\.[^/?]+$/.test(url.pathname),
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "monetra-html-navigation",
+              networkTimeoutSeconds: 3,
+              cacheableResponse: {
+                statuses: [200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],

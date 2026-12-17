@@ -6,6 +6,7 @@ import worker from './index';
 import {
   IMMUTABLE_CACHE_CONTROL,
   NO_CACHE_CONTROL,
+  NOT_FOUND_CACHE_CONTROL,
   applyAssetCacheHeaders,
 } from './lib/assetCacheHeaders';
 import type { Env } from './types/env';
@@ -77,6 +78,86 @@ describe('Worker asset cache headers & edge _headers parity', () => {
     );
 
     expect(res.headers.get('Cache-Control')).toBe(IMMUTABLE_CACHE_CONTROL);
+  });
+
+  it('returns 404 no-store (not text/html) when /assets/nonexistent.js is missing', async () => {
+    const assetsFetch = vi.fn(async () => new Response('Not Found', { status: 404 }));
+    const env = createMockEnv(assetsFetch);
+
+    const res = await worker.fetch(
+      new Request('https://monetra.msh.my.id/assets/nonexistent.js'),
+      env,
+      {} as ExecutionContext
+    );
+
+    expect(assetsFetch).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(404);
+    expect(res.headers.get('Content-Type')).toContain('text/plain');
+    expect(res.headers.get('Content-Type')).not.toContain('text/html');
+    expect(res.headers.get('Cache-Control')).toBe(NOT_FOUND_CACHE_CONTROL);
+  });
+
+  it('rejects text/html responses on /assets/* with 404 no-store', async () => {
+    const assetsFetch = vi.fn(async () => {
+      return new Response('<!doctype html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    });
+    const env = createMockEnv(assetsFetch);
+
+    for (const pathname of ['/assets/index-oldhash.js', '/assets/index-oldhash.css']) {
+      const res = await worker.fetch(
+        new Request(`https://monetra.msh.my.id${pathname}`),
+        env,
+        {} as ExecutionContext
+      );
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get('Content-Type')).not.toContain('text/html');
+      expect(res.headers.get('Cache-Control')).toBe(NOT_FOUND_CACHE_CONTROL);
+    }
+  });
+
+  it('returns 404 without SPA fallback for missing static file extensions outside /assets/', async () => {
+    const assetsFetch = vi.fn(async () => new Response('Not Found', { status: 404 }));
+    const env = createMockEnv(assetsFetch);
+
+    const res = await worker.fetch(
+      new Request('https://monetra.msh.my.id/missing-icon.png'),
+      env,
+      {} as ExecutionContext
+    );
+
+    expect(assetsFetch).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(404);
+    expect(res.headers.get('Content-Type')).not.toContain('text/html');
+    expect(res.headers.get('Cache-Control')).toBe(NOT_FOUND_CACHE_CONTROL);
+  });
+
+  it('serves /index.html with no-cache for SPA routes when asset is 404', async () => {
+    const assetsFetch = vi.fn(async (req: Request) => {
+      const pathname = new URL(req.url).pathname;
+      if (pathname === '/index.html') {
+        return new Response('<!doctype html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+    const env = createMockEnv(assetsFetch);
+
+    const res = await worker.fetch(
+      new Request('https://monetra.msh.my.id/dashboard'),
+      env,
+      {} as ExecutionContext
+    );
+
+    expect(assetsFetch).toHaveBeenCalledTimes(2);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toContain('text/html');
+    expect(res.headers.get('Cache-Control')).toBe(NO_CACHE_CONTROL);
   });
 
   it('does not route /api/* requests to ASSETS binding', async () => {

@@ -1,5 +1,9 @@
 import { createApp } from './app';
-import { applyAssetCacheHeaders } from './lib/assetCacheHeaders';
+import {
+  applyAssetCacheHeaders,
+  createNotFoundAssetResponse,
+  isStaticAssetPath,
+} from './lib/assetCacheHeaders';
 import { createSupabaseAdmin } from './lib/supabase';
 import { pruneExpiredIdempotencyKeys } from './services/idempotencyService';
 import {
@@ -27,6 +31,31 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/') && env.ASSETS) {
       const assetResponse = await env.ASSETS.fetch(request);
+      if (isStaticAssetPath(url.pathname)) {
+        const contentType = assetResponse.headers.get('Content-Type') ?? '';
+        if (
+          assetResponse.status === 404 ||
+          contentType.toLowerCase().includes('text/html')
+        ) {
+          return createNotFoundAssetResponse();
+        }
+        return applyAssetCacheHeaders(url.pathname, assetResponse);
+      }
+
+      if (
+        assetResponse.status === 404 &&
+        (request.method === 'GET' || request.method === 'HEAD')
+      ) {
+        const indexUrl = new URL('/index.html', request.url);
+        const indexResponse = await env.ASSETS.fetch(
+          new Request(indexUrl.toString(), {
+            method: request.method,
+            headers: request.headers,
+          })
+        );
+        return applyAssetCacheHeaders('/index.html', indexResponse);
+      }
+
       return applyAssetCacheHeaders(url.pathname, assetResponse);
     }
     return app.fetch(request, env, ctx);

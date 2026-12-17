@@ -9,7 +9,7 @@ routes = [
 [assets]
 directory = "./web/dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
+not_found_handling = "none"
 run_worker_first = ["/api/*"]
 
 # 1) "0 3 */3 * *": Keep-alive cron every 3 days at 03:00 UTC (10:00 WIB) to prevent Supabase free-tier auto-pause + prune expired idempotency keys
