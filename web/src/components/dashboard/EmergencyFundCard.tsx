@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, ShieldCheck, SlidersHorizontal, Wallet } from "lucide-react";
+import { Check, Loader2, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import {
   ApiError,
   toFriendlyErrorMessage,
@@ -98,33 +98,29 @@ export function EmergencyFundCard({
       <section
         data-testid="emergency-fund-card"
         aria-label="Dana Darurat dan Ketahanan"
-        className="flex h-full min-w-0 flex-col justify-between rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div>
-          <div className="flex items-center gap-2">
-            <ShieldCheck
-              className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
-              aria-hidden="true"
-            />
-            <h2 className="text-xs font-bold text-[#52525B] dark:text-[#A1A1AA]">
-              Dana Darurat &amp; Ketahanan
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#52525B] dark:bg-monetra-darkMuted dark:text-[#A1A1AA]">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate text-xs font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+              Dana Darurat belum diatur
             </h2>
+            <p className="truncate text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
+              Tandai dompet tabungan untuk hitung ketahanan bulanan.
+            </p>
           </div>
-
-          <p className="mt-3 text-xs leading-relaxed text-[#63636E] dark:text-[#8A8A94]">
-            Belum ada dompet yang ditandai sebagai Dana Darurat. Tandai rekening
-            tabungan khusus agar saldo harianmu tetap rapi dan ketahanan bulanan
-            otomatis terhitung.
-          </p>
         </div>
 
         <button
           type="button"
           onClick={onOpenWalletManager}
-          className="mt-4 inline-flex min-h-[44px] w-fit touch-manipulation items-center gap-2 rounded-full bg-[#0F0F12] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+          aria-label="Atur Dana Darurat di Kelola Dompet"
+          className="inline-flex min-h-[38px] shrink-0 touch-manipulation items-center rounded-full bg-[#0F0F12] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
         >
-          <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Atur di Kelola Dompet</span>
+          Atur
         </button>
       </section>
     );

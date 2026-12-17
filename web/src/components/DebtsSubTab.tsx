@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Loader2,
   Pencil,
-  Plus,
   ReceiptText,
   Trash2,
   X,
@@ -34,6 +33,7 @@ interface DebtsSubTabProps {
   token: string;
   wallets: WebTransactionWallet[];
   onUnauthorized: () => void;
+  createSignal?: number;
   initialPayDebtId?: string | null;
   onConsumedInitialPayDebtId?: () => void;
   onRemindersChanged?: () => void;
@@ -59,6 +59,7 @@ export function DebtsSubTab({
   token,
   wallets,
   onUnauthorized,
+  createSignal = 0,
   initialPayDebtId,
   onConsumedInitialPayDebtId,
   onRemindersChanged,
@@ -124,34 +125,42 @@ export function DebtsSubTab({
     }
   }, [initialPayDebtId, data, onConsumedInitialPayDebtId]);
 
+  const lastCreateSignalRef = useRef(createSignal);
+  useEffect(() => {
+    if (createSignal > 0 && createSignal !== lastCreateSignalRef.current) {
+      lastCreateSignalRef.current = createSignal;
+      setFormModal({ mode: "create" });
+    }
+  }, [createSignal]);
+
   const handleMutationDone = () => {
     notifyDataChanged();
     onRemindersChanged?.();
   };
 
   return (
-    <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-24 pt-4 lg:pb-10">
-      {/* 1-Row Clean Metric Strip: Utangku vs Uangku di Teman */}
+    <div className="flex-1 space-y-3 overflow-y-auto px-4 pb-36 pt-3 lg:pb-24">
+      {/* Slim 2-Column Comparison Strip: Harus Kubayar vs Uangku di Teman */}
       {!(errorMsg && !data) && (
-        <div className="grid grid-cols-2 divide-x divide-monetra-lightBorder rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:divide-monetra-darkBorder dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-          <div className="px-4 py-3.5">
-            <div className="text-[11px] font-bold text-[#52525B] dark:text-[#A1A1AA]">
+        <div className="grid grid-cols-2 divide-x divide-monetra-lightBorder border-b border-monetra-lightBorder pb-3 dark:divide-monetra-darkBorder dark:border-monetra-darkBorder">
+          <div className="pr-3">
+            <div className="text-[11px] font-semibold text-[#52525B] dark:text-[#A1A1AA]">
               Harus Kubayar ({data?.summary.activePayableCount ?? 0})
             </div>
             <div
               data-testid="debts-summary-payable"
-              className="mt-1 text-lg font-extrabold tabular-nums text-[#BE123C] dark:text-[#FB7185]"
+              className="mt-0.5 truncate text-base font-extrabold tabular-nums text-[#BE123C] sm:text-lg dark:text-[#FB7185]"
             >
               {maskAmount(formatRupiah(data?.summary.totalPayableRemaining ?? 0))}
             </div>
           </div>
-          <div className="px-4 py-3.5">
-            <div className="text-[11px] font-bold text-[#52525B] dark:text-[#A1A1AA]">
+          <div className="pl-3">
+            <div className="text-[11px] font-semibold text-[#52525B] dark:text-[#A1A1AA]">
               Uangku di Teman ({data?.summary.activeReceivableCount ?? 0})
             </div>
             <div
               data-testid="debts-summary-receivable"
-              className="mt-1 text-lg font-extrabold tabular-nums text-[#047857] dark:text-[#34D399]"
+              className="mt-0.5 truncate text-base font-extrabold tabular-nums text-[#047857] sm:text-lg dark:text-[#34D399]"
             >
               {maskAmount(formatRupiah(data?.summary.totalReceivableRemaining ?? 0))}
             </div>
@@ -159,9 +168,9 @@ export function DebtsSubTab({
         </div>
       )}
 
-      {/* Filters & + Catat */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Single-Row Filters + Lunas Toggle (FAB handles adding new debts) */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {(
             [
               { id: "all", label: "Semua" },
@@ -175,7 +184,7 @@ export function DebtsSubTab({
                 key={pill.id}
                 type="button"
                 onClick={() => setDirectionFilter(pill.id)}
-                className={`min-h-[34px] touch-manipulation rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
+                className={`min-h-[32px] shrink-0 touch-manipulation rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                   active
                     ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                     : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
@@ -185,25 +194,20 @@ export function DebtsSubTab({
               </button>
             );
           })}
-
-          <label className="ml-1 inline-flex min-h-[34px] cursor-pointer items-center gap-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
-            <input
-              type="checkbox"
-              checked={showPaid}
-              onChange={(e) => setShowPaid(e.target.checked)}
-              className="h-4 w-4 rounded border-black/25 accent-[#0F0F12] dark:border-white/25 dark:accent-[#FAFAFA]"
-            />
-            <span>Lihat yang lunas</span>
-          </label>
         </div>
 
         <button
           type="button"
-          onClick={() => setFormModal({ mode: "create" })}
-          className="inline-flex min-h-[40px] touch-manipulation items-center gap-1.5 rounded-full bg-[#0F0F12] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+          role="switch"
+          aria-checked={showPaid}
+          onClick={() => setShowPaid((v) => !v)}
+          className={`inline-flex min-h-[32px] shrink-0 touch-manipulation items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+            showPaid
+              ? "border-[#0F0F12] bg-[#0F0F12] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+              : "border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
+          }`}
         >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Catat</span>
+          <span>Lunas</span>
         </button>
       </div>
 
@@ -228,24 +232,24 @@ export function DebtsSubTab({
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-32 animate-pulse rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+              className="h-28 animate-pulse rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
             />
           ))}
         </div>
       ) : (data?.debts.length ?? 0) === 0 && !errorMsg ? (
-        <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-6 text-center dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-            <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+        <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-monetra-lightMuted text-[#52525B] dark:bg-monetra-darkMuted dark:text-[#A1A1AA]">
+            <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h2 className="mt-3 text-sm font-extrabold text-slate-900 dark:text-slate-100">
+          <h2 className="mt-3 text-sm font-extrabold text-[#0F0F12] dark:text-[#FAFAFA]">
             Belum ada catatan pinjaman
           </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Semua catatan pinjamanmu sudah beres.
+          <p className="mt-1 max-w-xs text-xs text-[#63636E] dark:text-[#8A8A94]">
+            Tekan tombol + di kanan bawah untuk mencatat utang atau piutang baru.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="divide-y divide-monetra-lightBorder lg:grid lg:grid-cols-2 lg:gap-3 lg:divide-y-0 dark:divide-monetra-darkBorder">
           {data?.debts.map((debt) => {
             const isPayable = debt.direction === "payable";
             const pct =
@@ -279,7 +283,7 @@ export function DebtsSubTab({
             return (
               <div
                 key={debt.id}
-                className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+                className="py-3.5 lg:rounded-2xl lg:border lg:border-monetra-lightBorder lg:bg-monetra-lightCard lg:p-4 dark:lg:border-monetra-darkBorder dark:lg:bg-monetra-darkCard"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">

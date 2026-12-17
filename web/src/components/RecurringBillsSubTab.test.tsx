@@ -96,7 +96,7 @@ function DataVersionProbe() {
   return <div data-testid="data-version">{dataVersion}</div>;
 }
 
-function renderRecurringBillsTab() {
+function renderRecurringBillsTab(createSignal = 0) {
   return render(
     <FinancialDataProvider>
       <DataVersionProbe />
@@ -104,6 +104,7 @@ function renderRecurringBillsTab() {
         token="jwt-token"
         wallets={WALLETS}
         onUnauthorized={vi.fn()}
+        createSignal={createSignal}
       />
     </FinancialDataProvider>,
   );
@@ -158,10 +159,24 @@ describe("RecurringBillsSubTab", () => {
       bill: makeBill({ id: "bill-new", name: "Domain Pribadi", intervalMonths: 12 }),
     });
 
-    renderRecurringBillsTab();
+    const { rerender } = renderRecurringBillsTab(0);
     await screen.findByText("Belum ada tagihan rutin");
 
-    fireEvent.click(screen.getByRole("button", { name: /Tambah Tagihan Pertama/i }));
+    // Inline add buttons are removed; creation is triggered via global FAB signal
+    expect(screen.queryByRole("button", { name: /Tambah Tagihan Pertama/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Tambah$/i })).not.toBeInTheDocument();
+
+    rerender(
+      <FinancialDataProvider>
+        <DataVersionProbe />
+        <RecurringBillsSubTab
+          token="jwt-token"
+          wallets={WALLETS}
+          onUnauthorized={vi.fn()}
+          createSignal={1}
+        />
+      </FinancialDataProvider>,
+    );
 
     fireEvent.change(
       screen.getByPlaceholderText(/Spotify, Sewa VPS, Domain/i),

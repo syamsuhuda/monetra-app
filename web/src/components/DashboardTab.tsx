@@ -47,7 +47,6 @@ import { EmergencyFundCard } from "./dashboard/EmergencyFundCard";
 import { SafeToSpendCard } from "./dashboard/SafeToSpendCard";
 import { ExportCsvSheet } from "./ExportCsvSheet";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
-import { QuickAddSheet } from "./QuickAddSheet";
 import { WalletManagerSheet } from "./WalletManager";
 import { computeWalletFreshness } from "../utils/freshness";
 
@@ -144,12 +143,11 @@ export function DashboardTab({
 
   const [month, setMonth] = useState<string>(() => currentWibMonth);
   const [trendMode, setTrendMode] = useState<DashboardTrendMode>("6m");
+  const [analyticsTab, setAnalyticsTab] = useState<"trend" | "expense" | "wallet">("trend");
   const [isPickerOpen, setIsPickerOpen] = useState<boolean>(false);
   const [isAuditSheetOpen, setIsAuditSheetOpen] = useState<boolean>(false);
   const [isWalletManagerOpen, setIsWalletManagerOpen] = useState<boolean>(false);
-  const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
   const [isLocalExportOpen, setIsLocalExportOpen] = useState<boolean>(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [defaultWalletId, setDefaultWalletId] = useState<string | null>(null);
   const [showAllBudgets, setShowAllBudgets] = useState<boolean>(false);
 
@@ -266,12 +264,6 @@ export function DashboardTab({
     };
   }, [token, onUnauthorized, dataVersion]);
 
-  useEffect(() => {
-    if (!toastMsg) return;
-    const t = window.setTimeout(() => setToastMsg(null), 2800);
-    return () => window.clearTimeout(t);
-  }, [toastMsg]);
-
   // Only consume responses belonging to the currently selected month to prevent cross-month stale mixing
   const data = dataState?.requestedMonth === month ? dataState.value : null;
   const analytics =
@@ -338,23 +330,38 @@ export function DashboardTab({
     };
   }, [data]);
 
+  const sortedWallets = useMemo(() => {
+    if (!data?.wallets) return [];
+    return [...data.wallets].sort((a, b) => {
+      const aPos = a.balance > 0 ? 1 : 0;
+      const bPos = b.balance > 0 ? 1 : 0;
+      if (aPos !== bPos) return bPos - aPos;
+      if (b.balance !== a.balance) return b.balance - a.balance;
+      const aDef =
+        Boolean(a.isDefault) || (defaultWalletId !== null && a.id === defaultWalletId)
+          ? 1
+          : 0;
+      const bDef =
+        Boolean(b.isDefault) || (defaultWalletId !== null && b.id === defaultWalletId)
+          ? 1
+          : 0;
+      return bDef - aDef;
+    });
+  }, [data?.wallets, defaultWalletId]);
+
+  const displayedWallets = sortedWallets.slice(0, 4);
+
   const isInitialLoading = isLoadingDashboard && !data && !analytics;
   const hasSafeToSpend = Boolean(analytics?.safeToSpend);
-  const hasEmergencyFund = Boolean(analytics?.emergencyFund);
 
   return (
     <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-monetra-lightBg dark:bg-monetra-darkBg">
-      {/* Top Header Bar: Title + Period Summary (left) | Period Pill + Mobile Settings (right) */}
-      <header className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightBg px-4 py-3.5 sm:px-6 lg:px-8 dark:border-monetra-darkBorder dark:bg-monetra-darkBg">
+      {/* Clean Header: Title (left) | Period Pill + Mobile Settings (right) */}
+      <header className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightBg px-4 py-3 sm:px-6 lg:px-8 dark:border-monetra-darkBorder dark:bg-monetra-darkBg">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="truncate text-xl font-extrabold tracking-tight text-[#0F0F12] sm:text-2xl dark:text-[#FAFAFA]">
-              Dashboard
-            </h1>
-            <p className="mt-0.5 truncate text-xs font-medium text-[#63636E] dark:text-[#8A8A94]">
-              Ringkasan {formatMonthLabel(month)}
-            </p>
-          </div>
+          <h1 className="truncate text-xl font-extrabold tracking-tight text-[#0F0F12] sm:text-2xl dark:text-[#FAFAFA]">
+            Dashboard
+          </h1>
 
           <div className="flex shrink-0 items-center gap-2">
             {/* Sleek Monochrome Period Selector Pill */}
@@ -407,9 +414,9 @@ export function DashboardTab({
         </div>
       </header>
 
-      {/* Scrollable Wide Responsive Workspace */}
-      <div className="flex-1 overflow-x-hidden overflow-y-auto px-4 pb-32 pt-5 sm:px-6 lg:px-8 lg:pb-12 lg:pt-7">
-        <div className="mx-auto w-full max-w-6xl space-y-5">
+      {/* Scrollable Wide Responsive Workspace (extra bottom clearance for global FAB) */}
+      <div className="flex-1 overflow-x-hidden overflow-y-auto px-4 pb-36 pt-4 sm:px-6 lg:px-8 lg:pb-24 lg:pt-6">
+        <div className="mx-auto w-full max-w-6xl space-y-4">
           {errorMsg && (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/45 dark:text-rose-200">
               <div className="flex min-w-0 items-center gap-2">
@@ -444,240 +451,220 @@ export function DashboardTab({
             </div>
           ) : (
             (data || analytics) && (
-              <div className="flex flex-col gap-5 lg:grid lg:grid-cols-12 lg:items-stretch lg:gap-5">
-                {/* 1. Open Canvas Hero Balance + 4 Quick Actions (Row 1 Left on Desktop) */}
+              <div className="flex flex-col gap-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+                {/* 1. Compact Open-Canvas Hero Balance + 3 Quick Actions (No Catat) */}
                 <section
                   aria-label="Saldo Utama dan Aksi Cepat"
-                  className={`flex min-w-0 flex-col justify-between py-1 ${
-                    hasSafeToSpend
-                      ? "lg:col-span-7 lg:col-start-1 lg:row-start-1 lg:pr-4"
-                      : "lg:col-span-12 lg:row-start-1"
-                  }`}
+                  className="min-w-0 py-0.5 lg:col-span-12"
                 >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold tracking-wide text-[#52525B] dark:text-[#A1A1AA]">
-                        Total Uang di Dompet
-                      </span>
+                  <div className="lg:flex lg:items-end lg:justify-between lg:gap-8">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2 lg:justify-start lg:gap-3">
+                        <span className="text-xs font-semibold tracking-wide text-[#52525B] dark:text-[#A1A1AA]">
+                          Total Uang di Dompet
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={
+                            isBalanceHidden
+                              ? "Tampilkan saldo"
+                              : "Sembunyikan saldo"
+                          }
+                          onClick={toggleBalanceHidden}
+                          className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
+                        >
+                          {isBalanceHidden ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div
+                        className={`mt-1 text-4xl font-extrabold leading-none tracking-[-0.035em] tabular-nums sm:text-[44px] ${
+                          !isBalanceHidden && displayTotalBalance < 0
+                            ? "text-rose-700 dark:text-rose-400"
+                            : "text-[#0F0F12] dark:text-[#FAFAFA]"
+                        }`}
+                      >
+                        {mask(formatRupiah(displayTotalBalance))}
+                      </div>
+                    </div>
+
+                    {/* Row of 3 Proportional Quick Actions (Dompet, Cocokkan, Ekspor) */}
+                    <div
+                      aria-label="Aksi cepat"
+                      className="mt-4 grid grid-cols-3 gap-2 lg:mt-0 lg:w-[320px] lg:shrink-0"
+                    >
                       <button
                         type="button"
-                        aria-label={
-                          isBalanceHidden
-                            ? "Tampilkan saldo"
-                            : "Sembunyikan saldo"
-                        }
-                        onClick={toggleBalanceHidden}
-                        className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] transition-colors hover:bg-monetra-lightMuted hover:text-[#0F0F12] active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
+                        data-testid="open-wallet-manager-btn"
+                        onClick={() => setIsWalletManagerOpen(true)}
+                        aria-label="Kelola dompet"
+                        className="flex min-h-[44px] touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
                       >
-                        {isBalanceHidden ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                        )}
+                        <Wallet className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        <span className="truncate">Dompet</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="open-audit-reconcile-btn"
+                        onClick={() => setIsAuditSheetOpen(true)}
+                        aria-label="Cocokkan saldo"
+                        className="flex min-h-[44px] touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
+                      >
+                        <Scale className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        <span className="truncate">Cocokkan</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="open-export-btn"
+                        onClick={() => {
+                          if (onOpenExport) {
+                            onOpenExport();
+                          } else {
+                            setIsLocalExportOpen(true);
+                          }
+                        }}
+                        aria-label="Ekspor laporan"
+                        className="flex min-h-[44px] touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3 py-2 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
+                      >
+                        <Download className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        <span className="truncate">Ekspor</span>
                       </button>
                     </div>
+                  </div>
 
-                    <div
-                      className={`mt-1.5 text-4xl font-extrabold leading-none tracking-[-0.035em] tabular-nums sm:text-[44px] ${
-                        !isBalanceHidden && displayTotalBalance < 0
-                          ? "text-rose-700 dark:text-rose-400"
-                          : "text-[#0F0F12] dark:text-[#FAFAFA]"
-                      }`}
-                    >
-                      {mask(formatRupiah(displayTotalBalance))}
-                    </div>
-
-                    {/* 1-Row Lightweight Metadata Strip (no nested boxes) */}
-                    <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2.5 border-y border-monetra-lightBorder py-3 text-xs dark:border-monetra-darkBorder">
-                      {data?.netWorth && (
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
-                            Total Uang Bersih
-                          </span>
-                          <span
-                            className={`font-extrabold tabular-nums ${
-                              !isBalanceHidden && data.netWorth.netWorth < 0
-                                ? "text-rose-700 dark:text-rose-400"
-                                : "text-[#0F0F12] dark:text-[#FAFAFA]"
-                            }`}
-                          >
-                            {mask(formatRupiah(data.netWorth.netWorth))}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
-                          Uang Masuk
-                        </span>
-                        <span className="font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {isBalanceHidden
-                            ? "•••••••"
-                            : `+${formatRupiah(displayIncome)}`}
-                        </span>
-                        {kpis && kpis.incomeMomDeltaPercent !== null && (
-                          <span
-                            data-testid="income-mom-badge"
-                            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                              kpis.incomeMomDeltaPercent >= 0
-                                ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                : "bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
-                            }`}
-                          >
-                            {kpis.incomeMomDeltaPercent >= 0 ? (
-                              <ArrowUpRight className="h-2.5 w-2.5" aria-hidden="true" />
-                            ) : (
-                              <ArrowDownRight className="h-2.5 w-2.5" aria-hidden="true" />
-                            )}
-                            <span>
-                              {kpis.incomeMomDeltaPercent >= 0 ? "↑" : "↓"}{" "}
-                              {formatPercentId(
-                                Math.abs(kpis.incomeMomDeltaPercent),
-                              )}{" "}
-                              vs bln lalu
-                            </span>
-                          </span>
-                        )}
+                  {/* Compact 3-Column Metric Strip (Bersih, Masuk, Keluar) */}
+                  <div className="mt-4 grid grid-cols-3 gap-2 border-y border-monetra-lightBorder py-3 text-xs dark:border-monetra-darkBorder">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
+                        Bersih
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
-                          Uang Keluar
-                        </span>
-                        <span className="font-extrabold tabular-nums text-rose-700 dark:text-rose-400">
-                          {isBalanceHidden
-                            ? "•••••••"
-                            : `-${formatRupiah(displayExpense)}`}
-                        </span>
-                        {kpis && kpis.expenseMomDeltaPercent !== null && (
-                          <span
-                            data-testid="expense-mom-badge"
-                            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                              kpis.expenseMomDeltaPercent <= 0
-                                ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                : "bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
-                            }`}
-                          >
-                            {kpis.expenseMomDeltaPercent <= 0 ? (
-                              <ArrowDownRight className="h-2.5 w-2.5" aria-hidden="true" />
-                            ) : (
-                              <ArrowUpRight className="h-2.5 w-2.5" aria-hidden="true" />
-                            )}
-                            <span>
-                              {kpis.expenseMomDeltaPercent <= 0 ? "↓" : "↑"}{" "}
-                              {formatPercentId(
-                                Math.abs(kpis.expenseMomDeltaPercent),
-                              )}{" "}
-                              vs bln lalu
-                            </span>
-                          </span>
+                      <div
+                        className={`mt-0.5 truncate text-xs font-extrabold tabular-nums sm:text-sm ${
+                          !isBalanceHidden &&
+                          (data?.netWorth?.netWorth ?? displayTotalBalance) < 0
+                            ? "text-rose-700 dark:text-rose-400"
+                            : "text-[#0F0F12] dark:text-[#FAFAFA]"
+                        }`}
+                      >
+                        {mask(
+                          formatRupiah(
+                            data?.netWorth?.netWorth ?? displayTotalBalance,
+                          ),
                         )}
                       </div>
                     </div>
 
-                    {data?.netWorth &&
-                      (data.netWorth.totalReceivable > 0 ||
-                        data.netWorth.totalPayable > 0) && (
-                        <p className="mt-2 text-[11px] font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
-                          Dipinjam teman{" "}
-                          {mask(formatRupiah(data.netWorth.totalReceivable))} ·
-                          Utangku{" "}
-                          {mask(formatRupiah(data.netWorth.totalPayable))}
-                        </p>
+                    <div className="min-w-0 border-l border-monetra-lightBorder pl-2.5 dark:border-monetra-darkBorder">
+                      <div className="text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
+                        Masuk
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-extrabold tabular-nums text-emerald-700 sm:text-sm dark:text-emerald-400">
+                        {isBalanceHidden
+                          ? "•••••••"
+                          : `+${formatRupiah(displayIncome)}`}
+                      </div>
+                      {kpis && kpis.incomeMomDeltaPercent !== null && (
+                        <span
+                          data-testid="income-mom-badge"
+                          className={`mt-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                            kpis.incomeMomDeltaPercent >= 0
+                              ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : "bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                          }`}
+                        >
+                          {kpis.incomeMomDeltaPercent >= 0 ? (
+                            <ArrowUpRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <ArrowDownRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="truncate">
+                            {kpis.incomeMomDeltaPercent >= 0 ? "↑" : "↓"}{" "}
+                            {formatPercentId(
+                              Math.abs(kpis.incomeMomDeltaPercent),
+                            )}{" "}
+                            vs bln lalu
+                          </span>
+                        </span>
                       )}
+                    </div>
+
+                    <div className="min-w-0 border-l border-monetra-lightBorder pl-2.5 dark:border-monetra-darkBorder">
+                      <div className="text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
+                        Keluar
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-extrabold tabular-nums text-rose-700 sm:text-sm dark:text-rose-400">
+                        {isBalanceHidden
+                          ? "•••••••"
+                          : `-${formatRupiah(displayExpense)}`}
+                      </div>
+                      {kpis && kpis.expenseMomDeltaPercent !== null && (
+                        <span
+                          data-testid="expense-mom-badge"
+                          className={`mt-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                            kpis.expenseMomDeltaPercent <= 0
+                              ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : "bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
+                          }`}
+                        >
+                          {kpis.expenseMomDeltaPercent <= 0 ? (
+                            <ArrowDownRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <ArrowUpRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="truncate">
+                            {kpis.expenseMomDeltaPercent <= 0 ? "↓" : "↑"}{" "}
+                            {formatPercentId(
+                              Math.abs(kpis.expenseMomDeltaPercent),
+                            )}{" "}
+                            vs bln lalu
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Row of 4 Equal Neo-Bank Quick Actions */}
-                  <div
-                    aria-label="Aksi cepat"
-                    className="mt-5 grid grid-cols-4 gap-2.5 sm:max-w-md"
-                  >
-                    <button
-                      type="button"
-                      data-testid="quick-action-add"
-                      onClick={() => setIsQuickAddOpen(true)}
-                      aria-label="Catat transaksi cepat"
-                      className="group flex flex-col items-center gap-1.5 touch-manipulation"
-                    >
-                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0F0F12] text-white transition-transform duration-150 group-hover:bg-[#27272A] group-active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:group-hover:bg-[#E4E4E7]">
-                        <Plus className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
-                      </span>
-                      <span className="text-[11px] font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
-                        Catat
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="open-wallet-manager-btn"
-                      onClick={() => setIsWalletManagerOpen(true)}
-                      aria-label="Kelola dompet"
-                      className="group flex flex-col items-center gap-1.5 touch-manipulation"
-                    >
-                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] transition-all duration-150 group-hover:bg-monetra-lightMuted group-active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:group-hover:bg-monetra-darkMuted">
-                        <Wallet className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
-                      </span>
-                      <span className="text-[11px] font-bold text-[#52525B] group-hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:group-hover:text-[#FAFAFA]">
-                        Dompet
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="open-audit-reconcile-btn"
-                      onClick={() => setIsAuditSheetOpen(true)}
-                      aria-label="Cocokkan saldo"
-                      className="group flex flex-col items-center gap-1.5 touch-manipulation"
-                    >
-                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] transition-all duration-150 group-hover:bg-monetra-lightMuted group-active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:group-hover:bg-monetra-darkMuted">
-                        <Scale className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
-                      </span>
-                      <span className="text-[11px] font-bold text-[#52525B] group-hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:group-hover:text-[#FAFAFA]">
-                        Cocokkan
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="open-export-btn"
-                      onClick={() => {
-                        if (onOpenExport) {
-                          onOpenExport();
-                        } else {
-                          setIsLocalExportOpen(true);
-                        }
-                      }}
-                      aria-label="Ekspor laporan"
-                      className="group flex flex-col items-center gap-1.5 touch-manipulation"
-                    >
-                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] transition-all duration-150 group-hover:bg-monetra-lightMuted group-active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:group-hover:bg-monetra-darkMuted">
-                        <Download className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
-                      </span>
-                      <span className="text-[11px] font-bold text-[#52525B] group-hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:group-hover:text-[#FAFAFA]">
-                        Ekspor
-                      </span>
-                    </button>
-                  </div>
+                  {data?.netWorth &&
+                    (data.netWorth.totalReceivable > 0 ||
+                      data.netWorth.totalPayable > 0) && (
+                      <p className="mt-2 text-[11px] font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
+                        Dipinjam teman{" "}
+                        {mask(formatRupiah(data.netWorth.totalReceivable))} ·
+                        Utangku{" "}
+                        {mask(formatRupiah(data.netWorth.totalPayable))}
+                      </p>
+                    )}
                 </section>
 
-                {/* 2. Wallet Deck (Mobile Snap Carousel / Desktop Multi-Col Grid — Row 2) */}
-                {data && data.wallets.length > 0 && (
+                {/* 2. Compact Smart-Sorted Wallets (Positive First, No Edge Clipping) */}
+                {data && sortedWallets.length > 0 && (
                   <section
                     data-testid="wallet-strip-section"
                     aria-label="Isi Dompetmu"
-                    className="min-w-0 lg:col-span-12 lg:row-start-2"
+                    className="min-w-0 lg:col-span-12"
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="mb-2 flex items-center justify-between gap-2">
                       <h2 className="text-xs font-bold uppercase tracking-wider text-[#63636E] dark:text-[#8A8A94]">
                         Isi Dompetmu
                       </h2>
-                      <span className="text-[11px] font-semibold tabular-nums text-[#63636E] dark:text-[#8A8A94]">
-                        {data.wallets.length} dompet aktif
-                      </span>
+                      <button
+                        type="button"
+                        data-testid="view-all-wallets-btn"
+                        onClick={() => setIsWalletManagerOpen(true)}
+                        className="inline-flex min-h-[32px] touch-manipulation items-center gap-0.5 rounded-full px-2 text-xs font-bold tabular-nums text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
+                      >
+                        <span>Lihat semua ({sortedWallets.length})</span>
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                     </div>
 
-                    <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:scroll-px-6 sm:px-6 lg:mx-0 lg:grid lg:grid-cols-4 lg:gap-3 lg:overflow-visible lg:px-0 lg:pb-0 xl:grid-cols-5">
-                      {data.wallets.map((w) => {
+                    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                      {displayedWallets.map((w) => {
                         const freshness = computeWalletFreshness(
                           w.lastReconciledAt,
                         );
@@ -695,7 +682,7 @@ export function DashboardTab({
                             key={w.id}
                             type="button"
                             onClick={() => setIsAuditSheetOpen(true)}
-                            className="w-[168px] shrink-0 snap-start touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 py-3.5 text-left transition-colors hover:border-black/20 active:scale-[0.98] lg:w-auto dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:hover:border-white/20"
+                            className="min-w-0 touch-manipulation rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-3 text-left transition-colors hover:border-black/20 active:scale-[0.98] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:hover:border-white/20"
                           >
                             <div className="flex items-center justify-between gap-1.5">
                               <span className="truncate text-xs font-bold text-[#52525B] dark:text-[#A1A1AA]">
@@ -703,12 +690,12 @@ export function DashboardTab({
                               </span>
                               <div className="flex shrink-0 items-center gap-1">
                                 {w.isEmergencyFund && (
-                                  <span className="inline-flex items-center rounded-full bg-monetra-lightMuted px-2 py-0.5 text-[10px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                                  <span className="inline-flex items-center rounded-full bg-monetra-lightMuted px-1.5 py-0.5 text-[10px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
                                     Darurat
                                   </span>
                                 )}
                                 {isDefault && !w.isEmergencyFund && (
-                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-monetra-lightMuted px-2 py-0.5 text-[10px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-monetra-lightMuted px-1.5 py-0.5 text-[10px] font-bold text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
                                     <Star
                                       className="h-2.5 w-2.5 fill-current"
                                       aria-hidden="true"
@@ -720,7 +707,7 @@ export function DashboardTab({
                             </div>
                             <div
                               data-testid={`wallet-card-balance-${w.id}`}
-                              className={`mt-2.5 truncate text-base font-extrabold tracking-tight tabular-nums ${
+                              className={`mt-2 truncate text-sm font-extrabold tracking-tight tabular-nums sm:text-base ${
                                 !isBalanceHidden && w.balance < 0
                                   ? "text-rose-700 dark:text-rose-400"
                                   : "text-[#0F0F12] dark:text-[#FAFAFA]"
@@ -728,7 +715,7 @@ export function DashboardTab({
                             >
                               {mask(formatRupiah(w.balance))}
                             </div>
-                            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
+                            <div className="mt-1 inline-flex max-w-full items-center gap-1.5 text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
                               <span
                                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
                                 aria-hidden="true"
@@ -742,175 +729,186 @@ export function DashboardTab({
                   </section>
                 )}
 
-                {/* 3. Financial Pulse Metrics (Row 3 Left on Desktop, beside EmergencyFundCard) */}
+                {/* 3. Unified Financial Health Hub (Safe-to-Spend + Cashflow + Burn Rate + Active Debts) */}
                 <section
                   aria-label="Ringkasan Kesehatan Keuangan"
-                  className={`grid min-w-0 grid-cols-2 gap-3 ${
-                    hasEmergencyFund
-                      ? "lg:col-span-7 lg:col-start-1 lg:row-start-3"
-                      : "lg:col-span-12 lg:row-start-3 lg:grid-cols-3"
-                  }`}
+                  className="min-w-0 overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard lg:col-span-12 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
                 >
-                  {/* Arus Kas Bersih & Savings Rate */}
-                  <div className="flex min-w-0 flex-col justify-between rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 sm:p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
-                      <PiggyBank
-                        className="h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">Arus Kas Bersih</span>
-                    </div>
+                  <div
+                    className={
+                      hasSafeToSpend
+                        ? "divide-y divide-monetra-lightBorder lg:grid lg:grid-cols-12 lg:divide-x lg:divide-y-0 dark:divide-monetra-darkBorder"
+                        : ""
+                    }
+                  >
+                    {/* Safe-to-Spend Daily Allowance */}
+                    {analytics?.safeToSpend && (
+                      <div className="min-w-0 lg:col-span-5">
+                        <SafeToSpendCard
+                          safeToSpend={analytics.safeToSpend}
+                          isBalanceHidden={isBalanceHidden}
+                          embedded
+                        />
+                      </div>
+                    )}
+
+                    {/* Cashflow, Burn Rate & Active Debt Stack */}
                     <div
-                      data-testid="net-cashflow-value"
-                      className={`mt-2.5 truncate text-lg font-extrabold tracking-tight tabular-nums sm:text-xl ${
-                        !isBalanceHidden && displayNetCashflow < 0
-                          ? "text-rose-700 dark:text-rose-400"
-                          : "text-emerald-700 dark:text-emerald-400"
+                      className={`min-w-0 divide-y divide-monetra-lightBorder dark:divide-monetra-darkBorder ${
+                        hasSafeToSpend ? "lg:col-span-7" : ""
                       }`}
                     >
-                      {isBalanceHidden
-                        ? "•••••••"
-                        : `${displayNetCashflow > 0 ? "+" : ""}${formatRupiah(displayNetCashflow)}`}
-                    </div>
-                    <div className="mt-2.5">
-                      {kpis && kpis.savingsRatePercent !== null ? (
-                        <span
-                          data-testid="savings-rate-badge"
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
-                            kpis.savingsRatePercent >= 0
-                              ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              : "bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
-                          }`}
-                        >
-                          {kpis.savingsRatePercent >= 0
-                            ? `Hemat ${formatPercentId(kpis.savingsRatePercent)}`
-                            : `Defisit ${formatPercentId(Math.abs(kpis.savingsRatePercent))}`}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
-                          Belum ada pemasukan
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Burn Rate Harian & Proyeksi */}
-                  <div className="flex min-w-0 flex-col justify-between rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 sm:p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
-                      <Flame
-                        className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">Laju Belanja</span>
-                    </div>
-                    <div
-                      data-testid="burn-rate-value"
-                      className="mt-2.5 truncate text-lg font-extrabold tracking-tight tabular-nums text-[#0F0F12] sm:text-xl dark:text-[#FAFAFA]"
-                    >
-                      {mask(`${formatRupiah(displayBurnRate)}/hari`)}
-                    </div>
-                    <div className="mt-2.5 truncate text-[11px] font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
-                      {displayProjectedExpense !== null ? (
-                        <span data-testid="projected-expense-value">
-                          {kpis?.isEarlyMonthProjection
-                            ? `Est. awal bln (fluktuatif): ${mask(formatRupiah(displayProjectedExpense))}`
-                            : `Est. akhir bln: ${mask(formatRupiah(displayProjectedExpense))}`}
-                        </span>
-                      ) : (
-                        <span>
-                          Rata-rata {kpis?.totalDaysInMonth ?? 30} hari
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Slim Active Debt & Receivable Card */}
-                  {kpis && (
-                    <button
-                      type="button"
-                      data-testid="debt-summary-card"
-                      onClick={() => onGoToDebts?.()}
-                      className={`flex w-full min-w-0 touch-manipulation items-center justify-between gap-3 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard px-4 py-4 text-left transition-colors hover:border-black/20 active:scale-[0.99] sm:px-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:hover:border-white/20 ${
-                        hasEmergencyFund ? "col-span-2" : "col-span-2 lg:col-span-1"
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#52525B] dark:text-[#A1A1AA]">
-                          <HandCoins
-                            className="h-4 w-4 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span>Utang &amp; Piutang Aktif</span>
-                          {kpis.activeDebtSummary.activeCount > 0 && (
-                            <span className="rounded-full bg-monetra-lightMuted px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
-                              {kpis.activeDebtSummary.activeCount}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
-                          <div>
-                            <span className="text-[#63636E] dark:text-[#8A8A94]">
-                              Utangku:{" "}
-                            </span>
-                            <span className="font-bold text-rose-700 dark:text-rose-400">
-                              {mask(
-                                formatRupiah(
-                                  kpis.activeDebtSummary.totalOwedByMe,
-                                ),
-                              )}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[#63636E] dark:text-[#8A8A94]">
-                              Piutang:{" "}
-                            </span>
-                            <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                              {mask(
-                                formatRupiah(
-                                  kpis.activeDebtSummary.totalOwedToMe,
-                                ),
-                              )}
-                            </span>
-                          </div>
-                        </div>
-
-                        {kpis.activeDebtSummary.nearestDueDate && (
-                          <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                            <CalendarClock
+                      <div className="grid grid-cols-2 divide-x divide-monetra-lightBorder dark:divide-monetra-darkBorder">
+                        {/* Arus Kas Bersih & Savings Rate */}
+                        <div className="flex min-w-0 flex-col justify-between p-4 sm:p-5">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+                            <PiggyBank
                               className="h-3.5 w-3.5 shrink-0"
                               aria-hidden="true"
                             />
-                            <span>
-                              Jatuh tempo terdekat:{" "}
-                              {formatDueDateShort(
-                                kpis.activeDebtSummary.nearestDueDate,
-                              )}
-                            </span>
+                            <span className="truncate">Arus Kas Bersih</span>
                           </div>
-                        )}
+                          <div
+                            data-testid="net-cashflow-value"
+                            className={`mt-2 truncate text-base font-extrabold tracking-tight tabular-nums sm:text-xl ${
+                              !isBalanceHidden && displayNetCashflow < 0
+                                ? "text-rose-700 dark:text-rose-400"
+                                : "text-emerald-700 dark:text-emerald-400"
+                            }`}
+                          >
+                            {isBalanceHidden
+                              ? "•••••••"
+                              : `${displayNetCashflow > 0 ? "+" : ""}${formatRupiah(displayNetCashflow)}`}
+                          </div>
+                          <div className="mt-2">
+                            {kpis && kpis.savingsRatePercent !== null ? (
+                              <span
+                                data-testid="savings-rate-badge"
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                                  kpis.savingsRatePercent >= 0
+                                    ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                    : "bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                }`}
+                              >
+                                {kpis.savingsRatePercent >= 0
+                                  ? `Hemat ${formatPercentId(kpis.savingsRatePercent)}`
+                                  : `Defisit ${formatPercentId(Math.abs(kpis.savingsRatePercent))}`}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
+                                Belum ada pemasukan
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Burn Rate Harian & Proyeksi */}
+                        <div className="flex min-w-0 flex-col justify-between p-4 sm:p-5">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+                            <Flame
+                              className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">Laju Belanja</span>
+                          </div>
+                          <div
+                            data-testid="burn-rate-value"
+                            className="mt-2 truncate text-base font-extrabold tracking-tight tabular-nums text-[#0F0F12] sm:text-xl dark:text-[#FAFAFA]"
+                          >
+                            {mask(`${formatRupiah(displayBurnRate)}/hari`)}
+                          </div>
+                          <div className="mt-2 truncate text-[11px] font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
+                            {displayProjectedExpense !== null ? (
+                              <span data-testid="projected-expense-value">
+                                {kpis?.isEarlyMonthProjection
+                                  ? `Est. awal bln (fluktuatif): ${mask(formatRupiah(displayProjectedExpense))}`
+                                  : `Est. akhir bln: ${mask(formatRupiah(displayProjectedExpense))}`}
+                              </span>
+                            ) : (
+                              <span>
+                                Rata-rata {kpis?.totalDaysInMonth ?? 30} hari
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <ChevronRight
-                        className="h-4 w-4 shrink-0 text-[#63636E] dark:text-[#8A8A94]"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  )}
+
+                      {/* Active Debt & Receivable Row */}
+                      {kpis && (
+                        <button
+                          type="button"
+                          data-testid="debt-summary-card"
+                          onClick={() => onGoToDebts?.()}
+                          className="flex w-full min-w-0 touch-manipulation items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-monetra-lightMuted/70 active:bg-monetra-lightMuted sm:px-5 dark:hover:bg-monetra-darkMuted/70 dark:active:bg-monetra-darkMuted"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#52525B] dark:text-[#A1A1AA]">
+                              <HandCoins
+                                className="h-4 w-4 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>Utang &amp; Piutang Aktif</span>
+                              {kpis.activeDebtSummary.activeCount > 0 && (
+                                <span className="rounded-full bg-monetra-lightMuted px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+                                  {kpis.activeDebtSummary.activeCount}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+                              <div>
+                                <span className="text-[#63636E] dark:text-[#8A8A94]">
+                                  Utangku:{" "}
+                                </span>
+                                <span className="font-bold text-rose-700 dark:text-rose-400">
+                                  {mask(
+                                    formatRupiah(
+                                      kpis.activeDebtSummary.totalOwedByMe,
+                                    ),
+                                  )}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[#63636E] dark:text-[#8A8A94]">
+                                  Piutang:{" "}
+                                </span>
+                                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                  {mask(
+                                    formatRupiah(
+                                      kpis.activeDebtSummary.totalOwedToMe,
+                                    ),
+                                  )}
+                                </span>
+                              </div>
+                              {kpis.activeDebtSummary.nearestDueDate && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                  <CalendarClock
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    Jatuh tempo terdekat:{" "}
+                                    {formatDueDateShort(
+                                      kpis.activeDebtSummary.nearestDueDate,
+                                    )}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ChevronRight
+                            className="h-4 w-4 shrink-0 text-[#63636E] dark:text-[#8A8A94]"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </section>
 
-                {/* 4. Safe-to-Spend Daily Allowance (Row 1 Right on Desktop, below Pulse on Mobile) */}
-                {analytics?.safeToSpend && (
-                  <div className="min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-1">
-                    <SafeToSpendCard
-                      safeToSpend={analytics.safeToSpend}
-                      isBalanceHidden={isBalanceHidden}
-                    />
-                  </div>
-                )}
-
-                {/* 5. Emergency Fund & Financial Runway (Row 3 Right on Desktop, below SafeToSpend on Mobile) */}
+                {/* 4. Adaptive Emergency Fund (Slim Banner when unset, Compact Card when active) */}
                 {analytics?.emergencyFund && (
-                  <div className="min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-3">
+                  <div className="min-w-0 lg:col-span-12">
                     <EmergencyFundCard
                       token={token}
                       emergencyFund={analytics.emergencyFund}
@@ -922,35 +920,112 @@ export function DashboardTab({
                   </div>
                 )}
 
-                {/* 6. Cashflow Grouped Bar Chart (Row 4 Left on Desktop) */}
-                <div className="min-w-0 lg:col-span-7 lg:col-start-1 lg:row-start-4">
-                  <CashflowBarChart
-                    data={analytics?.cashflowTrend ?? []}
-                    trendMode={trendMode}
-                    onTrendModeChange={setTrendMode}
-                    isLoading={isLoadingAnalytics}
-                    isBalanceHidden={isBalanceHidden}
-                  />
-                </div>
+                {/* 5. Unified Tabbed Analytics Card (Tabs on Mobile, Side-by-Side on Desktop) */}
+                <section
+                  data-testid="unified-analytics-card"
+                  aria-label="Analitik Keuangan"
+                  className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 sm:p-5 lg:col-span-12 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+                >
+                  {/* Mobile Tab Switcher */}
+                  <div className="mb-4 flex items-center justify-between gap-2 lg:hidden">
+                    <h2 className="text-sm font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      Analitik
+                    </h2>
+                    <div
+                      role="tablist"
+                      aria-label="Tab grafik analitik"
+                      className="inline-flex rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
+                    >
+                      {(
+                        [
+                          { id: "trend", label: "Tren" },
+                          { id: "expense", label: "Pengeluaran" },
+                          { id: "wallet", label: "Dompet" },
+                        ] as const
+                      ).map((tab) => {
+                        const isSelected = analyticsTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isSelected}
+                            onClick={() => setAnalyticsTab(tab.id)}
+                            className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                              isSelected
+                                ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                                : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-                {/* 7. Breakdown Donut Chart (Row 4 Right on Desktop) */}
-                <div className="min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-4">
-                  <BreakdownDonutChart
-                    expenseByCategory={
-                      analytics?.expenseByCategory ?? fallbackExpenseByCategory
-                    }
-                    balanceByWallet={
-                      analytics?.balanceByWallet ?? fallbackBalanceByWallet
-                    }
-                    monthLabel={formatMonthLabel(month)}
-                    isLoading={isLoadingAnalytics && !data}
-                    isBalanceHidden={isBalanceHidden}
-                    onGoToChatWithPrompt={onGoToChatWithPrompt}
-                  />
-                </div>
+                  {/* Mobile Active Tab Panel */}
+                  <div className="lg:hidden">
+                    {analyticsTab === "trend" ? (
+                      <CashflowBarChart
+                        data={analytics?.cashflowTrend ?? []}
+                        trendMode={trendMode}
+                        onTrendModeChange={setTrendMode}
+                        isLoading={isLoadingAnalytics}
+                        isBalanceHidden={isBalanceHidden}
+                        embedded
+                      />
+                    ) : (
+                      <BreakdownDonutChart
+                        expenseByCategory={
+                          analytics?.expenseByCategory ?? fallbackExpenseByCategory
+                        }
+                        balanceByWallet={
+                          analytics?.balanceByWallet ?? fallbackBalanceByWallet
+                        }
+                        monthLabel={formatMonthLabel(month)}
+                        isLoading={isLoadingAnalytics && !data}
+                        isBalanceHidden={isBalanceHidden}
+                        onGoToChatWithPrompt={onGoToChatWithPrompt}
+                        embedded
+                        controlledMode={analyticsTab}
+                        hideModeToggle
+                      />
+                    )}
+                  </div>
 
-                {/* 8. Budget Monitoring (Row 5 Full Width — 2-col grid on Desktop) */}
-                <section className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 lg:col-span-12 lg:row-start-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+                  {/* Desktop Side-by-Side Bento Charts */}
+                  <div className="hidden lg:grid lg:grid-cols-12 lg:divide-x lg:divide-monetra-lightBorder dark:lg:divide-monetra-darkBorder">
+                    <div className="min-w-0 lg:col-span-7 lg:pr-5">
+                      <CashflowBarChart
+                        data={analytics?.cashflowTrend ?? []}
+                        trendMode={trendMode}
+                        onTrendModeChange={setTrendMode}
+                        isLoading={isLoadingAnalytics}
+                        isBalanceHidden={isBalanceHidden}
+                        embedded
+                      />
+                    </div>
+                    <div className="min-w-0 lg:col-span-5 lg:pl-5">
+                      <BreakdownDonutChart
+                        expenseByCategory={
+                          analytics?.expenseByCategory ?? fallbackExpenseByCategory
+                        }
+                        balanceByWallet={
+                          analytics?.balanceByWallet ?? fallbackBalanceByWallet
+                        }
+                        monthLabel={formatMonthLabel(month)}
+                        isLoading={isLoadingAnalytics && !data}
+                        isBalanceHidden={isBalanceHidden}
+                        onGoToChatWithPrompt={onGoToChatWithPrompt}
+                        embedded
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                {/* 6. Budget Monitoring (Compact Full Width) */}
+                <section className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 sm:p-5 lg:col-span-12 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
                       Pantauan Budget
@@ -1120,19 +1195,6 @@ export function DashboardTab({
         onWalletsChanged={notifyDataChanged}
       />
 
-      <QuickAddSheet
-        isOpen={isQuickAddOpen}
-        onClose={() => setIsQuickAddOpen(false)}
-        token={token}
-        onUnauthorized={onUnauthorized}
-        initialWallets={data?.wallets}
-        onSaved={(msg) => {
-          setIsQuickAddOpen(false);
-          setToastMsg(msg);
-          notifyDataChanged();
-        }}
-      />
-
       {!onOpenExport && (
         <ExportCsvSheet
           isOpen={isLocalExportOpen}
@@ -1140,15 +1202,6 @@ export function DashboardTab({
           token={token}
           onUnauthorized={onUnauthorized}
         />
-      )}
-
-      {toastMsg && (
-        <div
-          role="status"
-          className="pointer-events-none fixed bottom-24 left-1/2 z-30 -translate-x-1/2 rounded-full bg-[#0F0F12] px-4 py-2 text-xs font-bold text-white shadow-lg lg:bottom-8 dark:bg-[#FAFAFA] dark:text-[#09090B]"
-        >
-          {toastMsg}
-        </div>
       )}
     </div>
   );

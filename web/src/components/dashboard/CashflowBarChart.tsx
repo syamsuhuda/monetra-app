@@ -21,6 +21,7 @@ export interface CashflowBarChartProps {
   onTrendModeChange: (mode: DashboardTrendMode) => void;
   isLoading?: boolean;
   isBalanceHidden?: boolean;
+  embedded?: boolean;
 }
 
 interface CustomTooltipPayloadItem {
@@ -102,6 +103,7 @@ export function CashflowBarChart({
   onTrendModeChange,
   isLoading = false,
   isBalanceHidden = false,
+  embedded = false,
 }: CashflowBarChartProps) {
   const hasAnyValue = useMemo(
     () => data.some((d) => d.income > 0 || d.expense > 0),
@@ -111,7 +113,11 @@ export function CashflowBarChart({
   return (
     <section
       aria-label="Grafik Arus Kas"
-      className="flex h-full min-w-0 flex-col rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className={
+        embedded
+          ? "flex h-full min-w-0 flex-col"
+          : "flex h-full min-w-0 flex-col rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      }
     >
       {/* Header + Range Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">

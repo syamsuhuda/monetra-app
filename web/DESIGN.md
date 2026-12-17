@@ -10,10 +10,11 @@ Acuan arsitektur UI/UX tunggal untuk rombakan total Web PWA `monetra-app`:
 ## 1. Identitas & Arah Visual
 
 - **Karakter:** Monochrome Neo-Bank ala Revolut / Apple Wallet / Mercury — tenang, tajam, presisi tinggi, bebas dekorasi warna berlebih.
-- **Anti Kotak-di-Dalam-Kotak:** Angka utama saldo berdiri langsung di atas kanvas terbuka (*Open Canvas Hero*), diikuti strip metadata 1 baris dan 4 aksi cepat sejajar. Kartu hanya digunakan untuk mengelompokkan entitas terpisah (dompet, analitik, grafik, budget) dengan *hairline border* tipis.
+- **Anti Kotak-di-Dalam-Kotak:** Angka utama saldo berdiri langsung di atas kanvas terbuka (*Open Canvas Hero*), diikuti strip 3 metrik sejajar (`Bersih`, `Masuk`, `Keluar`) dan 3 aksi cepat proporsional (`Dompet`, `Cocokkan`, `Ekspor`). Seluruh aksi tambah manual dipusatkan ke **1 Floating Action Button (`+`) tunggal** di pojok kanan bawah pada semua tab kecuali `Chat`.
 - **Arsitektur Adaptif Penuh (Bukan Kotak HP di Desktop):**
-  - **Desktop (`lg` / `>= 1024px`):** Layout 2 kolom penuh layar (`100dvh`, `overflow-hidden`) berisi **Left Sidebar Minimalis (`w-64`)** di kiri dan **Main Workspace** lebar (`max-w-6xl` untuk Dashboard & Riwayat; `max-w-3xl` untuk Chat) di kanan, tanpa Floating Bottom Dock.
-  - **Mobile (`< 1024px`):** Mobile-first penuh layar dengan **Floating Pill Bottom Dock** monokrom ramping untuk 3 tab (`Chat`, `Dashboard`, `Riwayat`) yang otomatis bersembunyi saat keyboard Chat terbuka.
+  - **Desktop (`lg` / `>= 1024px`):** Layout 2 kolom penuh layar (`100dvh`, `overflow-hidden`) berisi **Left Sidebar Minimalis (`w-64`)** di kiri (tanpa tombol `+ Catat`) dan **Main Workspace** lebar (`max-w-6xl` untuk Dashboard & Riwayat; `max-w-3xl` untuk Chat) di kanan, tanpa Floating Bottom Dock.
+  - **Mobile (`< 1024px`):** Mobile-first penuh layar dengan **Floating Pill Bottom Dock** monokrom ramping untuk 3 tab (`Chat`, `Dashboard`, `Riwayat`) yang otomatis bersembunyi saat keyboard Chat terbuka, serta FAB (`+`) kanan bawah di atas dock pada tab non-`Chat`.
+- **Dashboard Ringkas & Settings Drill-Down:** Dashboard memadukan dompet terurut saldo positif (`Lihat semua (N)`), 1 Hub Kesehatan Keuangan, banner Dana Darurat adaptif, dan 1 Kartu Analitik ber-tab (`Tren` | `Pengeluaran` | `Dompet` di mobile; berdampingan di desktop). `SettingsSheet` tampil 1 layar ringkas dengan 3 grup menu dan sub-halaman *drill-down* (`← Kembali`) untuk `Kelola Dompet` dan `Info Pembayaran WA`.
 - **Dials:** `ENERGY 1-2` (monokrom tenang & tegas), `RHYTHM 3` (open-canvas hero, strip 4 aksi cepat, wallet deck/grid, 12-kolom Bento desktop, grafik berdampingan), `MOTION 2` (transisi `150ms-200ms`, berhenti penuh pada `prefers-reduced-motion: reduce`).
 
 ---
@@ -74,7 +75,7 @@ Dipakai hanya untuk kondisi finansial nyata, tidak pernah sebagai dekorasi merek
   - Label Ringkas: `text-xs` (`12px`) / `font-semibold`
 - **Scrollbar Rapi:** Scrollbar vertikal memakai thumb `6px` semi-transparan halus (`scrollbar-width: thin` + `::-webkit-scrollbar`) menggantikan scrollbar tebal bawaan Windows; deretan kartu horizontal mobile memakai `.no-scrollbar`.
 - **Tap Target & Glassmorphism Cap:** Tombol primer minimal `44x44px`. Maksimal 1 elemen memakai `backdrop-blur-xl` (Floating Pill Dock mobile).
-- **Hierarki Z-Index:** Floating Pill Dock (mobile) `z-30`, Primary Sheets/Dialogs `z-50`, Nested Overlays `z-[60]`, `AppUpdateModal` tetap `z-[70]`.
+- **Hierarki Z-Index:** Floating Pill Dock (mobile) & Global FAB (`+`) `z-30`, Primary Sheets/Dialogs `z-50`, Nested Overlays `z-[60]`, `AppUpdateModal` tetap `z-[70]`.
 - **Copywriting UI:** Bahasa Indonesia sehari-hari yang lugas, tanpa em dash, dan tanpa jargon internal (`ledger`, `RPC`, `idempotency`, `hybrid_budget`, `baselineSource`).
 
 ---

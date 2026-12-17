@@ -28,6 +28,10 @@ export interface BreakdownDonutChartProps {
   isLoading?: boolean;
   isBalanceHidden?: boolean;
   onGoToChatWithPrompt?: (prompt: string) => void;
+  embedded?: boolean;
+  controlledMode?: DonutMode;
+  onModeChange?: (mode: DonutMode) => void;
+  hideModeToggle?: boolean;
 }
 
 const SLICE_PALETTE = [
@@ -154,8 +158,17 @@ export function BreakdownDonutChart({
   isLoading = false,
   isBalanceHidden = false,
   onGoToChatWithPrompt,
+  embedded = false,
+  controlledMode,
+  onModeChange,
+  hideModeToggle = false,
 }: BreakdownDonutChartProps) {
-  const [mode, setMode] = useState<DonutMode>("expense");
+  const [internalMode, setInternalMode] = useState<DonutMode>("expense");
+  const mode = controlledMode ?? internalMode;
+  const setMode = (nextMode: DonutMode) => {
+    setInternalMode(nextMode);
+    onModeChange?.(nextMode);
+  };
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const slices = useMemo<DonutSliceItem[]>(() => {
@@ -203,7 +216,11 @@ export function BreakdownDonutChart({
   return (
     <section
       aria-label="Grafik Proporsi Keuangan"
-      className="flex h-full min-w-0 flex-col rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className={
+        embedded
+          ? "flex h-full min-w-0 flex-col"
+          : "flex h-full min-w-0 flex-col rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      }
     >
       {/* Header + Mode Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -211,42 +228,44 @@ export function BreakdownDonutChart({
           {mode === "expense" ? "Proporsi Pengeluaran" : "Distribusi Dompet"}
         </h2>
 
-        <div
-          role="group"
-          aria-label="Mode grafik lingkaran"
-          className="inline-flex shrink-0 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "expense"}
-            onClick={() => {
-              setMode("expense");
-              setSelectedId(null);
-            }}
-            className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-              mode === "expense"
-                ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
-            }`}
+        {!hideModeToggle && (
+          <div
+            role="group"
+            aria-label="Mode grafik lingkaran"
+            className="inline-flex shrink-0 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
           >
-            Pengeluaran
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "wallet"}
-            onClick={() => {
-              setMode("wallet");
-              setSelectedId(null);
-            }}
-            className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-              mode === "wallet"
-                ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
-            }`}
-          >
-            Saldo Dompet
-          </button>
-        </div>
+            <button
+              type="button"
+              aria-pressed={mode === "expense"}
+              onClick={() => {
+                setMode("expense");
+                setSelectedId(null);
+              }}
+              className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                mode === "expense"
+                  ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+              }`}
+            >
+              Pengeluaran
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "wallet"}
+              onClick={() => {
+                setMode("wallet");
+                setSelectedId(null);
+              }}
+              className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                mode === "wallet"
+                  ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+              }`}
+            >
+              Saldo Dompet
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Body */}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -107,6 +107,7 @@ function AuthenticatedShell({
 
   // Shell-level overlay state (shared by Desktop Left Sidebar & Dashboard mobile shortcuts)
   const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
+  const historyFabHandlerRef = useRef<(() => void) | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isBiometricOpen, setIsBiometricOpen] = useState<boolean>(false);
   const [biometricMode, setBiometricMode] = useState<
@@ -223,6 +224,21 @@ function AuthenticatedShell({
     setActiveTab("history");
   }, []);
 
+  const handleGlobalFabClick = useCallback(() => {
+    if (activeTab === "history" && historyFabHandlerRef.current) {
+      historyFabHandlerRef.current();
+      return;
+    }
+    setIsQuickAddOpen(true);
+  }, [activeTab]);
+
+  const fabAriaLabel =
+    activeTab === "history" && historySubTab === "bills"
+      ? "Tambah tagihan rutin"
+      : activeTab === "history" && historySubTab === "debts"
+        ? "Catat pinjaman baru"
+        : "Catat transaksi baru";
+
   const urgentDebt = reminders?.overdue[0] ?? reminders?.dueSoon[0] ?? null;
   const urgentCount = reminders?.urgentCount ?? 0;
 
@@ -251,23 +267,10 @@ function AuthenticatedShell({
             </div>
           </div>
 
-          {/* Primary Action: + Catat */}
-          <div className="mt-5">
-            <button
-              type="button"
-              data-testid="sidebar-quick-add-btn"
-              onClick={() => setIsQuickAddOpen(true)}
-              className="flex min-h-[44px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] px-4 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
-              <span>Catat</span>
-            </button>
-          </div>
-
           {/* Primary Navigation */}
           <nav
             aria-label="Navigasi desktop"
-            className="mt-5 flex flex-1 flex-col gap-1"
+            className="mt-6 flex flex-1 flex-col gap-1"
           >
             {TABS.map((tab) => {
               const Icon = tab.icon;
@@ -447,12 +450,29 @@ function AuthenticatedShell({
                   initialSubTab={historySubTab}
                   initialPayDebtId={payDebtId}
                   urgentDebtCount={urgentCount}
+                  onSubTabChange={setHistorySubTab}
+                  onRegisterFabHandler={(handler) => {
+                    historyFabHandlerRef.current = handler;
+                  }}
                   onConsumedPayIntent={() => setPayDebtId(null)}
                   onRemindersChanged={() => void loadReminders()}
                 />
               </div>
             )}
           </main>
+
+          {/* Single Global Floating Action Button (all tabs except Chat) */}
+          {activeTab !== "chat" && (
+            <button
+              type="button"
+              data-testid="global-fab-add"
+              aria-label={fabAriaLabel}
+              onClick={handleGlobalFabClick}
+              className="fixed bottom-[88px] right-4 z-30 flex h-14 w-14 touch-manipulation items-center justify-center rounded-full bg-[#0F0F12] text-white shadow-[0_10px_28px_rgba(0,0,0,0.22)] transition-transform duration-150 hover:bg-[#27272A] active:scale-95 lg:bottom-7 lg:right-7 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] dark:hover:bg-[#E4E4E7]"
+            >
+              <Plus className="h-6 w-6" strokeWidth={2.4} aria-hidden="true" />
+            </button>
+          )}
 
           {/* Mobile-Only Floating Pill 3-Tab Bottom Dock (< 1024px, hidden when Chat keyboard is open) */}
           {!hideBottomNavForKeyboard && (
