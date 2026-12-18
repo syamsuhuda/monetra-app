@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   Calendar,
   CalendarClock,
   ChevronLeft,
@@ -46,6 +47,7 @@ import { EmergencyFundCard } from "./dashboard/EmergencyFundCard";
 import { SafeToSpendCard } from "./dashboard/SafeToSpendCard";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
 import { QuickAddSheet } from "./QuickAddSheet";
+import { TabHeader } from "./TabHeader";
 import { WalletManagerSheet } from "./WalletManager";
 import { computeWalletFreshness } from "../utils/freshness";
 
@@ -376,14 +378,11 @@ export function DashboardTab({
 
   return (
     <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
-      {/* Minimalist 1-Line Header */}
-      <header className="shrink-0 bg-[#F7F9FC] px-4 pb-2.5 pt-4 dark:bg-[#0B1120]">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="truncate text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-            Dashboard
-          </h1>
-
-          {/* Bounded WIB Month Selector */}
+      {/* Unified Header */}
+      <TabHeader
+        title="Dashboard"
+        icon={BarChart3}
+        rightSlot={
           <div className="flex shrink-0 items-center gap-0.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
             <button
               type="button"
@@ -417,8 +416,8 @@ export function DashboardTab({
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </div>
-      </header>
+        }
+      />
 
       {/* Scrollable Body */}
       <div className="flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto px-4 pb-24 pt-1">

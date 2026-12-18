@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowDown, Check, Loader2, X } from "lucide-react";
+import { ArrowDown, Check, Loader2, MessageCircle, X } from "lucide-react";
 import { useFinancialData } from "../../context/FinancialDataContext";
 import { useChatSession } from "../../hooks/useChatSession";
 import {
@@ -27,6 +27,7 @@ import {
   evaluateScrollAnchor,
 } from "../../utils/viewportMetrics";
 import { MonetraAvatar, MonetraLogo } from "../MonetraLogo";
+import { TabHeader } from "../TabHeader";
 import { ImageLightboxModal } from "../common/ImageLightboxModal";
 import { SplitBillShareSheet } from "../sheets/SplitBillShareSheet";
 import { ChatComposer } from "./ChatComposer";
@@ -554,6 +555,8 @@ export function ChatTab({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
+      <TabHeader title="Chat" icon={MessageCircle} showActiveDot sticky />
+
       {/* Error Banner */}
       {errorBanner && (
         <div

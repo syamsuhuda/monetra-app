@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Loader2, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  Loader2,
+  Star,
+  X,
+} from "lucide-react";
 import { useOptionalFinancialData } from "../context/FinancialDataContext";
 import {
   EXPENSE_CATEGORIES,
@@ -12,6 +20,7 @@ import {
   fetchManagedWallets,
   toFriendlyErrorMessage,
 } from "../lib/api";
+import { formatRupiah } from "../lib/currency";
 import type {
   ManagedWalletItem,
   WebTransactionCategory,
@@ -60,6 +69,7 @@ export function QuickAddSheet({
   initialCategories = EMPTY_CATEGORIES,
 }: QuickAddSheetProps) {
   const fin = useOptionalFinancialData();
+  const isBalanceHidden = Boolean(fin?.isBalanceHidden);
   const [txType, setTxType] = useState<"expense" | "income" | "transfer">(
     "expense",
   );
@@ -91,6 +101,17 @@ export function QuickAddSheet({
       setLoadedCategories(initialCategories);
     }
   }, [initialCategories]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -162,6 +183,19 @@ export function QuickAddSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, token, onUnauthorized]);
 
+  const sortedWallets = useMemo(() => {
+    return [...wallets].sort((a, b) => {
+      if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+      const aPos = a.currentBalance > 0;
+      const bPos = b.currentBalance > 0;
+      if (aPos !== bPos) return aPos ? -1 : 1;
+      if (b.currentBalance !== a.currentBalance) {
+        return b.currentBalance - a.currentBalance;
+      }
+      return a.name.localeCompare(b.name, "id");
+    });
+  }, [wallets]);
+
   const effectiveCategories =
     initialCategories.length > 0 ? initialCategories : loadedCategories;
 
@@ -169,7 +203,7 @@ export function QuickAddSheet({
     if (txType === "transfer") return [];
     const canonical =
       txType === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-    const opts: Array<{ id: string; label: string }> = [];
+    const opts: Array<{ id: string; name: string; icon: string | null }> = [];
     for (const name of canonical) {
       const matched = effectiveCategories.find(
         (c) => c.type === txType && c.name.toLowerCase() === name.toLowerCase(),
@@ -177,7 +211,8 @@ export function QuickAddSheet({
       if (matched) {
         opts.push({
           id: matched.id,
-          label: matched.icon ? `${matched.icon} ${name}` : name,
+          name,
+          icon: matched.icon ?? null,
         });
       }
     }
@@ -188,6 +223,15 @@ export function QuickAddSheet({
     duplicateConfirmKeyRef.current = null;
     setIdempotencyKey(generateIdempotencyKey());
     setDuplicateWarning(null);
+  };
+
+  const handleSelectFromWallet = (nextFrom: string) => {
+    setWalletId(nextFrom);
+    if (nextFrom === toWalletId) {
+      const alt = sortedWallets.find((w) => w.id !== nextFrom);
+      setToWalletId(alt?.id ?? "");
+    }
+    resetFormIdempotency();
   };
 
   const submitTransaction = async (allowDuplicate: boolean) => {
@@ -332,9 +376,16 @@ export function QuickAddSheet({
 
   if (!isOpen) return null;
 
-  return (
+  const amountAccentClass =
+    txType === "income"
+      ? "focus-within:border-emerald-500/60 focus-within:ring-emerald-500/15"
+      : txType === "transfer"
+        ? "focus-within:border-teal-500/60 focus-within:ring-teal-500/15"
+        : "focus-within:border-rose-400/70 focus-within:ring-rose-500/15";
+
+  const sheetContent = (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Catat Transaksi Cepat"
@@ -344,10 +395,17 @@ export function QuickAddSheet({
     >
       <div
         data-testid="quick-add-sheet-card"
-        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="animate-slide-up-fade max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:rounded-3xl sm:border sm:pt-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
+        {/* Drag Handle */}
+        <div
+          aria-hidden="true"
+          className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300/90 sm:hidden dark:bg-slate-700"
+        />
+
+        {/* Header */}
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
             Catat Cepat
           </h2>
           <button
@@ -355,19 +413,34 @@ export function QuickAddSheet({
             disabled={isSubmitting}
             onClick={onClose}
             aria-label="Tutup catat cepat"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+            className="flex h-9 w-9 cursor-pointer touch-manipulation items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 active:scale-95 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* 3 Type Tabs */}
+        {/* 3 Semantic Type Tabs */}
         <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
           {(
             [
-              { id: "expense", label: "Pengeluaran" },
-              { id: "income", label: "Pemasukan" },
-              { id: "transfer", label: "Transfer" },
+              {
+                id: "expense",
+                label: "Pengeluaran",
+                activeCls:
+                  "bg-rose-50 text-rose-700 ring-1 ring-rose-200/90 shadow-xs dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/60",
+              },
+              {
+                id: "income",
+                label: "Pemasukan",
+                activeCls:
+                  "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/90 shadow-xs dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60",
+              },
+              {
+                id: "transfer",
+                label: "Transfer",
+                activeCls:
+                  "bg-teal-50 text-teal-700 ring-1 ring-teal-200/90 shadow-xs dark:bg-teal-950/60 dark:text-teal-300 dark:ring-teal-800/60",
+              },
             ] as const
           ).map((tab) => {
             const active = txType === tab.id;
@@ -375,6 +448,7 @@ export function QuickAddSheet({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={active}
                 disabled={isSubmitting}
                 onClick={() => {
                   setTxType(tab.id);
@@ -383,10 +457,10 @@ export function QuickAddSheet({
                   setFormError(null);
                   resetFormIdempotency();
                 }}
-                className={`rounded-xl py-2 text-xs font-bold transition-colors ${
+                className={`min-h-[38px] cursor-pointer touch-manipulation rounded-xl py-2 text-xs font-bold transition-colors ${
                   active
-                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
-                    : "text-slate-500 dark:text-slate-400"
+                    ? tab.activeCls
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
                 {tab.label}
@@ -404,7 +478,10 @@ export function QuickAddSheet({
         {duplicateWarning && (
           <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/40">
             <div className="flex items-start gap-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
               <span>{duplicateWarning}</span>
             </div>
             <div className="mt-2 flex gap-2">
@@ -412,7 +489,7 @@ export function QuickAddSheet({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => setDuplicateWarning(null)}
-                className="flex-1 rounded-xl border border-amber-300 bg-white py-1.5 text-xs font-bold text-amber-900 dark:border-amber-800 dark:bg-slate-800 dark:text-amber-200"
+                className="min-h-[38px] flex-1 cursor-pointer rounded-xl border border-amber-300 bg-white py-1.5 text-xs font-bold text-amber-900 dark:border-amber-800 dark:bg-slate-800 dark:text-amber-200"
               >
                 Batal
               </button>
@@ -420,7 +497,7 @@ export function QuickAddSheet({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => void submitTransaction(true)}
-                className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 py-1.5 text-xs font-bold text-white"
+                className="flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl bg-amber-600 py-1.5 text-xs font-bold text-white"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Tetap Simpan</span>
@@ -434,18 +511,23 @@ export function QuickAddSheet({
             e.preventDefault();
             void submitTransaction(false);
           }}
-          className="mt-4 space-y-3"
+          className="mt-4 space-y-4"
         >
-          {/* Large Rupiah Amount Input */}
-          <div>
+          {/* Hero Rupiah Amount Input */}
+          <div
+            className={`rounded-2xl border border-slate-200/80 bg-[#F7F9FC] px-4 py-3.5 transition-all focus-within:ring-4 dark:border-slate-800 dark:bg-[#0B1120] ${amountAccentClass}`}
+          >
             <label
               htmlFor="quick-add-amount"
-              className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+              className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
             >
               Nominal (Rp)
             </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-extrabold text-slate-400">
+            <div className="mt-1 flex items-baseline gap-2">
+              <span
+                aria-hidden="true"
+                className="select-none text-lg font-extrabold text-slate-400 dark:text-slate-500"
+              >
                 Rp
               </span>
               <input
@@ -459,7 +541,7 @@ export function QuickAddSheet({
                   setAmountDigits(e.target.value.replace(/[^\d]/g, ""));
                   resetFormIdempotency();
                 }}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] py-3 pl-11 pr-4 text-xl font-extrabold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-50"
+                className="w-full bg-transparent text-3xl font-extrabold tracking-tight tabular-nums text-slate-900 placeholder:text-slate-300 focus:outline-none dark:text-slate-50 dark:placeholder:text-slate-600"
               />
             </div>
           </div>
@@ -468,7 +550,7 @@ export function QuickAddSheet({
           <div>
             <label
               htmlFor="quick-add-desc"
-              className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300"
             >
               Keterangan {txType === "transfer" ? "(Opsional)" : ""}
             </label>
@@ -493,71 +575,108 @@ export function QuickAddSheet({
             />
           </div>
 
-          {/* Wallets & Category */}
+          {/* 1-Tap Wallet & Category Chips */}
           {txType === "transfer" ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label
-                    htmlFor="quick-add-from-wallet"
-                    className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    Dari Dompet
-                  </label>
-                  <select
-                    id="quick-add-from-wallet"
-                    disabled={isSubmitting}
-                    value={walletId}
-                    onChange={(e) => {
-                      const nextFrom = e.target.value;
-                      setWalletId(nextFrom);
-                      if (nextFrom === toWalletId) {
-                        const alt = wallets.find((w) => w.id !== nextFrom);
-                        setToWalletId(alt?.id ?? "");
-                      }
-                      resetFormIdempotency();
-                    }}
-                    className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
-                  >
-                    {wallets.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name}
-                      </option>
-                    ))}
-                  </select>
+            <div className="space-y-3.5">
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Dari Dompet
                 </div>
-                <div>
-                  <label
-                    htmlFor="quick-add-to-wallet"
-                    className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    Ke Dompet
-                  </label>
-                  <select
-                    id="quick-add-to-wallet"
-                    disabled={isSubmitting}
-                    value={toWalletId}
-                    onChange={(e) => {
-                      setToWalletId(e.target.value);
-                      resetFormIdempotency();
-                    }}
-                    className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
-                  >
-                    {wallets
-                      .filter((w) => w.id !== walletId)
-                      .map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                        </option>
-                      ))}
-                  </select>
+                <div
+                  role="group"
+                  aria-label="Dari Dompet"
+                  className="no-scrollbar flex gap-2 overflow-x-auto pb-1"
+                >
+                  {sortedWallets.map((w) => {
+                    const selected = walletId === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        disabled={isSubmitting}
+                        aria-pressed={selected}
+                        data-wallet-id={w.id}
+                        onClick={() => handleSelectFromWallet(w.id)}
+                        className={`flex min-h-[44px] shrink-0 cursor-pointer touch-manipulation flex-col items-start justify-center rounded-2xl border px-3 py-1.5 text-left transition-all active:scale-[0.97] disabled:opacity-50 ${
+                          selected
+                            ? "border-emerald-600 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/30 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100"
+                            : "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1 text-xs font-bold">
+                          <span>{w.name}</span>
+                          {w.isDefault && (
+                            <Star
+                              className="h-3 w-3 fill-amber-400 text-amber-500"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                        <span className="text-[10px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                          {isBalanceHidden
+                            ? "Rp ••••"
+                            : formatRupiah(w.currentBalance)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Ke Dompet
+                </div>
+                <div
+                  role="group"
+                  aria-label="Ke Dompet"
+                  className="no-scrollbar flex gap-2 overflow-x-auto pb-1"
+                >
+                  {sortedWallets
+                    .filter((w) => w.id !== walletId)
+                    .map((w) => {
+                      const selected = toWalletId === w.id;
+                      return (
+                        <button
+                          key={w.id}
+                          type="button"
+                          disabled={isSubmitting}
+                          aria-pressed={selected}
+                          data-wallet-id={w.id}
+                          onClick={() => {
+                            setToWalletId(w.id);
+                            resetFormIdempotency();
+                          }}
+                          className={`flex min-h-[44px] shrink-0 cursor-pointer touch-manipulation flex-col items-start justify-center rounded-2xl border px-3 py-1.5 text-left transition-all active:scale-[0.97] disabled:opacity-50 ${
+                            selected
+                              ? "border-teal-600 bg-teal-50 text-teal-900 ring-1 ring-teal-500/30 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-100"
+                              : "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1 text-xs font-bold">
+                            <span>{w.name}</span>
+                            {w.isDefault && (
+                              <Star
+                                className="h-3 w-3 fill-amber-400 text-amber-500"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                          <span className="text-[10px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                            {isBalanceHidden
+                              ? "Rp ••••"
+                              : formatRupiah(w.currentBalance)}
+                          </span>
+                        </button>
+                      );
+                    })}
                 </div>
               </div>
 
               <div>
                 <label
                   htmlFor="quick-add-admin-fee"
-                  className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                  className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300"
                 >
                   Biaya Admin (opsional)
                 </label>
@@ -582,70 +701,134 @@ export function QuickAddSheet({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-3.5">
+              {/* Dompet Chips */}
               <div>
-                <label
-                  htmlFor="quick-add-wallet"
-                  className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                >
+                <div className="mb-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                   Dompet
-                </label>
-                <select
-                  id="quick-add-wallet"
-                  disabled={isSubmitting}
-                  value={walletId}
-                  onChange={(e) => {
-                    setWalletId(e.target.value);
-                    resetFormIdempotency();
-                  }}
-                  className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                </div>
+                <div
+                  role="group"
+                  aria-label="Dompet"
+                  className="no-scrollbar flex gap-2 overflow-x-auto pb-1"
                 >
-                  {wallets.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                      {w.isDefault ? " ★" : ""}
-                    </option>
-                  ))}
-                </select>
+                  {sortedWallets.map((w) => {
+                    const selected = walletId === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        disabled={isSubmitting}
+                        aria-pressed={selected}
+                        data-wallet-id={w.id}
+                        onClick={() => {
+                          setWalletId(w.id);
+                          resetFormIdempotency();
+                        }}
+                        className={`flex min-h-[44px] shrink-0 cursor-pointer touch-manipulation flex-col items-start justify-center rounded-2xl border px-3 py-1.5 text-left transition-all active:scale-[0.97] disabled:opacity-50 ${
+                          selected
+                            ? "border-emerald-600 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/30 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100"
+                            : "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1 text-xs font-bold">
+                          <span>{w.name}</span>
+                          {w.isDefault && (
+                            <Star
+                              className="h-3 w-3 fill-amber-400 text-amber-500"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                        <span className="text-[10px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                          {isBalanceHidden
+                            ? "Rp ••••"
+                            : formatRupiah(w.currentBalance)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
+              {/* Kategori Chips */}
               <div>
-                <label
-                  htmlFor="quick-add-category"
-                  className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                >
+                <div className="mb-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                   Kategori
-                </label>
-                <select
-                  id="quick-add-category"
-                  disabled={isSubmitting}
-                  value={categoryId}
-                  onChange={(e) => {
-                    setCategoryId(e.target.value);
-                    resetFormIdempotency();
-                  }}
-                  className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                </div>
+                <div
+                  role="group"
+                  aria-label="Kategori"
+                  className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1"
                 >
-                  <option value="">Otomatis</option>
-                  {categoryOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    aria-pressed={categoryId === ""}
+                    data-category-id=""
+                    onClick={() => {
+                      setCategoryId("");
+                      resetFormIdempotency();
+                    }}
+                    className={`min-h-[38px] shrink-0 cursor-pointer touch-manipulation rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors active:scale-[0.97] disabled:opacity-50 ${
+                      categoryId === ""
+                        ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
+                        : "border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    Otomatis
+                  </button>
+                  {categoryOptions.map((opt) => {
+                    const selected = categoryId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isSubmitting}
+                        aria-pressed={selected}
+                        data-category-id={opt.id}
+                        onClick={() => {
+                          setCategoryId(opt.id);
+                          resetFormIdempotency();
+                        }}
+                        className={`inline-flex min-h-[38px] shrink-0 cursor-pointer touch-manipulation items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors active:scale-[0.97] disabled:opacity-50 ${
+                          selected
+                            ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
+                            : "border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                        }`}
+                      >
+                        {opt.icon && (
+                          <span aria-hidden="true" className="text-xs leading-none">
+                            {opt.icon}
+                          </span>
+                        )}
+                        <span>{opt.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
 
-          {/* Compact Date Toggle / Picker */}
+          {/* Compact Pill Date Toggle / Picker */}
           <div className="flex items-center justify-between gap-2 pt-0.5">
             {!showDateInput ? (
               <button
                 type="button"
                 onClick={() => setShowDateInput(true)}
-                className="text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                className="inline-flex min-h-[36px] cursor-pointer touch-manipulation items-center gap-2 rounded-full border border-slate-200/90 bg-[#F7F9FC] px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-emerald-300 dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-200"
               >
-                Tanggal: {dateStr === getTodayWibYmd() ? "Hari ini (WIB)" : dateStr} · Ubah
+                <Calendar
+                  className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <span className="tabular-nums">
+                  {dateStr === getTodayWibYmd() ? "Hari ini (WIB)" : dateStr}
+                </span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                  Ubah
+                </span>
               </button>
             ) : (
               <div className="flex w-full items-center gap-2">
@@ -666,6 +849,13 @@ export function QuickAddSheet({
                   }}
                   className="flex-1 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-1.5 text-xs tabular-nums text-slate-900 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowDateInput(false)}
+                  className="cursor-pointer rounded-lg px-2 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
+                >
+                  Selesai
+                </button>
               </div>
             )}
           </div>
@@ -673,7 +863,7 @@ export function QuickAddSheet({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="flex min-h-[46px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition-transform active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
+            className="flex min-h-[48px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition-transform active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
           >
             {isSubmitting && (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -684,4 +874,9 @@ export function QuickAddSheet({
       </div>
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(sheetContent, document.body);
+  }
+  return sheetContent;
 }

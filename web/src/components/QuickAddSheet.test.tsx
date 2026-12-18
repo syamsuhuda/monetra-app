@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
@@ -58,23 +64,35 @@ describe("QuickAddSheet", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Dompet")).toHaveValue("w-bca");
+      const walletGroup = screen.getByRole("group", { name: "Dompet" });
+      expect(
+        within(walletGroup).getByRole("button", { name: /BCA/i }),
+      ).toHaveAttribute("aria-pressed", "true");
     });
+
+    // Dialog backdrop uses z-[60] (above bottom nav z-20, below AppUpdateModal z-[70])
+    expect(screen.getByRole("dialog", { name: "Catat Transaksi Cepat" }).className).toContain(
+      "z-[60]",
+    );
 
     // Type numeric amount -> formatted as 45.000
     const amountInput = screen.getByLabelText("Nominal (Rp)");
     fireEvent.change(amountInput, { target: { value: "45000" } });
     expect(amountInput).toHaveValue("45.000");
 
-    // Switch to Transfer tab -> shows Dari Dompet (w-bca) & Ke Dompet (w-gopay), excludes w-bca from destination options
+    // Switch to Transfer tab -> shows Dari Dompet (w-bca) & Ke Dompet (w-gopay), excludes w-bca from destination chips
     await user.click(screen.getByRole("button", { name: "Transfer" }));
-    const fromSelect = screen.getByLabelText("Dari Dompet") as HTMLSelectElement;
-    const toSelect = screen.getByLabelText("Ke Dompet") as HTMLSelectElement;
-    expect(fromSelect.value).toBe("w-bca");
-    expect(toSelect.value).toBe("w-gopay");
+    const fromGroup = screen.getByRole("group", { name: "Dari Dompet" });
+    const toGroup = screen.getByRole("group", { name: "Ke Dompet" });
     expect(
-      Array.from(toSelect.options).map((o) => o.value),
-    ).not.toContain("w-bca");
+      within(fromGroup).getByRole("button", { name: /BCA/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(toGroup).getByRole("button", { name: /GoPay/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(toGroup).queryByRole("button", { name: /BCA/i }),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Simpan Catatan" }));
 
@@ -157,10 +175,13 @@ describe("QuickAddSheet", () => {
       expect(fetchCatsSpy).toHaveBeenCalledWith("test-token", expect.any(Function));
     });
     await waitFor(() => {
-      const catSelect = screen.getByLabelText("Kategori") as HTMLSelectElement;
-      expect(Array.from(catSelect.options).map((o) => o.value)).toContain(
-        "cat-makan",
-      );
+      const catGroup = screen.getByRole("group", { name: "Kategori" });
+      expect(
+        within(catGroup).getByRole("button", { name: "Otomatis" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(catGroup).getByRole("button", { name: /Makanan & Minuman/i }),
+      ).toBeInTheDocument();
     });
 
     // Switch to Transfer tab and enter optional Biaya Admin (2500 -> 2.500)
@@ -188,5 +209,98 @@ describe("QuickAddSheet", () => {
         expect.any(String),
       );
     });
+  });
+
+  it("supports 1-tap wallet and category chip selection for expense submission", async () => {
+    vi.spyOn(api, "fetchManagedWallets").mockResolvedValue({
+      defaultWalletId: "w-bca",
+      wallets: [
+        {
+          id: "w-bca",
+          name: "BCA",
+          slug: "bca",
+          type: "bank",
+          initialBalance: 2_000_000,
+          currentBalance: 2_000_000,
+          isArchived: false,
+          archivedAt: null,
+          lastReconciledAt: null,
+          isDefault: true,
+        },
+        {
+          id: "w-gopay",
+          name: "GoPay",
+          slug: "gopay",
+          type: "ewallet",
+          initialBalance: 300_000,
+          currentBalance: 300_000,
+          isArchived: false,
+          archivedAt: null,
+          lastReconciledAt: null,
+          isDefault: false,
+        },
+      ],
+    });
+    vi.spyOn(api, "fetchCategories").mockResolvedValue([
+      {
+        id: "cat-makan",
+        name: "Makanan & Minuman",
+        slug: "makanan-minuman",
+        type: "expense",
+        icon: "🍜",
+      },
+    ]);
+    const createSpy = vi
+      .spyOn(api, "createManualTransaction")
+      .mockResolvedValue({ transaction: { transaction_id: "tx-exp-1" } });
+
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <QuickAddSheet
+        isOpen={true}
+        onClose={vi.fn()}
+        token="test-token"
+        onUnauthorized={vi.fn()}
+        onSaved={onSaved}
+      />,
+    );
+
+    const walletGroup = await screen.findByRole("group", { name: "Dompet" });
+    const gopayChip = await within(walletGroup).findByRole("button", {
+      name: /GoPay/i,
+    });
+    await user.click(gopayChip);
+    expect(gopayChip).toHaveAttribute("aria-pressed", "true");
+
+    const catGroup = screen.getByRole("group", { name: "Kategori" });
+    const makanChip = await within(catGroup).findByRole("button", {
+      name: /Makanan & Minuman/i,
+    });
+    await user.click(makanChip);
+    expect(makanChip).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.change(screen.getByLabelText("Nominal (Rp)"), {
+      target: { value: "28000" },
+    });
+    await user.type(screen.getByLabelText("Keterangan"), "Bakmi ayam");
+    await user.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(
+        "test-token",
+        expect.objectContaining({
+          type: "expense",
+          amount: 28_000,
+          description: "Bakmi ayam",
+          walletId: "w-gopay",
+          categoryId: "cat-makan",
+        }),
+        expect.any(Function),
+        expect.any(String),
+      );
+    });
+    expect(onSaved).toHaveBeenCalledWith("Pengeluaran berhasil dicatat.");
   });
 });

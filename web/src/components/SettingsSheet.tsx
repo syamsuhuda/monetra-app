@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Settings,
   ShieldCheck,
   Trash2,
   Wallet,
@@ -33,6 +34,7 @@ import {
   BackupRestoreSheet,
   getLastBackupTimestamp,
 } from "./BackupRestoreSheet";
+import { TabHeader } from "./TabHeader";
 import { WalletManager } from "./WalletManager";
 
 export type SettingsSubView = "main" | "wallets" | "payment_accounts";
@@ -956,32 +958,23 @@ export function SettingsSheet({
   if (mode === "page") {
     return (
       <div className="animate-view-enter flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
-        <header className="shrink-0 bg-[#F7F9FC] px-4 pb-3 pt-4 dark:bg-[#0B1120]">
-          {activeSubView === "main" ? (
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              Setelan
-            </h1>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-label="Kembali ke Setelan"
-                onClick={() => {
-                  setActiveSubView("main");
-                  setEditingAccount(null);
-                }}
-                className="flex h-9 w-9 cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-700 transition-colors hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                {subViewTitle}
-              </h1>
-            </div>
-          )}
-        </header>
+        <TabHeader
+          title={subViewTitle}
+          icon={Settings}
+          backButton={
+            activeSubView === "main"
+              ? undefined
+              : {
+                  label: "Kembali ke Setelan",
+                  onClick: () => {
+                    setActiveSubView("main");
+                    setEditingAccount(null);
+                  },
+                }
+          }
+        />
 
-        <div className="flex-1 overflow-y-auto px-4 pb-8 pt-1">
+        <div className="flex-1 overflow-y-auto px-4 pb-24 pt-3">
           {mainContent}
         </div>
         {overlays}

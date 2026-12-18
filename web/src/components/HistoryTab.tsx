@@ -34,6 +34,7 @@ import type {
   WebTransactionWallet,
 } from "../types/chat";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
+import { TabHeader } from "./TabHeader";
 
 interface HistoryTabProps {
   token: string;
@@ -361,14 +362,11 @@ export function HistoryTab({
 
   return (
     <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
-      {/* Clean Typographic Header & Filters */}
-      <header className="shrink-0 bg-[#F7F9FC] px-4 pb-3 pt-4 dark:bg-[#0B1120]">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-            Riwayat
-          </h1>
-
-          {/* Bounded WIB Period Selector */}
+      {/* Unified Header & Filters */}
+      <TabHeader
+        title="Riwayat"
+        icon={ReceiptText}
+        rightSlot={
           <div className="flex items-center gap-0.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
             <button
               type="button"
@@ -401,148 +399,151 @@ export function HistoryTab({
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </div>
+        }
+        bottomSlot={
+          <>
+            {selectedDate && (
+              <div className="mt-2 flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(null)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
+                >
+                  <span>Filter tanggal: {formatDateChipLabel(selectedDate)}</span>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
-        {selectedDate && (
-          <div className="mt-2 flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => setSelectedDate(null)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
-            >
-              <span>Filter tanggal: {formatDateChipLabel(selectedDate)}</span>
-              <X className="h-3 w-3" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+            {/* Search Input */}
+            <div className="relative mt-3">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Cari catatan..."
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-2.5 pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="Hapus pencarian"
+                  onClick={() => {
+                    setSearchInput("");
+                    setDebouncedQuery("");
+                    setSearchScope("all");
+                  }}
+                  className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
-        {/* Search Input */}
-        <div className="relative mt-3">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari catatan..."
-            className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-2.5 pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              aria-label="Hapus pencarian"
-              onClick={() => {
-                setSearchInput("");
-                setDebouncedQuery("");
-                setSearchScope("all");
-              }}
-              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
+            {/* Global Search Scope Toggle Chips */}
+            {searchInput.trim().length > 0 && (
+              <div className="mt-2 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSearchScope("all")}
+                  className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                    searchScope === "all"
+                      ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                      : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
+                  }`}
+                >
+                  Semua Bulan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchScope("month")}
+                  className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                    searchScope === "month"
+                      ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                      : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
+                  }`}
+                >
+                  Bulan Ini
+                </button>
+              </div>
+            )}
 
-        {/* Global Search Scope Toggle Chips */}
-        {searchInput.trim().length > 0 && (
-          <div className="mt-2 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSearchScope("all")}
-              className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-                searchScope === "all"
-                  ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                  : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
-              }`}
-            >
-              Semua Bulan
-            </button>
-            <button
-              type="button"
-              onClick={() => setSearchScope("month")}
-              className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-                searchScope === "month"
-                  ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                  : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
-              }`}
-            >
-              Bulan Ini
-            </button>
-          </div>
-        )}
+            {/* Type Filter Chips */}
+            <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {(
+                [
+                  { id: "all", label: "Semua" },
+                  { id: "expense", label: "Keluar" },
+                  { id: "income", label: "Masuk" },
+                  { id: "transfer", label: "Pindah Saldo" },
+                  { id: "adjustment", label: "Penyesuaian" },
+                ] as const
+              ).map((chip) => {
+                const active = selectedType === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setSelectedType(chip.id)}
+                    className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                        : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
 
-        {/* Type Filter Chips */}
-        <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {(
-            [
-              { id: "all", label: "Semua" },
-              { id: "expense", label: "Keluar" },
-              { id: "income", label: "Masuk" },
-              { id: "transfer", label: "Pindah Saldo" },
-              { id: "adjustment", label: "Penyesuaian" },
-            ] as const
-          ).map((chip) => {
-            const active = selectedType === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setSelectedType(chip.id)}
-                className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                    : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
-                }`}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
+              {wallets.length > 0 && (
+                <span
+                  className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-slate-700"
+                  aria-hidden="true"
+                />
+              )}
 
-          {wallets.length > 0 && (
-            <span
-              className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-slate-700"
-              aria-hidden="true"
-            />
-          )}
+              {wallets.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedWalletId("")}
+                  className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    selectedWalletId === ""
+                      ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
+                      : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  Semua Dompet
+                </button>
+              )}
 
-          {wallets.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedWalletId("")}
-              className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                selectedWalletId === ""
-                  ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
-                  : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              Semua Dompet
-            </button>
-          )}
-
-          {wallets.map((w) => {
-            const active = selectedWalletId === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() =>
-                  setSelectedWalletId((prev) => (prev === w.id ? "" : w.id))
-                }
-                className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
-                    : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
-                }`}
-              >
-                {w.name}
-              </button>
-            );
-          })}
-        </div>
-      </header>
+              {wallets.map((w) => {
+                const active = selectedWalletId === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedWalletId((prev) => (prev === w.id ? "" : w.id))
+                    }
+                    className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
+                        : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {w.name}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        }
+      />
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-4 pb-24 pt-1">

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
@@ -158,7 +164,10 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Dompet")).toHaveValue("w-bca");
+      const walletGroup = screen.getByRole("group", { name: "Dompet" });
+      expect(
+        within(walletGroup).getByRole("button", { name: /BCA/i }),
+      ).toHaveAttribute("aria-pressed", "true");
     });
 
     fireEvent.change(screen.getByLabelText("Nominal (Rp)"), {
@@ -230,7 +239,10 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Dompet")).toHaveValue("w-bca");
+      const walletGroup = screen.getByRole("group", { name: "Dompet" });
+      expect(
+        within(walletGroup).getByRole("button", { name: /BCA/i }),
+      ).toHaveAttribute("aria-pressed", "true");
     });
 
     fireEvent.change(screen.getByLabelText("Nominal (Rp)"), {
