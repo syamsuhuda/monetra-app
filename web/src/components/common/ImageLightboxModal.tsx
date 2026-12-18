@@ -80,7 +80,7 @@ export function ImageLightboxModal({
       role="dialog"
       aria-modal="true"
       aria-label="Pratinjau foto ukuran penuh"
-      className="fixed inset-0 z-50 flex flex-col bg-[#09090B]/95"
+      className="fixed inset-0 z-50 flex flex-col bg-slate-950/90 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           handleCloseFromUi();
@@ -92,7 +92,7 @@ export function ImageLightboxModal({
           type="button"
           onClick={() => setIsZoomed((z) => !z)}
           aria-label={isZoomed ? "Perkecil foto" : "Perbesar foto"}
-          className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white transition-colors hover:bg-white/20 active:scale-95"
+          className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl bg-white/15 text-white transition-colors hover:bg-white/25"
         >
           {isZoomed ? (
             <ZoomOut className="h-5 w-5" aria-hidden="true" />
@@ -104,7 +104,7 @@ export function ImageLightboxModal({
           type="button"
           onClick={handleCloseFromUi}
           aria-label="Tutup pratinjau foto"
-          className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white transition-colors hover:bg-white/20 active:scale-95"
+          className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl bg-white/15 text-white transition-colors hover:bg-white/25"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -122,7 +122,7 @@ export function ImageLightboxModal({
           src={imageUrl}
           alt="Foto struk ukuran penuh"
           onClick={() => setIsZoomed((z) => !z)}
-          className={`cursor-zoom-in rounded-3xl object-contain transition-transform duration-200 ${
+          className={`cursor-zoom-in rounded-2xl object-contain transition-transform duration-200 ${
             isZoomed
               ? "max-h-none max-w-none scale-150 cursor-zoom-out"
               : "max-h-full max-w-full"

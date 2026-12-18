@@ -49,12 +49,6 @@ export interface QuickAddSheetProps {
 
 const EMPTY_WALLETS: WebTransactionWallet[] = [];
 const EMPTY_CATEGORIES: WebTransactionCategory[] = [];
-const AMOUNT_PRESETS = [
-  { label: "15rb", value: "15000" },
-  { label: "25rb", value: "25000" },
-  { label: "50rb", value: "50000" },
-  { label: "100rb", value: "100000" },
-] as const;
 
 export function QuickAddSheet({
   isOpen,
@@ -336,22 +330,11 @@ export function QuickAddSheet({
     }
   };
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
-
   if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[1px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Catat Transaksi Cepat"
@@ -361,11 +344,10 @@ export function QuickAddSheet({
     >
       <div
         data-testid="quick-add-sheet-card"
-        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[480px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border sm:p-6 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 sm:hidden dark:bg-white/20" />
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold tracking-tight text-[#0F0F12] dark:text-[#FAFAFA]">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
             Catat Cepat
           </h2>
           <button
@@ -373,14 +355,14 @@ export function QuickAddSheet({
             disabled={isSubmitting}
             onClick={onClose}
             aria-label="Tutup catat cepat"
-            className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-[#52525B] transition-colors hover:bg-black/10 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA] dark:hover:bg-white/10"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* 3 Type Monochrome Pill Tabs */}
-        <div className="mt-4 grid grid-cols-3 gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+        {/* 3 Type Tabs */}
+        <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
           {(
             [
               { id: "expense", label: "Pengeluaran" },
@@ -401,10 +383,10 @@ export function QuickAddSheet({
                   setFormError(null);
                   resetFormIdempotency();
                 }}
-                className={`min-h-[38px] touch-manipulation rounded-full py-2 text-xs font-bold transition-colors duration-150 ${
+                className={`rounded-xl py-2 text-xs font-bold transition-colors ${
                   active
-                    ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                    : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                    : "text-slate-500 dark:text-slate-400"
                 }`}
               >
                 {tab.label}
@@ -414,23 +396,23 @@ export function QuickAddSheet({
         </div>
 
         {formError && (
-          <div className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {formError}
           </div>
         )}
 
         {duplicateWarning && (
-          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 dark:border-amber-900/60 dark:bg-amber-950/40">
-            <div className="flex items-start gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/40">
+            <div className="flex items-start gap-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{duplicateWarning}</span>
             </div>
-            <div className="mt-2.5 flex gap-2">
+            <div className="mt-2 flex gap-2">
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => setDuplicateWarning(null)}
-                className="min-h-[38px] flex-1 rounded-xl border border-amber-300 bg-white py-1.5 text-xs font-bold text-amber-900 dark:border-amber-800 dark:bg-monetra-darkCard dark:text-amber-200"
+                className="flex-1 rounded-xl border border-amber-300 bg-white py-1.5 text-xs font-bold text-amber-900 dark:border-amber-800 dark:bg-slate-800 dark:text-amber-200"
               >
                 Batal
               </button>
@@ -438,7 +420,7 @@ export function QuickAddSheet({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => void submitTransaction(true)}
-                className="flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 py-1.5 text-xs font-bold text-white"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Tetap Simpan</span>
@@ -452,18 +434,18 @@ export function QuickAddSheet({
             e.preventDefault();
             void submitTransaction(false);
           }}
-          className="mt-4 space-y-3.5"
+          className="mt-4 space-y-3"
         >
-          {/* Prominent Monochrome Rupiah Amount Hero Input */}
-          <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightMuted p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+          {/* Large Rupiah Amount Input */}
+          <div>
             <label
               htmlFor="quick-add-amount"
-              className="mb-1.5 block text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+              className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
             >
               Nominal (Rp)
             </label>
             <div className="relative">
-              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xl font-extrabold text-[#63636E] dark:text-[#8A8A94]">
+              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-extrabold text-slate-400">
                 Rp
               </span>
               <input
@@ -477,31 +459,8 @@ export function QuickAddSheet({
                   setAmountDigits(e.target.value.replace(/[^\d]/g, ""));
                   resetFormIdempotency();
                 }}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-3.5 pl-12 pr-4 text-3xl font-extrabold tracking-tight tabular-nums text-[#0F0F12] transition-colors focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] py-3 pl-11 pr-4 text-xl font-extrabold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-50"
               />
-            </div>
-            <div className="mt-2.5 grid grid-cols-4 gap-1.5">
-              {AMOUNT_PRESETS.map((preset) => {
-                const isSelected = amountDigits === preset.value;
-                return (
-                  <button
-                    key={preset.value}
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => {
-                      setAmountDigits(preset.value);
-                      resetFormIdempotency();
-                    }}
-                    className={`min-h-[34px] touch-manipulation rounded-full text-xs font-bold tabular-nums transition-colors ${
-                      isSelected
-                        ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                        : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:border-[#0F0F12]/40 hover:text-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:border-[#FAFAFA]/40 dark:hover:text-[#FAFAFA]"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
             </div>
           </div>
 
@@ -530,7 +489,7 @@ export function QuickAddSheet({
                 setDescription(e.target.value);
                 resetFormIdempotency();
               }}
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:placeholder:text-[#8A8A94] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
           </div>
 
@@ -558,7 +517,7 @@ export function QuickAddSheet({
                       }
                       resetFormIdempotency();
                     }}
-                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
                   >
                     {wallets.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -582,7 +541,7 @@ export function QuickAddSheet({
                       setToWalletId(e.target.value);
                       resetFormIdempotency();
                     }}
-                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
                   >
                     {wallets
                       .filter((w) => w.id !== walletId)
@@ -617,132 +576,63 @@ export function QuickAddSheet({
                       setAdminFeeDigits(e.target.value.replace(/[^\d]/g, ""));
                       resetFormIdempotency();
                     }}
-                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted py-2.5 pl-10 pr-3.5 text-sm font-semibold tabular-nums text-slate-900 placeholder:font-normal placeholder:text-slate-500 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:placeholder:text-[#8A8A94] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                    className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] py-2.5 pl-10 pr-3.5 text-sm font-semibold tabular-nums text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
                   />
                 </div>
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
-              {/* Wallet Selector (Chip strip + accessible native select) */}
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="quick-add-wallet"
-                    className="text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    Dompet
-                  </label>
-                  <select
-                    id="quick-add-wallet"
-                    disabled={isSubmitting}
-                    value={walletId}
-                    onChange={(e) => {
-                      setWalletId(e.target.value);
-                      resetFormIdempotency();
-                    }}
-                    className="max-w-[180px] rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
-                  >
-                    {wallets.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name}
-                        {w.isDefault ? " (Utama)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {wallets.length > 0 && (
-                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    {wallets.map((w) => {
-                      const active = walletId === w.id;
-                      return (
-                        <button
-                          key={w.id}
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={() => {
-                            setWalletId(w.id);
-                            resetFormIdempotency();
-                          }}
-                          className={`min-h-[36px] shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                            active
-                              ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                              : "border border-monetra-lightBorder bg-monetra-lightMuted text-[#52525B] hover:border-[#0F0F12]/40 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA]"
-                          }`}
-                        >
-                          {w.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <label
+                  htmlFor="quick-add-wallet"
+                  className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                >
+                  Dompet
+                </label>
+                <select
+                  id="quick-add-wallet"
+                  disabled={isSubmitting}
+                  value={walletId}
+                  onChange={(e) => {
+                    setWalletId(e.target.value);
+                    resetFormIdempotency();
+                  }}
+                  className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                >
+                  {wallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                      {w.isDefault ? " ★" : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              {/* Category Selector (Chip strip + accessible native select) */}
               <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="quick-add-category"
-                    className="text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    Kategori
-                  </label>
-                  <select
-                    id="quick-add-category"
-                    disabled={isSubmitting}
-                    value={categoryId}
-                    onChange={(e) => {
-                      setCategoryId(e.target.value);
-                      resetFormIdempotency();
-                    }}
-                    className="max-w-[180px] rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
-                  >
-                    <option value="">Otomatis</option>
-                    {categoryOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => {
-                      setCategoryId("");
-                      resetFormIdempotency();
-                    }}
-                    className={`min-h-[36px] shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      categoryId === ""
-                        ? "bg-monetra-obsidian text-white dark:bg-slate-100 dark:text-slate-900"
-                        : "border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200"
-                    }`}
-                  >
-                    Otomatis
-                  </button>
-                  {categoryOptions.map((opt) => {
-                    const active = categoryId === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => {
-                          setCategoryId(opt.id);
-                          resetFormIdempotency();
-                        }}
-                        className={`min-h-[36px] shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                          active
-                            ? "bg-monetra-obsidian text-white dark:bg-slate-100 dark:text-slate-900"
-                            : "border border-monetra-lightBorder bg-monetra-lightMuted text-slate-700 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-200"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <label
+                  htmlFor="quick-add-category"
+                  className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                >
+                  Kategori
+                </label>
+                <select
+                  id="quick-add-category"
+                  disabled={isSubmitting}
+                  value={categoryId}
+                  onChange={(e) => {
+                    setCategoryId(e.target.value);
+                    resetFormIdempotency();
+                  }}
+                  className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+                >
+                  <option value="">Otomatis</option>
+                  {categoryOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           )}
@@ -753,7 +643,7 @@ export function QuickAddSheet({
               <button
                 type="button"
                 onClick={() => setShowDateInput(true)}
-                className="min-h-[32px] text-xs font-semibold text-[#0F0F12] hover:underline dark:text-[#FAFAFA]"
+                className="text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
               >
                 Tanggal: {dateStr === getTodayWibYmd() ? "Hari ini (WIB)" : dateStr} · Ubah
               </button>
@@ -774,7 +664,7 @@ export function QuickAddSheet({
                     setDateStr(e.target.value || getTodayWibYmd());
                     resetFormIdempotency();
                   }}
-                  className="flex-1 rounded-xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1.5 text-xs tabular-nums text-slate-900 focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
+                  className="flex-1 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-1.5 text-xs tabular-nums text-slate-900 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
                 />
               </div>
             )}
@@ -783,7 +673,7 @@ export function QuickAddSheet({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-60 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+            className="flex min-h-[46px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition-transform active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
           >
             {isSubmitting && (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

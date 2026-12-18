@@ -97,17 +97,6 @@ export function QuickEditTransactionSheet({
     };
   }, [isOpen, txMeta, token, onUnauthorized]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
-
   const filteredCategories = useMemo(
     () => categories.filter((c) => c.type === txType),
     [categories, txType],
@@ -199,15 +188,14 @@ export function QuickEditTransactionSheet({
       role="dialog"
       aria-modal="true"
       aria-label="Edit Transaksi"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
       <div className="safe-pb animate-slide-up-fade max-h-[88dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 sm:hidden dark:bg-white/20" />
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold tracking-tight text-[#0F0F12] dark:text-[#FAFAFA]">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
             Edit Cepat Transaksi
           </h2>
           <button
@@ -215,14 +203,14 @@ export function QuickEditTransactionSheet({
             disabled={isSubmitting}
             onClick={onClose}
             aria-label="Tutup edit transaksi"
-            className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-[#52525B] transition-colors hover:bg-black/10 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA] dark:hover:bg-white/10"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {formError && (
-          <div className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-3 whitespace-pre-line break-words rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {formError}
           </div>
         )}
@@ -242,7 +230,7 @@ export function QuickEditTransactionSheet({
               disabled={isSubmitting}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-[#0F0F12] transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
           </div>
 
@@ -263,7 +251,7 @@ export function QuickEditTransactionSheet({
                 disabled={isSubmitting || txType === "transfer"}
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-[#0F0F12] transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
 
@@ -280,7 +268,7 @@ export function QuickEditTransactionSheet({
                 disabled={isSubmitting}
                 value={dateYmd}
                 onChange={(e) => setDateYmd(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm tabular-nums text-[#0F0F12] transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
           </div>
@@ -293,16 +281,14 @@ export function QuickEditTransactionSheet({
               Dompet
             </label>
             {isLoadingMeta && wallets.length === 0 ? (
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Memuat dompet...
-              </div>
+              <div className="text-xs text-slate-400">Memuat dompet...</div>
             ) : (
               <select
                 id="quick-edit-wallet"
                 disabled={isSubmitting || txType === "transfer"}
                 value={walletId}
                 onChange={(e) => setWalletId(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-[#0F0F12] transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               >
                 {wallets.length === 0 && (
                   <option value={txMeta.walletId}>{txMeta.walletName}</option>
@@ -334,7 +320,7 @@ export function QuickEditTransactionSheet({
                 disabled={isSubmitting}
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-[#0F0F12] transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               >
                 {filteredCategories.length === 0 && txMeta.categoryId && (
                   <option value={txMeta.categoryId}>
@@ -354,7 +340,7 @@ export function QuickEditTransactionSheet({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 active:scale-[0.98] disabled:opacity-50 dark:bg-monetra-emeraldDark"
           >
             {isSubmitting && (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

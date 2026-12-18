@@ -167,19 +167,18 @@ describe("SwipeableMessageRow", () => {
     expect(tempCallbacks.onTriggerReply).not.toHaveBeenCalled();
   });
 
-  it("renders Monetra avatar on bot first-in-group editorial header only, and omits it for non-first or user messages", () => {
+  it("renders Monetra avatar on bot last-in-group bubble only, and omits it for non-last or user bubbles", () => {
     const botMsg = createBaseMessage({ role: "assistant" });
-    const { rerender } = renderRow(botMsg, { isFirstInGroup: true });
+    const { rerender } = renderRow(botMsg, { isLastInGroup: true });
 
     const avatar = screen.getByRole("img", { name: "Monetra" });
-    expect(avatar).toBeInTheDocument();
-    expect(avatar.querySelector("svg")).not.toBeNull();
+    expect(avatar).toHaveAttribute("src", "/logo.png");
 
     rerender(
       <SwipeableMessageRow
         msg={botMsg}
-        isFirstInGroup={false}
-        isLastInGroup={true}
+        isFirstInGroup={true}
+        isLastInGroup={false}
         shouldAnimate={false}
         isHighlighted={false}
         isCopied={false}
@@ -201,7 +200,7 @@ describe("SwipeableMessageRow", () => {
     expect(screen.queryByRole("img", { name: "Monetra" })).not.toBeInTheDocument();
 
     const userMsg = createBaseMessage({ role: "user", text: "halo" });
-    renderRow(userMsg, { isFirstInGroup: true });
+    renderRow(userMsg, { isLastInGroup: true });
     expect(screen.queryByRole("img", { name: "Monetra" })).not.toBeInTheDocument();
   });
 
@@ -218,7 +217,7 @@ describe("SwipeableMessageRow", () => {
 
     expect(
       screen.getByText(
-        "Foto struk dihapus otomatis untuk hemat penyimpanan. Detail catatan tetap tersimpan.",
+        "Foto struk dihapus otomatis untuk hemat penyimpanan — detail catatan tetap tersimpan",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();

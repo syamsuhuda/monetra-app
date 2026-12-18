@@ -29,19 +29,19 @@ export function ChatImageThumbnail({
     if (!imagePruned) return null;
     return (
       <div
-        className={`mb-2 flex items-center gap-2 rounded-2xl border px-3 py-2 text-[11px] font-medium ${
+        className={`mb-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium ${
           isUser
-            ? "border-black/10 bg-black/5 text-[#52525B] dark:border-white/10 dark:bg-white/5 dark:text-[#A1A1AA]"
-            : "border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA]"
+            ? "border-white/25 bg-black/15 text-white/90"
+            : "border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-400"
         }`}
       >
         <ImageOff
-          className="h-3.5 w-3.5 shrink-0 opacity-85"
+          className="h-3.5 w-3.5 shrink-0 opacity-80"
           aria-hidden="true"
         />
         <span>
-          Foto struk dihapus otomatis untuk hemat penyimpanan. Detail catatan
-          tetap tersimpan.
+          Foto struk dihapus otomatis untuk hemat penyimpanan — detail catatan
+          tetap tersimpan
         </span>
       </div>
     );
@@ -50,15 +50,15 @@ export function ChatImageThumbnail({
   if (status === "error") {
     return (
       <div
-        className={`mb-2 flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-[11px] font-medium ${
+        className={`mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium ${
           isUser
-            ? "border-black/10 bg-black/5 text-[#0F0F12] dark:border-white/10 dark:bg-white/5 dark:text-[#FAFAFA]"
-            : "border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA]"
+            ? "border-white/25 bg-black/15 text-white/90"
+            : "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
         }`}
       >
         <div className="flex items-center gap-2">
           <ImageOff
-            className="h-3.5 w-3.5 shrink-0 opacity-85"
+            className="h-3.5 w-3.5 shrink-0 opacity-80"
             aria-hidden="true"
           />
           <span>Foto struk gagal dimuat</span>
@@ -70,7 +70,11 @@ export function ChatImageThumbnail({
               setStatus("loading");
               onExpiredOrError();
             }}
-            className="inline-flex min-h-[28px] shrink-0 touch-manipulation items-center gap-1 rounded-lg border border-monetra-lightBorder bg-monetra-lightCard px-2.5 py-1 text-[11px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
+            className={`inline-flex shrink-0 touch-manipulation items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+              isUser
+                ? "bg-white/20 text-white hover:bg-white/30"
+                : "bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200"
+            }`}
           >
             <RotateCw className="h-3 w-3" aria-hidden="true" />
             <span>Muat ulang</span>
@@ -85,12 +89,16 @@ export function ChatImageThumbnail({
       type="button"
       onClick={() => onOpenFullscreen(src)}
       aria-label="Lihat foto struk ukuran penuh"
-      className="relative mb-2 block w-full max-w-[260px] overflow-hidden rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard focus-visible:ring-2 focus-visible:ring-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:focus-visible:ring-[#FAFAFA]"
+      className="relative mb-2 block w-full overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-white/60"
     >
       {status === "loading" && (
         <div
           aria-hidden="true"
-          className="flex h-36 w-52 max-w-full animate-pulse items-center justify-center rounded-2xl bg-monetra-lightMuted text-[#63636E] dark:bg-monetra-darkMuted dark:text-[#8A8A94]"
+          className={`flex h-36 w-52 max-w-full animate-pulse items-center justify-center rounded-xl ${
+            isUser
+              ? "bg-white/15 text-white/75"
+              : "bg-slate-200/80 text-slate-400 dark:bg-slate-700/70"
+          }`}
         >
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>
@@ -112,10 +120,10 @@ export function ChatImageThumbnail({
           }
           setStatus("error");
         }}
-        className={`rounded-2xl object-cover transition-transform duration-150 hover:scale-[1.02] ${
+        className={`rounded-xl object-cover transition-all duration-150 hover:scale-[1.02] ${
           status === "loading"
             ? "pointer-events-none absolute inset-0 h-full w-full opacity-0"
-            : "block max-h-52 w-full opacity-100"
+            : "block max-h-48 w-full opacity-100"
         }`}
       />
     </button>

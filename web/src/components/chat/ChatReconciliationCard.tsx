@@ -117,7 +117,7 @@ export function ChatReconciliationCard({
     return (
       <div
         data-testid="chat-reconcile-confirmed"
-        className="mt-3 flex w-full max-w-xl items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
+        className="mt-2 ml-9 flex max-w-[90%] items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
       >
         <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{confirmedText}</span>
@@ -129,7 +129,7 @@ export function ChatReconciliationCard({
     return (
       <div
         data-testid="chat-reconcile-cancelled"
-        className="mt-3 flex w-full max-w-xl items-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 text-xs font-medium text-[#52525B] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#A1A1AA]"
+        className="mt-2 ml-9 flex max-w-[90%] items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400"
       >
         <XCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>Rekonsiliasi saldo {preview.accountName} dibatalkan.</span>
@@ -140,45 +140,42 @@ export function ChatReconciliationCard({
   return (
     <div
       data-testid="chat-reconcile-card"
-      className="mt-3 w-full max-w-xl rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className="mt-2 ml-9 w-full max-w-[calc(100%-2.5rem)] rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-3.5 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
     >
       {/* Header */}
-      <div className="flex items-center gap-2 text-xs font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
-          <Scale className="h-3.5 w-3.5" aria-hidden="true" />
-        </span>
+      <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+        <Scale
+          className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+          aria-hidden="true"
+        />
         <span>Konfirmasi Cocokkan Saldo · {preview.accountName}</span>
       </div>
 
       {/* Balance Comparison */}
-      <div className="mt-3 space-y-1.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3 text-xs tabular-nums dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+      <div className="mt-2.5 space-y-1 rounded-xl bg-[#F7F9FC] p-2.5 text-xs tabular-nums dark:bg-[#0B1120]">
         <div className="flex items-center justify-between">
-          <span className="font-medium text-[#52525B] dark:text-[#A1A1AA]">
+          <span className="text-slate-500 dark:text-slate-400">
             Saldo Monetra
           </span>
-          <span className="font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+          <span className="font-semibold text-slate-700 dark:text-slate-200">
             {formatRupiah(preview.recordedBalance)}
           </span>
         </div>
         <div className="flex items-center justify-between">
-          <span className="font-medium text-[#52525B] dark:text-[#A1A1AA]">
-            Saldo Nyata
-          </span>
-          <span className="font-extrabold text-[#0F0F12] dark:text-[#FAFAFA]">
+          <span className="text-slate-500 dark:text-slate-400">Saldo Nyata</span>
+          <span className="font-extrabold text-slate-900 dark:text-slate-50">
             {formatRupiah(preview.actualBalance)}
           </span>
         </div>
-        <div className="flex items-center justify-between border-t border-monetra-lightBorder pt-1.5 dark:border-monetra-darkBorder">
-          <span className="font-semibold text-[#52525B] dark:text-[#A1A1AA]">
-            Selisih
-          </span>
+        <div className="flex items-center justify-between border-t border-slate-200/80 pt-1 dark:border-slate-800">
+          <span className="text-slate-500 dark:text-slate-400">Selisih</span>
           <span
             className={`font-extrabold ${
               preview.delta === 0
-                ? "text-emerald-700 dark:text-emerald-400"
+                ? "text-emerald-600 dark:text-emerald-400"
                 : preview.delta > 0
-                  ? "text-emerald-700 dark:text-emerald-400"
-                  : "text-rose-700 dark:text-rose-400"
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-rose-600 dark:text-rose-400"
             }`}
           >
             {signedDelta}
@@ -188,23 +185,23 @@ export function ChatReconciliationCard({
 
       {/* Collapsible Recent Transactions */}
       {preview.recentTransactions.length > 0 && (
-        <div className="mt-2.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+        <div className="mt-2 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] dark:border-monetra-darkBorder dark:bg-[#0B1120]">
           <button
             type="button"
             onClick={() => setShowRecent((v) => !v)}
-            className="flex min-h-[38px] w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+            className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
           >
             <span>
               {preview.recentTransactions.length} mutasi terakhir sejak cek
             </span>
             {showRecent ? (
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <ChevronUp className="h-3.5 w-3.5" />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <ChevronDown className="h-3.5 w-3.5" />
             )}
           </button>
           {showRecent && (
-            <div className="space-y-1.5 border-t border-monetra-lightBorder px-3 py-2.5 text-[11px] dark:border-monetra-darkBorder">
+            <div className="space-y-1 border-t border-monetra-lightBorder px-2.5 py-2 text-[11px] dark:border-monetra-darkBorder">
               {preview.recentTransactions.map((tx) => {
                 const signedDelta =
                   typeof tx.signedDelta === "number"
@@ -218,14 +215,14 @@ export function ChatReconciliationCard({
                     key={tx.id}
                     className="flex items-center justify-between gap-2"
                   >
-                    <span className="truncate text-[#0F0F12] dark:text-[#FAFAFA]">
+                    <span className="truncate text-slate-700 dark:text-slate-200">
                       {tx.description}
                     </span>
                     <span
                       className={`shrink-0 font-bold tabular-nums ${
                         isPositive
-                          ? "text-emerald-700 dark:text-emerald-400"
-                          : "text-rose-700 dark:text-rose-400"
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400"
                       }`}
                     >
                       {isPositive ? "+" : "-"}
@@ -240,25 +237,25 @@ export function ChatReconciliationCard({
       )}
 
       {errorMsg && (
-        <div className="mt-2.5 flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Action Buttons */}
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap gap-1.5">
         {preview.delta === 0 ? (
           <button
             type="button"
             disabled={isSubmitting}
             onClick={() => void handleConfirm("matched")}
-            className="inline-flex min-h-[42px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-[#0F0F12] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-60 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+            className="inline-flex flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
           >
             {isSubmitting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              <Check className="h-3.5 w-3.5" />
             )}
             <span>Tandai Sudah Cocok</span>
           </button>
@@ -268,18 +265,16 @@ export function ChatReconciliationCard({
               type="button"
               disabled={isSubmitting}
               onClick={() => void handleConfirm("adjustment")}
-              className="inline-flex min-h-[42px] flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-2xl bg-[#0F0F12] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-60 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+              className="inline-flex flex-1 touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-monetra-emerald px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
             >
-              {isSubmitting && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              )}
+              {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>Sesuaikan Saldo (Adjustment)</span>
             </button>
             <button
               type="button"
               disabled={isSubmitting}
               onClick={() => void handleConfirm("recorded_mutation")}
-              className="inline-flex min-h-[42px] touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-black/10 active:scale-[0.98] disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:hover:bg-white/10"
+              className="inline-flex touch-manipulation items-center justify-center rounded-xl border border-emerald-500/50 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200"
             >
               Catat sebagai Mutasi
             </button>
@@ -290,7 +285,7 @@ export function ChatReconciliationCard({
           type="button"
           disabled={isSubmitting}
           onClick={() => setStatus("cancelled")}
-          className="inline-flex min-h-[42px] touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-2 text-xs font-semibold text-[#52525B] transition-colors hover:bg-monetra-lightMuted active:scale-[0.98] disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
+          className="inline-flex touch-manipulation items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
         >
           Batal
         </button>

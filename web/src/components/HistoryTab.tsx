@@ -4,23 +4,15 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  Briefcase,
   Calendar,
-  Car,
   ChevronLeft,
   ChevronRight,
-  Film,
-  GraduationCap,
-  HeartPulse,
   Loader2,
-  Pencil,
-  Receipt,
+  Plus,
   ReceiptText,
   Search,
-  ShoppingBag,
   SlidersHorizontal,
   Trash2,
-  Utensils,
   X,
 } from "lucide-react";
 import {
@@ -44,6 +36,7 @@ import type {
 } from "../types/chat";
 import { DebtsSubTab } from "./DebtsSubTab";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
+import { QuickAddSheet } from "./QuickAddSheet";
 import { RecurringBillsSubTab } from "./RecurringBillsSubTab";
 
 interface HistoryTabProps {
@@ -53,9 +46,6 @@ interface HistoryTabProps {
   initialSubTab?: "transactions" | "bills" | "debts";
   initialPayDebtId?: string | null;
   urgentDebtCount?: number;
-  urgentBillCount?: number;
-  onSubTabChange?: (subTab: "transactions" | "bills" | "debts") => void;
-  onRegisterFabHandler?: (handler: (() => void) | null) => void;
   onConsumedPayIntent?: () => void;
   onRemindersChanged?: () => void;
 }
@@ -67,44 +57,6 @@ function resolveAdjustmentSign(tx: WebTransactionItem): "positive" | "negative" 
     return tx.signedDelta >= 0 ? "positive" : "negative";
   }
   return tx.description.includes("(+") ? "positive" : "negative";
-}
-
-function renderTransactionIcon(tx: WebTransactionItem) {
-  if (tx.type === "adjustment") {
-    return <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (tx.type === "transfer") {
-    return <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />;
-  }
-  const cat = `${tx.categorySlug ?? ""} ${tx.categoryName ?? ""}`.toLowerCase();
-  if (/makan|minum|kopi|kuliner|food/.test(cat)) {
-    return <Utensils className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/transport|bensin|parkir|ojek|grab|gojek|tol/.test(cat)) {
-    return <Car className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/belanja|kebutuhan|mart|shop/.test(cat)) {
-    return <ShoppingBag className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/tagihan|utilitas|listrik|air|internet|pulsa|langganan/.test(cat)) {
-    return <Receipt className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/hiburan|game|nonton|musik|film/.test(cat)) {
-    return <Film className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/kesehatan|obat|dokter|medis/.test(cat)) {
-    return <HeartPulse className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/pendidikan|kursus|buku|kuliah|sekolah/.test(cat)) {
-    return <GraduationCap className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (/gaji|bonus|bisnis|freelance|investasi|pemasukan/.test(cat)) {
-    return <Briefcase className="h-4 w-4" aria-hidden="true" />;
-  }
-  if (tx.type === "income" || tx.type === "pelunasan") {
-    return <ArrowDownLeft className="h-4 w-4" aria-hidden="true" />;
-  }
-  return <ArrowUpRight className="h-4 w-4" aria-hidden="true" />;
 }
 
 const PAGE_SIZE = 50;
@@ -220,9 +172,6 @@ export function HistoryTab({
   initialSubTab,
   initialPayDebtId,
   urgentDebtCount = 0,
-  urgentBillCount,
-  onSubTabChange,
-  onRegisterFabHandler,
   onConsumedPayIntent,
   onRemindersChanged,
 }: HistoryTabProps) {
@@ -234,52 +183,23 @@ export function HistoryTab({
   const [subTab, setSubTab] = useState<"transactions" | "bills" | "debts">(
     initialSubTab ?? "transactions",
   );
-  const [billCreateSignal, setBillCreateSignal] = useState(0);
-  const [debtCreateSignal, setDebtCreateSignal] = useState(0);
-  const [billCounts, setBillCounts] = useState<{
-    urgentCount: number;
-    dueThisMonthCount: number;
-  }>({ urgentCount: 0, dueThisMonthCount: 0 });
-  const effectiveUrgentBills = urgentBillCount ?? billCounts.urgentCount;
-  const effectiveDueBills =
-    effectiveUrgentBills > 0
-      ? effectiveUrgentBills
-      : billCounts.dueThisMonthCount;
   useEffect(() => {
     if (initialSubTab) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab]);
 
-  useEffect(() => {
-    onSubTabChange?.(subTab);
-  }, [subTab, onSubTabChange]);
-
-  useEffect(() => {
-    if (!onRegisterFabHandler) return;
-    if (subTab === "bills") {
-      onRegisterFabHandler(() => setBillCreateSignal((n) => n + 1));
-    } else if (subTab === "debts") {
-      onRegisterFabHandler(() => setDebtCreateSignal((n) => n + 1));
-    } else {
-      onRegisterFabHandler(null);
-    }
-    return () => {
-      onRegisterFabHandler(null);
-    };
-  }, [subTab, onRegisterFabHandler]);
-
   const [month, setMonth] = useState<string>(currentWibMonth);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [activeDaysInMonth, setActiveDaysInMonth] = useState<number[]>([]);
   const [isPickerOpen, setIsPickerOpen] = useState<boolean>(false);
-  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [searchInput, setSearchInput] = useState<string>("");
   const [debouncedQuery, setDebouncedQuery] = useState<string>("");
   const [searchScope, setSearchScope] = useState<"all" | "month">("all");
   const [selectedWalletId, setSelectedWalletId] = useState<string>("");
   const [selectedType, setSelectedType] = useState<TypeFilter>("all");
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [transactions, setTransactions] = useState<WebTransactionItem[]>([]);
   const [wallets, setWallets] = useState<WebTransactionWallet[]>([]);
@@ -320,6 +240,12 @@ export function HistoryTab({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = window.setTimeout(() => setToastMsg(null), 2800);
+    return () => window.clearTimeout(t);
+  }, [toastMsg]);
 
   const isGlobalSearchActive = Boolean(debouncedQuery && searchScope === "all");
 
@@ -464,301 +390,237 @@ export function HistoryTab({
     [token, onUnauthorized],
   );
 
-  const totalFlow = summary.totalIncome + summary.totalExpense;
-  const incomeRatioPct =
-    totalFlow > 0 ? Math.round((summary.totalIncome / totalFlow) * 100) : 0;
-
   return (
-    <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-monetra-lightBg dark:bg-monetra-darkBg">
-      {/* Compact Unified Header + Underline Sub-Tabs */}
-      <div className="shrink-0 bg-monetra-lightBg px-4 pt-4 lg:px-4 lg:pt-6 dark:bg-monetra-darkBg">
-        {/* Row 1: Title + Period Pill + Expandable Search Icon + Inline + Catat */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-xl font-extrabold tracking-tight text-[#0F0F12] sm:text-2xl dark:text-[#FAFAFA]">
+    <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
+      {/* Sticky Header & Filters */}
+      <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-4 pb-3 pt-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
             Riwayat
           </h1>
 
-          <div className="flex items-center gap-1.5">
-            {subTab === "transactions" && (
-              <>
-                <div className="flex items-center gap-0.5 rounded-full border border-monetra-lightBorder bg-monetra-lightCard p-0.5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-                  <button
-                    type="button"
-                    aria-label={selectedDate ? "Hari sebelumnya" : "Bulan sebelumnya"}
-                    onClick={handlePrevPeriod}
-                    className="flex h-8 w-8 touch-manipulation items-center justify-center rounded-full text-[#52525B] transition-colors hover:bg-monetra-lightMuted active:scale-95 dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
-                  >
-                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsPickerOpen(true)}
-                    aria-label="Pilih tanggal atau bulan"
-                    className="inline-flex min-h-[32px] min-w-[84px] touch-manipulation items-center justify-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold tabular-nums text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
-                  >
-                    <Calendar
-                      className="h-3.5 w-3.5 text-[#52525B] dark:text-[#A1A1AA]"
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {selectedDate
-                        ? formatDateChipLabel(selectedDate)
-                        : formatMonthLabel(month)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={selectedDate ? "Hari berikutnya" : "Bulan berikutnya"}
-                    disabled={!canGoNext}
-                    onClick={handleNextPeriod}
-                    className="flex h-8 w-8 touch-manipulation items-center justify-center rounded-full text-[#52525B] transition-colors hover:bg-monetra-lightMuted active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
-                  >
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label="Cari catatan"
-                  aria-expanded={isSearchOpen || searchInput.trim().length > 0}
-                  onClick={() => {
-                    if (isSearchOpen && !searchInput.trim()) {
-                      setIsSearchOpen(false);
-                    } else {
-                      setIsSearchOpen(true);
-                      window.requestAnimationFrame(() => {
-                        searchInputRef.current?.focus();
-                      });
-                    }
-                  }}
-                  className={`flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border transition-colors active:scale-95 ${
-                    isSearchOpen || searchInput.trim().length > 0
-                      ? "border-[#0F0F12] bg-[#0F0F12] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                      : "border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
-                  }`}
-                >
-                  <Search className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </>
-            )}
-          </div>
+          {/* Bounded WIB Period Selector (transactions only) */}
+          {subTab === "transactions" && (
+            <div className="flex items-center gap-1 rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] p-1 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
+              <button
+                type="button"
+                aria-label={selectedDate ? "Hari sebelumnya" : "Bulan sebelumnya"}
+                onClick={handlePrevPeriod}
+                className="flex h-7 w-7 touch-manipulation items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-white active:scale-95 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPickerOpen(true)}
+                aria-label="Pilih tanggal atau bulan"
+                className="inline-flex min-w-[92px] touch-manipulation items-center justify-center gap-1.5 rounded-xl px-2 py-1 text-xs font-bold tabular-nums text-slate-800 hover:bg-white dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                <Calendar className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>
+                  {selectedDate
+                    ? formatDateChipLabel(selectedDate)
+                    : formatMonthLabel(month)}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={selectedDate ? "Hari berikutnya" : "Bulan berikutnya"}
+                disabled={!canGoNext}
+                onClick={handleNextPeriod}
+                className="flex h-7 w-7 touch-manipulation items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Row 2: Minimalist Underline Sub-Tabs */}
-        <div
-          role="tablist"
-          aria-label="Bagian riwayat"
-          className="mt-3 flex items-center gap-6 border-b border-monetra-lightBorder dark:border-monetra-darkBorder"
-        >
+        {subTab === "transactions" && selectedDate && (
+          <div className="mt-2 flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => setSelectedDate(null)}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
+            >
+              <span>Filter tanggal: {formatDateChipLabel(selectedDate)}</span>
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* Segmented Pill Switch: Catatan | Tagihan | Pinjaman */}
+        <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
           <button
             type="button"
-            role="tab"
-            aria-selected={subTab === "transactions"}
             onClick={() => setSubTab("transactions")}
-            className={`relative min-h-[40px] touch-manipulation border-b-2 pb-2.5 pt-1 text-sm font-bold transition-colors ${
+            className={`rounded-xl py-2 text-xs font-bold transition-colors ${
               subTab === "transactions"
-                ? "border-[#0F0F12] text-[#0F0F12] dark:border-[#FAFAFA] dark:text-[#FAFAFA]"
-                : "border-transparent text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-500 dark:text-slate-400"
             }`}
           >
             Catatan
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={subTab === "bills"}
             onClick={() => setSubTab("bills")}
-            className={`relative inline-flex min-h-[40px] touch-manipulation items-center gap-1.5 border-b-2 pb-2.5 pt-1 text-sm font-bold transition-colors ${
+            className={`rounded-xl py-2 text-xs font-bold transition-colors ${
               subTab === "bills"
-                ? "border-[#0F0F12] text-[#0F0F12] dark:border-[#FAFAFA] dark:text-[#FAFAFA]"
-                : "border-transparent text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-500 dark:text-slate-400"
             }`}
           >
-            <span>Tagihan</span>
-            {effectiveDueBills > 0 && (
-              <span
-                aria-label={`${effectiveDueBills} tagihan jatuh tempo`}
-                className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold tabular-nums ${
-                  effectiveUrgentBills > 0
-                    ? "bg-rose-600 text-white"
-                    : "bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
-                }`}
-              >
-                {effectiveDueBills}
-              </span>
-            )}
+            Tagihan
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={subTab === "debts"}
             onClick={() => setSubTab("debts")}
-            className={`relative inline-flex min-h-[40px] touch-manipulation items-center gap-1.5 border-b-2 pb-2.5 pt-1 text-sm font-bold transition-colors ${
+            className={`relative flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-colors ${
               subTab === "debts"
-                ? "border-[#0F0F12] text-[#0F0F12] dark:border-[#FAFAFA] dark:text-[#FAFAFA]"
-                : "border-transparent text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-500 dark:text-slate-400"
             }`}
           >
             <span>Pinjaman</span>
             {urgentDebtCount > 0 && (
               <span
+                className="h-2 w-2 rounded-full bg-rose-500"
                 aria-label={`${urgentDebtCount} pinjaman butuh perhatian`}
-                className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold tabular-nums text-white"
-              >
-                {urgentDebtCount}
-              </span>
+              />
             )}
           </button>
         </div>
 
-        {/* Expandable Search & Active Date Filter (Transactions Only) */}
         {subTab === "transactions" && (
           <>
-            {(isSearchOpen || searchInput.trim().length > 0) && (
-              <div className="animate-slide-up-fade mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="relative flex-1">
-                  <Search
-                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#63636E] dark:text-[#8A8A94]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Cari catatan..."
-                    className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-2 pl-10 pr-10 text-sm text-[#0F0F12] placeholder:text-[#63636E] transition-colors focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:placeholder:text-[#8A8A94] dark:focus:border-[#FAFAFA]"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Hapus pencarian"
-                    onClick={() => {
-                      setSearchInput("");
-                      setDebouncedQuery("");
-                      setSearchScope("all");
-                      setIsSearchOpen(false);
-                    }}
-                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[#52525B] hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
 
-                {searchInput.trim().length > 0 && (
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setSearchScope("all")}
-                      className={`min-h-[34px] rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-                        searchScope === "all"
-                          ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                          : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA]"
-                      }`}
-                    >
-                      Semua Bulan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSearchScope("month")}
-                      className={`min-h-[34px] rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-                        searchScope === "month"
-                          ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                          : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA]"
-                      }`}
-                    >
-                      Bulan Ini
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+        {/* Search Input */}
+        <div className="relative mt-3">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Cari catatan..."
+            className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] py-2.5 pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              aria-label="Hapus pencarian"
+              onClick={() => {
+                setSearchInput("");
+                setDebouncedQuery("");
+                setSearchScope("all");
+              }}
+              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
 
-            {/* Row 3: Slim Filter Chips with Edge Fade */}
-            <div className="relative mt-2.5">
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 pr-8">
-                {selectedDate && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDate(null)}
-                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full bg-[#0F0F12] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
-                  >
-                    <span>{formatDateChipLabel(selectedDate)}</span>
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                )}
+        {/* Global Search Scope Toggle Chips */}
+        {searchInput.trim().length > 0 && (
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSearchScope("all")}
+              className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                searchScope === "all"
+                  ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                  : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300"
+              }`}
+            >
+              Semua Bulan
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchScope("month")}
+              className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                searchScope === "month"
+                  ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                  : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300"
+              }`}
+            >
+              Bulan Ini
+            </button>
+          </div>
+        )}
 
-                {(
-                  [
-                    { id: "all", label: "Semua" },
-                    { id: "expense", label: "Keluar" },
-                    { id: "income", label: "Masuk" },
-                    { id: "transfer", label: "Pindah Saldo" },
-                    { id: "adjustment", label: "Penyesuaian" },
-                  ] as const
-                ).map((chip) => {
-                  const active = selectedType === chip.id;
-                  return (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={() => setSelectedType(chip.id)}
-                      className={`min-h-[32px] shrink-0 touch-manipulation rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                        active
-                          ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                          : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted hover:text-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted dark:hover:text-[#FAFAFA]"
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  );
-                })}
+        {/* Type Filter Chips */}
+        <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {(
+            [
+              { id: "all", label: "Semua" },
+              { id: "expense", label: "Keluar" },
+              { id: "income", label: "Masuk" },
+              { id: "transfer", label: "Pindah Saldo" },
+              { id: "adjustment", label: "Penyesuaian" },
+            ] as const
+          ).map((chip) => {
+            const active = selectedType === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setSelectedType(chip.id)}
+                className={`shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                    : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
 
-                {wallets.length > 0 && (
-                  <span
-                    className="mx-0.5 h-4 w-px shrink-0 bg-monetra-lightBorder dark:bg-monetra-darkBorder"
-                    aria-hidden="true"
-                  />
-                )}
+          {wallets.length > 0 && (
+            <span
+              className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-slate-700"
+              aria-hidden="true"
+            />
+          )}
 
-                {wallets.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedWalletId("")}
-                    className={`min-h-[32px] shrink-0 touch-manipulation rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                      selectedWalletId === ""
-                        ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                        : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
-                    }`}
-                  >
-                    Semua Dompet
-                  </button>
-                )}
+          {wallets.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedWalletId("")}
+              className={`shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                selectedWalletId === ""
+                  ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
+                  : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              Semua Dompet
+            </button>
+          )}
 
-                {wallets.map((w) => {
-                  const active = selectedWalletId === w.id;
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedWalletId((prev) => (prev === w.id ? "" : w.id))
-                      }
-                      className={`min-h-[32px] shrink-0 touch-manipulation rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                        active
-                          ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                          : "border border-monetra-lightBorder bg-monetra-lightCard text-[#52525B] hover:bg-monetra-lightMuted dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
-                      }`}
-                    >
-                      {w.name}
-                    </button>
-                  );
-                })}
-              </div>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-monetra-lightBg to-transparent dark:from-monetra-darkBg"
-              />
-            </div>
+          {wallets.map((w) => {
+            const active = selectedWalletId === w.id;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() =>
+                  setSelectedWalletId((prev) => (prev === w.id ? "" : w.id))
+                }
+                className={`shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
+                    : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                {w.name}
+              </button>
+            );
+          })}
+        </div>
           </>
         )}
       </div>
@@ -768,7 +630,6 @@ export function HistoryTab({
           token={token}
           wallets={wallets}
           onUnauthorized={onUnauthorized}
-          createSignal={debtCreateSignal}
           initialPayDebtId={initialPayDebtId}
           onConsumedInitialPayDebtId={onConsumedPayIntent}
           onRemindersChanged={onRemindersChanged}
@@ -778,325 +639,320 @@ export function HistoryTab({
           token={token}
           wallets={wallets}
           onUnauthorized={onUnauthorized}
-          createSignal={billCreateSignal}
-          onSummaryCountsChange={setBillCounts}
         />
       ) : (
         <>
-          {/* Scrollable Flat Statement Body (extra clearance for FAB & Mobile Dock) */}
-          <div className="flex-1 overflow-y-auto px-4 pb-36 pt-2.5 lg:pb-24">
-            {/* Flat 1-Row Summary Strip + Thin Ratio Bar */}
-            {!(errorMsg && transactions.length === 0 && summary.count === 0) && (
-              <div className="mb-3 border-b border-monetra-lightBorder pb-3 dark:border-monetra-darkBorder">
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-                  <div className="flex items-center gap-1.5 text-[#52525B] dark:text-[#A1A1AA]">
-                    <span className="font-semibold">
-                      {isGlobalSearchActive
-                        ? "Semua bulan"
-                        : selectedDate
-                          ? formatDateChipLabel(selectedDate)
-                          : formatMonthLabel(month)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-bold tabular-nums text-[#0F0F12] dark:text-[#FAFAFA]">
-                      {summary.count} catatan
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-3.5 tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
-                        Masuk
-                      </span>
-                      <span
-                        data-testid="history-summary-income"
-                        className="font-extrabold text-[#047857] dark:text-[#34D399]"
-                      >
-                        {maskAmount(`+${formatRupiah(summary.totalIncome)}`)}
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
-                        Keluar
-                      </span>
-                      <span
-                        data-testid="history-summary-expense"
-                        className="font-extrabold text-[#BE123C] dark:text-[#FB7185]"
-                      >
-                        {maskAmount(`-${formatRupiah(summary.totalExpense)}`)}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-
-                {totalFlow > 0 && (
-                  <div
-                    aria-hidden="true"
-                    className="mt-2 flex h-1 w-full overflow-hidden rounded-full bg-monetra-lightMuted dark:bg-monetra-darkMuted"
-                  >
-                    <div
-                      className="h-full bg-emerald-500 transition-all duration-300"
-                      style={{ width: `${incomeRatioPct}%` }}
-                    />
-                    <div
-                      className="h-full bg-rose-500 transition-all duration-300"
-                      style={{ width: `${100 - incomeRatioPct}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Error State */}
-            {errorMsg && (
-              <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{errorMsg}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void loadPage(0, false)}
-                  className="shrink-0 font-bold underline"
-                >
-                  Coba Lagi
-                </button>
-              </div>
-            )}
-
-            {/* Loading State */}
-            {isLoading ? (
-              <div className="space-y-2.5">
-                {[1, 2, 3, 4].map((idx) => (
-                  <div
-                    key={idx}
-                    className="h-14 animate-pulse rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
-                  />
-                ))}
-              </div>
-            ) : transactions.length === 0 && !errorMsg ? (
-              <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-monetra-lightMuted text-[#52525B] dark:bg-monetra-darkMuted dark:text-[#A1A1AA]">
-                  <ReceiptText className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <h2 className="mt-3 text-sm font-extrabold text-[#0F0F12] dark:text-[#FAFAFA]">
-                  Belum ada catatan
-                </h2>
-                <p className="mt-1 max-w-xs text-xs text-[#63636E] dark:text-[#8A8A94]">
-                  {debouncedQuery || selectedWalletId || selectedType !== "all"
-                    ? "Tidak ada catatan yang cocok dengan filter aktif."
-                    : `Belum ada catatan di ${formatMonthLabel(month)}. Tekan tombol + di kanan bawah atau catat lewat Chat.`}
-                </p>
-                {!debouncedQuery && !selectedWalletId && selectedType === "all" && (
-                  <button
-                    type="button"
-                    onClick={() => onGoToChatWithPrompt("Kopi 20rb")}
-                    className="mt-4 inline-flex min-h-[40px] touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard px-4 py-2 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
-                  >
-                    Catat di Chat
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Desktop Multi-Column Bank Statement Table Header */}
-                <div
-                  aria-hidden="true"
-                  className="hidden border-b border-monetra-lightBorder pb-2 lg:grid lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,0.85fr)_92px_minmax(120px,auto)_32px] lg:items-center lg:gap-4 lg:px-2 lg:text-[11px] lg:font-bold lg:uppercase lg:tracking-wider lg:text-[#63636E] dark:border-monetra-darkBorder dark:lg:text-[#8A8A94]"
-                >
-                  <span>Deskripsi</span>
-                  <span>Kategori</span>
-                  <span>Dompet</span>
-                  <span>Waktu</span>
-                  <span className="text-right">Nominal</span>
-                  <span />
-                </div>
-
-                {groupedTransactions.map((group) => (
-                  <section key={group.dateKey}>
-                    <h2 className="sticky top-0 z-10 border-b border-monetra-lightBorder bg-monetra-lightBg/95 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#63636E] backdrop-blur-sm dark:border-monetra-darkBorder dark:bg-monetra-darkBg/95 dark:text-[#8A8A94]">
-                      {group.header}
-                    </h2>
-                    <div className="divide-y divide-monetra-lightBorder dark:divide-monetra-darkBorder">
-                      {group.items.map((tx) => {
-                        const isIncome = tx.type === "income";
-                        const isExpense = tx.type === "expense";
-                        const isAdjustment = tx.type === "adjustment";
-                        const adjSign = isAdjustment
-                          ? resolveAdjustmentSign(tx)
-                          : null;
-                        const amountText = maskAmount(
-                          `${
-                            isIncome || tx.type === "pelunasan"
-                              ? "+"
-                              : isExpense || tx.type === "talangan"
-                                ? "-"
-                                : isAdjustment
-                                  ? adjSign === "positive"
-                                    ? "+"
-                                    : "-"
-                                  : ""
-                          }${formatRupiah(tx.amount)}`,
-                        );
-                        const amountColorClass =
-                          isIncome || tx.type === "pelunasan"
-                            ? "text-[#047857] dark:text-[#34D399]"
-                            : isExpense || tx.type === "talangan"
-                              ? "text-[#BE123C] dark:text-[#FB7185]"
-                              : isAdjustment
-                                ? adjSign === "positive"
-                                  ? "text-[#047857] dark:text-[#34D399]"
-                                  : "text-amber-800 dark:text-amber-300"
-                                : "text-[#0F0F12] dark:text-[#FAFAFA]";
-
-                        return (
-                          <button
-                            key={tx.id}
-                            type="button"
-                            onClick={() => setEditingTx(tx)}
-                            className="group flex min-h-[58px] w-full touch-manipulation items-center gap-3 px-1 py-2.5 text-left transition-colors hover:bg-monetra-lightMuted/70 active:bg-monetra-lightMuted lg:grid lg:min-h-[52px] lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,0.85fr)_92px_minmax(120px,auto)_32px] lg:items-center lg:gap-4 lg:rounded-xl lg:px-2 dark:hover:bg-monetra-darkMuted/70 dark:active:bg-monetra-darkMuted"
-                          >
-                            {/* Col 1: Vector Icon + Strict 2-Row Mobile Layout / Desktop Description */}
-                            <div className="flex min-w-0 flex-1 items-center gap-3">
-                              <div
-                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                                  isIncome || tx.type === "pelunasan"
-                                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"
-                                    : isAdjustment
-                                      ? adjSign === "positive"
-                                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"
-                                        : "bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                                      : "bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]"
-                                }`}
-                              >
-                                {renderTransactionIcon(tx)}
-                              </div>
-
-                              <div className="min-w-0 flex-1">
-                                {/* Row 1: Description */}
-                                <div className="truncate text-sm font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
-                                  {tx.description}
-                                </div>
-
-                                {/* Row 2 (Mobile-only): Wallet · Category, strict 1 line */}
-                                <div className="mt-0.5 truncate text-[11px] font-medium text-[#63636E] lg:hidden dark:text-[#8A8A94]">
-                                  <span className="font-semibold text-[#52525B] dark:text-[#A1A1AA]">
-                                    {tx.walletName}
-                                  </span>
-                                  {" · "}
-                                  {isAdjustment ? "Penyesuaian" : tx.categoryName}
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Col 2 (Desktop): Category */}
-                            <div className="hidden min-w-0 lg:block">
-                              {isAdjustment ? (
-                                <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-                                  Penyesuaian
-                                </span>
-                              ) : (
-                                <span className="block truncate text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
-                                  {tx.categoryName}
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Col 3 (Desktop): Wallet */}
-                            <div className="hidden min-w-0 lg:block">
-                              <span className="inline-flex max-w-full truncate rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-2.5 py-0.5 text-[11px] font-semibold text-[#0F0F12] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
-                                {tx.walletName}
-                              </span>
-                            </div>
-
-                            {/* Col 4 (Desktop): Time WIB */}
-                            <div className="hidden text-xs font-medium tabular-nums text-[#63636E] lg:block dark:text-[#8A8A94]">
-                              {isGlobalSearchActive
-                                ? `${formatDateChipLabel(group.dateKey)} ${tx.timeStr}`
-                                : `${tx.timeStr} WIB`}
-                            </div>
-
-                            {/* Col 5: Amount (Row 1 right) + Mobile Time (Row 2 right) */}
-                            <div className="shrink-0 text-right">
-                              <div
-                                data-testid={`history-tx-amount-${tx.id}`}
-                                className={`text-sm font-extrabold tabular-nums ${amountColorClass}`}
-                              >
-                                {amountText}
-                              </div>
-                              <div className="mt-0.5 text-[11px] font-medium tabular-nums text-[#63636E] lg:hidden dark:text-[#8A8A94]">
-                                {isGlobalSearchActive
-                                  ? `${formatDateChipLabel(group.dateKey)} ${tx.timeStr}`
-                                  : tx.timeStr}
-                              </div>
-                            </div>
-
-                            {/* Col 6 (Desktop): Subtle hover edit indicator */}
-                            <div className="hidden justify-end lg:flex">
-                              <span className="flex h-7 w-7 items-center justify-center rounded-full text-[#63636E] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-[#8A8A94]">
-                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-
-                {hasMore && (
-                  <button
-                    type="button"
-                    disabled={isLoadingMore}
-                    onClick={() => void loadPage(transactions.length, true)}
-                    className="flex min-h-[46px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-3 text-xs font-bold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:scale-[0.98] disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted"
-                  >
-                    {isLoadingMore && (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    )}
-                    <span>
-                      {isLoadingMore ? "Memuat..." : "Muat Lebih Banyak"}
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto px-4 pb-24 pt-4">
+        {/* Active Summary Card (hidden on initial load error to avoid false Rp0) */}
+        {!(errorMsg && transactions.length === 0 && summary.count === 0) && (
+        <div className="mb-4 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {isGlobalSearchActive
+                ? `Hasil Pencarian Semua Bulan`
+                : selectedDate
+                  ? `Ringkasan ${selectedDate}`
+                  : `Ringkasan ${formatMonthLabel(month)}`}
+            </span>
+            <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+              {summary.count} catatan
+            </span>
           </div>
 
-          {/* Edit & Delete Bottom Sheet */}
-          {editingTx && (
-            <TransactionEditSheet
-              tx={editingTx}
-              wallets={wallets}
-              categories={categories}
-              token={token}
-              onUnauthorized={onUnauthorized}
-              onClose={() => setEditingTx(null)}
-              onSaved={() => {
-                setEditingTx(null);
-                notifyDataChanged();
-              }}
-              onRefreshStale={notifyDataChanged}
-            />
-          )}
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="rounded-2xl bg-emerald-50/70 px-3 py-2.5 dark:bg-emerald-950/30">
+              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                Uang Masuk
+              </div>
+              <div
+                data-testid="history-summary-income"
+                className="mt-0.5 text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300"
+              >
+                {maskAmount(`+${formatRupiah(summary.totalIncome)}`)}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-rose-50/70 px-3 py-2.5 dark:bg-rose-950/30">
+              <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                Uang Keluar
+              </div>
+              <div
+                data-testid="history-summary-expense"
+                className="mt-0.5 text-sm font-bold tabular-nums text-rose-700 dark:text-rose-300"
+              >
+                {maskAmount(`-${formatRupiah(summary.totalExpense)}`)}
+              </div>
+            </div>
+          </div>
+        </div>
+        )}
 
-          <PeriodPickerSheet
-            isOpen={isPickerOpen}
-            mode="calendar"
-            selectedMonth={month}
-            selectedDate={selectedDate}
-            activeDaysInMonth={activeDaysInMonth}
-            onLoadActiveDays={handleLoadActiveDays}
-            onSelectMonth={(nextMonth) => {
-              setSelectedDate(null);
-              setMonth(nextMonth);
-            }}
-            onSelectDate={(nextDate) => {
-              setSelectedDate(nextDate);
-              setMonth(nextDate.slice(0, 7));
-            }}
-            onClose={() => setIsPickerOpen(false)}
-          />
+        {/* Error State */}
+        {errorMsg && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{errorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadPage(0, false)}
+              className="shrink-0 font-bold underline"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        )}
+
+        {/* Loading State */}
+        {isLoading ? (
+          <div className="space-y-3">
+            {[1, 2, 3, 4].map((idx) => (
+              <div
+                key={idx}
+                className="h-16 animate-pulse rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+              />
+            ))}
+          </div>
+        ) : transactions.length === 0 && !errorMsg ? (
+          <div className="rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-6 text-center shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              <ReceiptText className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h2 className="mt-3 text-sm font-bold text-slate-800 dark:text-slate-100">
+              Belum ada catatan
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {debouncedQuery || selectedWalletId || selectedType !== "all"
+                ? "Tidak ada catatan yang cocok dengan filter aktif."
+                : `Belum ada catatan di ${formatMonthLabel(month)}.`}
+            </p>
+            {!debouncedQuery && !selectedWalletId && selectedType === "all" && (
+              <button
+                type="button"
+                onClick={() => onGoToChatWithPrompt("Kopi 20rb")}
+                className="mt-4 inline-flex touch-manipulation items-center justify-center rounded-2xl bg-monetra-emerald px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-500/25 transition-transform active:scale-95 dark:bg-monetra-emeraldDark"
+              >
+                Catat di Chat
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {groupedTransactions.map((group) => (
+              <section key={group.dateKey}>
+                <h2 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {group.header}
+                </h2>
+                <div className="overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+                  {group.items.map((tx, idx) => {
+                    const isIncome = tx.type === "income";
+                    const isExpense = tx.type === "expense";
+                    const isTransfer = tx.type === "transfer";
+                    const isAdjustment = tx.type === "adjustment";
+                    const adjSign = isAdjustment
+                      ? resolveAdjustmentSign(tx)
+                      : null;
+
+                    return (
+                      <button
+                        key={tx.id}
+                        type="button"
+                        onClick={() => setEditingTx(tx)}
+                        className={`flex w-full touch-manipulation items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 dark:hover:bg-slate-800/50 dark:active:bg-slate-800 ${
+                          idx > 0
+                            ? "border-t border-monetra-lightBorder dark:border-monetra-darkBorder"
+                            : ""
+                        }`}
+                      >
+                        {/* Icon */}
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-base ${
+                            isIncome
+                              ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400"
+                              : isExpense
+                                ? "bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
+                                : isAdjustment
+                                  ? adjSign === "positive"
+                                    ? "bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400"
+                                    : "bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400"
+                                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {tx.categoryIcon && !isAdjustment ? (
+                            <span aria-hidden="true">{tx.categoryIcon}</span>
+                          ) : isIncome ? (
+                            <ArrowDownLeft
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                          ) : isExpense ? (
+                            <ArrowUpRight
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                          ) : isTransfer ? (
+                            <ArrowLeftRight
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <SlidersHorizontal
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+
+                        {/* Details */}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {tx.description}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {tx.walletName}
+                            </span>
+                            {isAdjustment ? (
+                              <span className="rounded-md bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                                Penyesuaian
+                              </span>
+                            ) : (
+                              <span>{tx.categoryName}</span>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">
+                              {isGlobalSearchActive
+                                ? `${formatDateChipLabel(group.dateKey)} · ${tx.timeStr} WIB`
+                                : `${tx.timeStr} WIB`}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Amount */}
+                        <div
+                          data-testid={`history-tx-amount-${tx.id}`}
+                          className={`shrink-0 text-right text-sm font-bold tabular-nums ${
+                            isIncome || tx.type === "pelunasan"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : isExpense || tx.type === "talangan"
+                                ? "text-rose-600 dark:text-rose-400"
+                                : isAdjustment
+                                  ? adjSign === "positive"
+                                    ? "text-emerald-600 dark:text-emerald-400"
+                                    : "text-amber-600 dark:text-amber-400"
+                                  : "text-slate-700 dark:text-slate-200"
+                          }`}
+                        >
+                          {maskAmount(
+                            `${
+                              isIncome || tx.type === "pelunasan"
+                                ? "+"
+                                : isExpense || tx.type === "talangan"
+                                  ? "-"
+                                  : isAdjustment
+                                    ? adjSign === "positive"
+                                      ? "+"
+                                      : "-"
+                                    : ""
+                            }${formatRupiah(tx.amount)}`,
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+
+            {hasMore && (
+              <button
+                type="button"
+                disabled={isLoadingMore}
+                onClick={() => void loadPage(transactions.length, true)}
+                className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-3 text-xs font-bold text-slate-700 shadow-sm transition-transform active:scale-[0.98] disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200"
+              >
+                {isLoadingMore && (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                )}
+                <span>
+                  {isLoadingMore ? "Memuat..." : "Muat Lebih Banyak"}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Edit & Delete Bottom Sheet */}
+      {editingTx && (
+        <TransactionEditSheet
+          tx={editingTx}
+          wallets={wallets}
+          categories={categories}
+          token={token}
+          onUnauthorized={onUnauthorized}
+          onClose={() => setEditingTx(null)}
+          onSaved={() => {
+            setEditingTx(null);
+            notifyDataChanged();
+          }}
+          onRefreshStale={notifyDataChanged}
+        />
+      )}
+
+      <PeriodPickerSheet
+        isOpen={isPickerOpen}
+        mode="calendar"
+        selectedMonth={month}
+        selectedDate={selectedDate}
+        activeDaysInMonth={activeDaysInMonth}
+        onLoadActiveDays={handleLoadActiveDays}
+        onSelectMonth={(nextMonth) => {
+          setSelectedDate(null);
+          setMonth(nextMonth);
+        }}
+        onSelectDate={(nextDate) => {
+          setSelectedDate(nextDate);
+          setMonth(nextDate.slice(0, 7));
+        }}
+        onClose={() => setIsPickerOpen(false)}
+      />
+
+      <QuickAddSheet
+        isOpen={isQuickAddOpen}
+        onClose={() => setIsQuickAddOpen(false)}
+        token={token}
+        onUnauthorized={onUnauthorized}
+        initialWallets={wallets}
+        initialCategories={categories}
+        onSaved={(msg) => {
+          setIsQuickAddOpen(false);
+          setToastMsg(msg);
+          notifyDataChanged();
+        }}
+      />
+
+      {toastMsg && (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-16 left-1/2 z-30 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-xs font-bold text-white shadow-lg dark:bg-emerald-600"
+        >
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Quick Add FAB */}
+      <button
+        type="button"
+        data-testid="quick-add-fab"
+        onClick={() => setIsQuickAddOpen(true)}
+        aria-label="Catat transaksi cepat"
+        className="absolute bottom-4 right-4 z-20 inline-flex touch-manipulation items-center gap-1.5 rounded-full bg-monetra-emerald px-4 py-3 text-xs font-bold text-white shadow-lg shadow-emerald-600/30 transition-transform active:scale-95 dark:bg-monetra-emeraldDark"
+      >
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        <span>Catat</span>
+      </button>
         </>
       )}
     </div>
@@ -1140,16 +996,6 @@ function TransactionEditSheet({
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isSubmitting, onClose]);
 
   const canonicalCategoryOptions = useMemo(() => {
     const names =
@@ -1276,7 +1122,7 @@ function TransactionEditSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[1px] sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-label="Ubah catatan"
@@ -1284,10 +1130,9 @@ function TransactionEditSheet({
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
-      <div className="safe-pb animate-slide-up-fade max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+      <div className="safe-pb max-h-[90dvh] w-full max-w-[480px] overflow-y-auto rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
             Ubah Catatan
           </h2>
           <button
@@ -1295,14 +1140,14 @@ function TransactionEditSheet({
             disabled={isSubmitting}
             onClick={onClose}
             aria-label="Tutup"
-            className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted text-slate-600 transition-colors hover:bg-slate-200/70 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300 dark:hover:bg-slate-800"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {isProtectedType && (
-          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
             {isDebtLinkedType
               ? `Catatan ${tx.type === "talangan" ? "talangan" : "pelunasan"} hanya bisa diubah keterangan, kategori, dan tanggalnya. Untuk ubah nominal atau membatalkan, kelola melalui tab Hutang & Piutang.`
               : `Catatan ${tx.type === "transfer" ? "pindah saldo" : "penyesuaian saldo"} hanya bisa diubah keterangan, kategori, dan tanggalnya. Untuk ubah nominal, hapus lalu catat ulang.`}
@@ -1310,7 +1155,7 @@ function TransactionEditSheet({
         )}
 
         {formError && (
-          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {formError}
           </div>
         )}
@@ -1318,7 +1163,7 @@ function TransactionEditSheet({
         <form onSubmit={handleSave} className="mt-4 space-y-3.5">
           {/* Type */}
           {!isProtectedType && (
-            <div className="grid grid-cols-2 gap-1 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+            <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
               {(
                 [
                   { id: "expense", label: "Uang Keluar" },
@@ -1330,10 +1175,10 @@ function TransactionEditSheet({
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => setType(opt.id)}
-                  className={`min-h-[38px] rounded-full py-2 text-xs font-bold transition-colors ${
+                  className={`rounded-xl py-2 text-xs font-bold transition-colors ${
                     type === opt.id
-                      ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                      : "text-[#52525B] dark:text-[#A1A1AA]"
+                      ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                      : "text-slate-500 dark:text-slate-400"
                   }`}
                 >
                   {opt.label}
@@ -1355,7 +1200,7 @@ function TransactionEditSheet({
               disabled={isProtectedType || isSubmitting}
               value={amountStr}
               onChange={(e) => setAmountStr(e.target.value)}
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
           </div>
 
@@ -1370,7 +1215,7 @@ function TransactionEditSheet({
               disabled={isSubmitting}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-sm text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+              className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
             />
           </div>
 
@@ -1384,7 +1229,7 @@ function TransactionEditSheet({
                 disabled={isProtectedType || isSubmitting}
                 value={walletId}
                 onChange={(e) => setWalletId(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               >
                 {wallets.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -1402,7 +1247,7 @@ function TransactionEditSheet({
                 disabled={isSubmitting}
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               >
                 <option value="">Otomatis (Monetra pilih)</option>
                 {canonicalCategoryOptions.map((opt) => (
@@ -1425,7 +1270,7 @@ function TransactionEditSheet({
                 disabled={isSubmitting}
                 value={dateStr}
                 onChange={(e) => setDateStr(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm tabular-nums text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
             <div>
@@ -1437,7 +1282,7 @@ function TransactionEditSheet({
                 disabled={isSubmitting}
                 value={timeStr}
                 onChange={(e) => setTimeStr(e.target.value)}
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-2.5 text-sm tabular-nums text-slate-900 transition-colors focus:border-[#0F0F12] focus:bg-white focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA] dark:focus:bg-monetra-darkCard"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3 py-2.5 text-sm tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
           </div>
@@ -1447,7 +1292,7 @@ function TransactionEditSheet({
             <div className="space-y-2.5 pt-1">
               <p
                 data-testid="debt-linked-delete-hint"
-                className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-[11px] font-medium text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-slate-300"
+                className="rounded-xl bg-slate-100 px-3 py-2 text-[11px] font-medium text-slate-600 dark:bg-slate-800/80 dark:text-slate-300"
               >
                 Kelola/batalkan melalui tab Hutang &amp; Piutang agar saldo dan
                 catatan piutang tetap sinkron.
@@ -1455,7 +1300,7 @@ function TransactionEditSheet({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-60 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition-transform active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
               >
                 {isSubmitting && (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1464,7 +1309,7 @@ function TransactionEditSheet({
               </button>
             </div>
           ) : confirmingDelete ? (
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3.5 dark:border-rose-900/60 dark:bg-rose-950/40">
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 dark:border-rose-900/60 dark:bg-rose-950/40">
               <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">
                 Yakin hapus catatan ini? Saldo dompet otomatis dikembalikan ke
                 semula.
@@ -1474,7 +1319,7 @@ function TransactionEditSheet({
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => setConfirmingDelete(false)}
-                  className="min-h-[40px] flex-1 rounded-xl border border-monetra-lightBorder bg-white py-2 text-xs font-bold text-slate-700 disabled:opacity-60 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-200"
+                  className="flex-1 rounded-xl border border-slate-200 bg-white py-2 text-xs font-bold text-slate-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   Batal
                 </button>
@@ -1482,7 +1327,7 @@ function TransactionEditSheet({
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => void handleDelete()}
-                  className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2 text-xs font-bold text-white disabled:opacity-60"
                 >
                   {isSubmitting && (
                     <Loader2
@@ -1500,7 +1345,7 @@ function TransactionEditSheet({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => setConfirmingDelete(true)}
-                className="flex min-h-[48px] touch-manipulation items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 <span>Hapus Catatan</span>
@@ -1508,7 +1353,7 @@ function TransactionEditSheet({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex min-h-[48px] flex-1 touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-60 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition-transform active:scale-[0.98] disabled:opacity-60 dark:bg-monetra-emeraldDark"
               >
                 {isSubmitting && (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

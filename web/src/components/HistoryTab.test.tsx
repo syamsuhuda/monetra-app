@@ -135,7 +135,6 @@ describe("HistoryTab adjustment sign & filter", () => {
       </FinancialDataProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Cari catatan" }));
     const searchInput = await screen.findByPlaceholderText("Cari catatan...");
     fireEvent.change(searchInput, { target: { value: "servis motor" } });
 
@@ -305,72 +304,5 @@ describe("HistoryTab adjustment sign & filter", () => {
     expect(screen.getByTestId("history-tx-amount-tx-adj-pos")).toHaveTextContent(
       "Rp ••••••",
     );
-  });
-
-  it("removes inline + Catat from header and registers contextual FAB handlers for Tagihan and Pinjaman", async () => {
-    vi.spyOn(api, "fetchTransactions").mockResolvedValue(MOCK_RESPONSE);
-    vi.spyOn(api, "fetchRecurringBills").mockResolvedValue({
-      bills: [],
-      summary: {
-        activeCount: 0,
-        pausedCount: 0,
-        dueThisMonthCount: 0,
-        dueThisMonthTotal: 0,
-        overdueCount: 0,
-        dueTodayCount: 0,
-        urgentCount: 0,
-        todayWib: "2026-11-24",
-        currentMonthWib: "2026-11",
-      },
-    });
-    vi.spyOn(api, "fetchCategories").mockResolvedValue([]);
-    vi.spyOn(api, "fetchDebts").mockResolvedValue({
-      debts: [],
-      summary: {
-        totalPayableRemaining: 0,
-        totalReceivableRemaining: 0,
-        activePayableCount: 0,
-        activeReceivableCount: 0,
-      },
-    });
-
-    const fabHandlerRef: { current: (() => void) | null } = { current: null };
-    const onSubTabChange = vi.fn();
-
-    render(
-      <FinancialDataProvider>
-        <HistoryTab
-          token="test-token"
-          onUnauthorized={vi.fn()}
-          onGoToChatWithPrompt={vi.fn()}
-          onSubTabChange={onSubTabChange}
-          onRegisterFabHandler={(fn) => {
-            fabHandlerRef.current = fn;
-          }}
-        />
-      </FinancialDataProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("+Rp450.000")).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId("history-quick-add-btn")).not.toBeInTheDocument();
-    expect(fabHandlerRef.current).toBeNull();
-
-    // Switch to Tagihan -> FAB opens Tambah Tagihan Rutin dialog
-    fireEvent.click(screen.getByRole("tab", { name: /Tagihan/i }));
-    await screen.findByText("Belum ada tagihan rutin");
-    expect(onSubTabChange).toHaveBeenLastCalledWith("bills");
-    expect(fabHandlerRef.current).not.toBeNull();
-    fabHandlerRef.current?.();
-    expect(await screen.findByRole("dialog", { name: "Tambah Tagihan Rutin" })).toBeInTheDocument();
-
-    // Switch to Pinjaman -> FAB opens Catat Pinjaman dialog
-    fireEvent.click(screen.getByRole("tab", { name: /Pinjaman/i }));
-    await screen.findByText("Belum ada catatan pinjaman");
-    expect(onSubTabChange).toHaveBeenLastCalledWith("debts");
-    expect(fabHandlerRef.current).not.toBeNull();
-    fabHandlerRef.current?.();
-    expect(await screen.findByText("Catat Pinjaman")).toBeInTheDocument();
   });
 });

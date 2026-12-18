@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Check, Loader2, ShieldCheck, SlidersHorizontal, Wallet } from "lucide-react";
 import {
   ApiError,
   toFriendlyErrorMessage,
@@ -98,29 +98,31 @@ export function EmergencyFundCard({
       <section
         data-testid="emergency-fund-card"
         aria-label="Dana Darurat dan Ketahanan"
-        className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-4 py-3 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-monetra-lightMuted text-[#52525B] dark:bg-monetra-darkMuted dark:text-[#A1A1AA]">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-xs font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
-              Dana Darurat belum diatur
-            </h2>
-            <p className="truncate text-[11px] font-medium text-[#63636E] dark:text-[#8A8A94]">
-              Tandai dompet tabungan untuk hitung ketahanan bulanan.
-            </p>
-          </div>
+        <div className="flex items-center gap-1.5">
+          <ShieldCheck
+            className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+            aria-hidden="true"
+          />
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Dana Darurat &amp; Ketahanan
+          </h2>
         </div>
+
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          Belum ada dompet yang ditandai sebagai Dana Darurat. Tandai rekening
+          tabungan khusus agar saldo harianmu tetap rapi dan ketahanan bulanan
+          otomatis terhitung.
+        </p>
 
         <button
           type="button"
           onClick={onOpenWalletManager}
-          aria-label="Atur Dana Darurat di Kelola Dompet"
-          className="inline-flex min-h-[38px] shrink-0 touch-manipulation items-center rounded-full bg-[#0F0F12] px-4 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+          className="mt-3 inline-flex touch-manipulation items-center gap-1.5 rounded-xl bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300"
         >
-          Atur
+          <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Atur di Kelola Dompet</span>
         </button>
       </section>
     );
@@ -133,165 +135,161 @@ export function EmergencyFundCard({
     <section
       data-testid="emergency-fund-card"
       aria-label="Dana Darurat dan Ketahanan"
-      className="flex h-full min-w-0 flex-col justify-between rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
     >
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <ShieldCheck
-              className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
-              aria-hidden="true"
-            />
-            <h2 className="truncate text-xs font-bold text-[#52525B] dark:text-[#A1A1AA]">
-              Dana Darurat &amp; Ketahanan
-            </h2>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTargetInput(String(emergencyFund.targetMonths));
-              setSaveError(null);
-              setIsEditingTarget((v) => !v);
-            }}
-            className="inline-flex min-h-[34px] shrink-0 touch-manipulation items-center gap-1.5 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted px-3 py-1 text-[11px] font-bold text-[#0F0F12] transition-colors hover:bg-black/[0.06] active:scale-95 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:hover:bg-white/[0.1]"
-          >
-            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-            <span>Target {emergencyFund.targetMonths} bln</span>
-          </button>
-        </div>
-
-        {/* Main Runway Headline */}
-        <div className="mt-3.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-          <div
-            data-testid="emergency-fund-runway-value"
-            className="text-2xl font-extrabold tracking-tight tabular-nums text-[#0F0F12] dark:text-[#FAFAFA]"
-          >
-            {emergencyFund.runwayMonths !== null
-              ? isBalanceHidden
-                ? "••• bulan"
-                : `${formatRunwayId(emergencyFund.runwayMonths)} bulan`
-              : "Belum terhitung"}
-          </div>
-          <span className="shrink-0 text-xs font-bold tabular-nums text-[#52525B] dark:text-[#A1A1AA]">
-            {emergencyFund.runwayMonths !== null
-              ? isBalanceHidden
-                ? "••% dari target"
-                : `${emergencyFund.progressPercent}% dari target`
-              : "Butuh data pengeluaran"}
-          </span>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-monetra-lightMuted dark:bg-monetra-darkMuted">
-          <div
-            data-testid="emergency-fund-progress-bar"
-            className={`h-full rounded-full transition-all duration-300 ${
-              isTargetReached
-                ? "bg-emerald-500"
-                : emergencyFund.progressPercent >= 50
-                  ? "bg-[#0F0F12] dark:bg-[#FAFAFA]"
-                  : "bg-amber-500"
-            }`}
-            style={{
-              width: `${Math.min(100, Math.max(0, emergencyFund.progressPercent))}%`,
-            }}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ShieldCheck
+            className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+            aria-hidden="true"
           />
+          <h2 className="truncate text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Dana Darurat &amp; Ketahanan
+          </h2>
         </div>
 
-        {/* Inline Target Editor */}
-        {isEditingTarget && (
-          <div className="mt-3.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted p-3.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
-            <div className="text-xs font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
-              Ubah Target Ketahanan (Bulan)
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-              {TARGET_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => {
-                    setTargetInput(String(preset));
-                    void handleSaveTarget(preset);
-                  }}
-                  className={`min-h-[36px] touch-manipulation rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
-                    emergencyFund.targetMonths === preset
-                      ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                      : "border border-monetra-lightBorder bg-monetra-lightCard text-[#0F0F12] hover:bg-black/[0.04] dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
-                  }`}
-                >
-                  {preset} bulan
-                </button>
-              ))}
-              <div className="ml-auto flex items-center gap-1.5">
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={targetInput}
-                  onChange={(e) => setTargetInput(e.target.value)}
-                  aria-label="Target bulan custom"
-                  className="h-9 w-16 rounded-xl border border-monetra-lightBorder bg-monetra-lightCard px-2.5 py-1 text-xs font-bold tabular-nums text-[#0F0F12] focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
-                />
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={handleSubmitCustomTarget}
-                  className="inline-flex min-h-[36px] touch-manipulation items-center gap-1 rounded-xl bg-[#0F0F12] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
-                >
-                  {isSaving ? (
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Check className="h-3 w-3" aria-hidden="true" />
-                  )}
-                  <span>Simpan</span>
-                </button>
-              </div>
-            </div>
-            {saveError && (
-              <p className="mt-2 text-xs font-medium text-rose-700 dark:text-rose-400">
-                {saveError}
-              </p>
-            )}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setTargetInput(String(emergencyFund.targetMonths));
+            setSaveError(null);
+            setIsEditingTarget((v) => !v);
+          }}
+          className="inline-flex shrink-0 touch-manipulation items-center gap-1 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] px-2.5 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300"
+        >
+          <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+          <span>Target {emergencyFund.targetMonths} bln</span>
+        </button>
       </div>
 
-      {/* Hairline-divided breakdown */}
-      <div className="mt-4 space-y-2 border-t border-monetra-lightBorder pt-3.5 text-[11px] dark:border-monetra-darkBorder">
+      {/* Main Runway Headline */}
+      <div className="mt-2.5 flex items-baseline justify-between gap-2">
+        <div
+          data-testid="emergency-fund-runway-value"
+          className="text-2xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-slate-50"
+        >
+          {emergencyFund.runwayMonths !== null
+            ? isBalanceHidden
+              ? "••• bulan"
+              : `${formatRunwayId(emergencyFund.runwayMonths)} bulan`
+            : "Belum terhitung"}
+        </div>
+        <span className="shrink-0 text-xs font-bold tabular-nums text-sky-700 dark:text-sky-300">
+          {emergencyFund.runwayMonths !== null
+            ? isBalanceHidden
+              ? "••% dari target"
+              : `${emergencyFund.progressPercent}% dari target`
+            : "Butuh data pengeluaran"}
+        </span>
+      </div>
+
+      {/* Progress Bar */}
+      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+        <div
+          data-testid="emergency-fund-progress-bar"
+          className={`h-full rounded-full transition-all duration-300 ${
+            isTargetReached
+              ? "bg-emerald-500"
+              : emergencyFund.progressPercent >= 50
+                ? "bg-sky-500"
+                : "bg-amber-500"
+          }`}
+          style={{ width: `${Math.min(100, Math.max(0, emergencyFund.progressPercent))}%` }}
+        />
+      </div>
+
+      {/* Inline Target Editor */}
+      {isEditingTarget && (
+        <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-700 dark:bg-slate-800/60">
+          <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+            Ubah Target Ketahanan (Bulan)
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {TARGET_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={isSaving}
+                onClick={() => {
+                  setTargetInput(String(preset));
+                  void handleSaveTarget(preset);
+                }}
+                className={`rounded-xl px-2.5 py-1 text-xs font-bold transition-colors ${
+                  emergencyFund.targetMonths === preset
+                    ? "bg-sky-600 text-white"
+                    : "bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-200"
+                }`}
+              >
+                {preset} bulan
+              </button>
+            ))}
+            <div className="ml-auto flex items-center gap-1.5">
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={targetInput}
+                onChange={(e) => setTargetInput(e.target.value)}
+                aria-label="Target bulan custom"
+                className="w-16 rounded-xl border border-slate-300 bg-white px-2 py-1 text-xs font-bold tabular-nums text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleSubmitCustomTarget}
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60"
+              >
+                {isSaving ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                )}
+                <span>Simpan</span>
+              </button>
+            </div>
+          </div>
+          {saveError && (
+            <p className="mt-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+              {saveError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Breakdown Details */}
+      <div className="mt-3 space-y-2 rounded-2xl bg-[#F7F9FC] p-3 text-[11px] dark:bg-[#0B1120]">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate font-medium text-[#63636E] dark:text-[#8A8A94]">
+          <span className="text-slate-500 dark:text-slate-400">
             Total dana darurat ({emergencyFund.emergencyWalletNames.join(", ")})
           </span>
-          <span className="shrink-0 font-bold tabular-nums text-[#0F0F12] dark:text-[#FAFAFA]">
+          <span className="shrink-0 font-bold tabular-nums text-slate-800 dark:text-slate-100">
             {mask(formatRupiah(emergencyFund.emergencyFundBalance))}
           </span>
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
+          <span className="text-slate-500 dark:text-slate-400">
             {getBaselineLabel(emergencyFund)}
           </span>
-          <span className="shrink-0 font-bold tabular-nums text-[#0F0F12] dark:text-[#FAFAFA]">
+          <span className="shrink-0 font-bold tabular-nums text-slate-800 dark:text-slate-100">
             {emergencyFund.monthlyExpenseBaseline > 0
               ? mask(`${formatRupiah(emergencyFund.monthlyExpenseBaseline)}/bln`)
-              : "-"}
+              : "—"}
           </span>
         </div>
 
         {emergencyFund.runwayMonths !== null && (
-          <div className="flex items-center justify-between gap-2 border-t border-monetra-lightBorder pt-2.5 dark:border-monetra-darkBorder">
+          <div className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2 dark:border-slate-800">
             {isTargetReached ? (
               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                Target {emergencyFund.targetMonths} bulan sudah tercapai.
+                Target {emergencyFund.targetMonths} bulan sudah tercapai!
               </span>
             ) : (
               <>
-                <span className="font-medium text-[#63636E] dark:text-[#8A8A94]">
+                <span className="text-slate-500 dark:text-slate-400">
                   Kekurangan menuju target {emergencyFund.targetMonths} bulan
                 </span>
-                <span className="shrink-0 font-bold tabular-nums text-amber-800 dark:text-amber-300">
+                <span className="shrink-0 font-bold tabular-nums text-amber-700 dark:text-amber-300">
                   {mask(formatRupiah(emergencyFund.shortfallAmount))}
                 </span>
               </>

@@ -28,22 +28,22 @@ export interface BreakdownDonutChartProps {
   isLoading?: boolean;
   isBalanceHidden?: boolean;
   onGoToChatWithPrompt?: (prompt: string) => void;
-  embedded?: boolean;
-  controlledMode?: DonutMode;
-  onModeChange?: (mode: DonutMode) => void;
-  hideModeToggle?: boolean;
 }
 
 const SLICE_PALETTE = [
-  "#71717A", // Graphite Zinc
-  "#10B981", // Calm Emerald
-  "#F59E0B", // Warm Amber
-  "#F43F5E", // Muted Rose
-  "#8B5CF6", // Soft Violet
+  "#10B981", // Emerald
+  "#3B82F6", // Blue
+  "#F59E0B", // Amber
+  "#8B5CF6", // Violet
+  "#F43F5E", // Rose
 ] as const;
 
-const OTHERS_COLOR = "#A1A1AA"; // Mist Zinc
+const OTHERS_COLOR = "#64748B"; // Slate
 
+/**
+ * Deterministically groups items into at most Top 5 largest segments + 1 "Lainnya" segment.
+ * Prevents duplicate "Lainnya" rows if "Lainnya" is already among the top items.
+ */
 export function groupTopFiveWithOthers(
   items: Array<{
     id: string;
@@ -133,19 +133,19 @@ function DonutTooltip({
   if (!slice) return null;
 
   return (
-    <div className="rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-2 text-xs shadow-lg dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-      <div className="flex items-center gap-1.5 font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+    <div className="rounded-2xl border border-monetra-lightBorder bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm dark:border-monetra-darkBorder dark:bg-slate-900/95">
+      <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
         <span
           className="h-2.5 w-2.5 shrink-0 rounded-full"
           style={{ backgroundColor: slice.color }}
         />
         <span>{slice.name}</span>
       </div>
-      <div className="mt-1 tabular-nums text-[#52525B] dark:text-[#A1A1AA]">
-        <span className="font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+      <div className="mt-1 tabular-nums text-slate-700 dark:text-slate-200">
+        <span className="font-bold">
           {isBalanceHidden ? "•••••••" : formatRupiah(slice.amount)}
         </span>{" "}
-        <span>({formatPercentId(slice.percent)})</span>
+        <span className="text-slate-400">({formatPercentId(slice.percent)})</span>
       </div>
     </div>
   );
@@ -158,17 +158,8 @@ export function BreakdownDonutChart({
   isLoading = false,
   isBalanceHidden = false,
   onGoToChatWithPrompt,
-  embedded = false,
-  controlledMode,
-  onModeChange,
-  hideModeToggle = false,
 }: BreakdownDonutChartProps) {
-  const [internalMode, setInternalMode] = useState<DonutMode>("expense");
-  const mode = controlledMode ?? internalMode;
-  const setMode = (nextMode: DonutMode) => {
-    setInternalMode(nextMode);
-    onModeChange?.(nextMode);
-  };
+  const [mode, setMode] = useState<DonutMode>("expense");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const slices = useMemo<DonutSliceItem[]>(() => {
@@ -195,6 +186,7 @@ export function BreakdownDonutChart({
     );
   }, [mode, expenseByCategory, balanceByWallet]);
 
+  // Reset active selection when mode or data slices change
   useEffect(() => {
     if (selectedId && !slices.some((s) => s.id === selectedId)) {
       setSelectedId(null);
@@ -216,72 +208,66 @@ export function BreakdownDonutChart({
   return (
     <section
       aria-label="Grafik Proporsi Keuangan"
-      className={
-        embedded
-          ? "flex h-full min-w-0 flex-col"
-          : "flex h-full min-w-0 flex-col rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-5 dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
-      }
+      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
     >
       {/* Header + Mode Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+        <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
           {mode === "expense" ? "Proporsi Pengeluaran" : "Distribusi Dompet"}
         </h2>
 
-        {!hideModeToggle && (
-          <div
-            role="group"
-            aria-label="Mode grafik lingkaran"
-            className="inline-flex shrink-0 rounded-full border border-monetra-lightBorder bg-monetra-lightMuted p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted"
+        <div
+          role="group"
+          aria-label="Mode grafik lingkaran"
+          className="inline-flex shrink-0 rounded-xl border border-monetra-lightBorder bg-[#F7F9FC] p-0.5 dark:border-monetra-darkBorder dark:bg-[#0B1120]"
+        >
+          <button
+            type="button"
+            aria-pressed={mode === "expense"}
+            onClick={() => {
+              setMode("expense");
+              setSelectedId(null);
+            }}
+            className={`touch-manipulation rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              mode === "expense"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+            }`}
           >
-            <button
-              type="button"
-              aria-pressed={mode === "expense"}
-              onClick={() => {
-                setMode("expense");
-                setSelectedId(null);
-              }}
-              className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-                mode === "expense"
-                  ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                  : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
-              }`}
-            >
-              Pengeluaran
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "wallet"}
-              onClick={() => {
-                setMode("wallet");
-                setSelectedId(null);
-              }}
-              className={`min-h-[32px] touch-manipulation rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
-                mode === "wallet"
-                  ? "bg-[#0F0F12] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                  : "text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
-              }`}
-            >
-              Saldo Dompet
-            </button>
-          </div>
-        )}
+            Pengeluaran
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === "wallet"}
+            onClick={() => {
+              setMode("wallet");
+              setSelectedId(null);
+            }}
+            className={`touch-manipulation rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              mode === "wallet"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+            }`}
+          >
+            Saldo Dompet
+          </button>
+        </div>
       </div>
 
       {/* Body */}
-      <div className="mt-4 min-w-0 flex-1 w-full">
+      <div className="mt-3 min-w-0 w-full">
         {isLoading && slices.length === 0 ? (
           <div
             data-testid="donut-chart-skeleton"
-            className="h-[220px] w-full animate-pulse rounded-2xl bg-monetra-lightMuted dark:bg-monetra-darkMuted"
+            className="h-[220px] w-full animate-pulse rounded-2xl bg-slate-100 dark:bg-slate-800/60"
           />
         ) : slices.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-monetra-lightBorder bg-monetra-lightMuted px-4 py-7 text-center dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-monetra-lightBorder bg-[#F7F9FC] px-4 py-6 text-center dark:border-monetra-darkBorder dark:bg-[#0B1120]">
             <PieChartIcon
-              className="h-6 w-6 text-[#63636E] dark:text-[#8A8A94]"
+              className="h-6 w-6 text-slate-400 dark:text-slate-500"
               aria-hidden="true"
             />
-            <p className="mt-2 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+            <p className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
               {mode === "expense"
                 ? `Belum ada pengeluaran tercatat${monthLabel ? ` di ${monthLabel}` : ""}.`
                 : "Belum ada dompet dengan saldo positif."}
@@ -290,7 +276,7 @@ export function BreakdownDonutChart({
               <button
                 type="button"
                 onClick={() => onGoToChatWithPrompt("Kopi 20rb")}
-                className="mt-3 inline-flex min-h-[40px] touch-manipulation items-center rounded-full bg-[#0F0F12] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                className="mt-3 inline-flex rounded-xl bg-monetra-emerald px-3.5 py-2 text-xs font-bold text-white dark:bg-monetra-emeraldDark"
               >
                 Catat di Chat
               </button>
@@ -298,20 +284,20 @@ export function BreakdownDonutChart({
           </div>
         ) : (
           <div
-            className={`flex min-w-0 flex-col gap-3.5 transition-opacity duration-200 ${
+            className={`flex min-w-0 flex-col gap-3 transition-opacity duration-200 ${
               isLoading ? "opacity-60" : "opacity-100"
             }`}
           >
             {/* Donut Visual with Center Summary */}
             <div
-              className="relative mx-auto w-full max-w-[220px]"
-              style={{ height: 184 }}
+              className="relative mx-auto w-full max-w-[230px]"
+              style={{ height: 190 }}
             >
               <ResponsiveContainer
                 width="100%"
                 height="100%"
                 minWidth={0}
-                initialDimension={{ width: 220, height: 184 }}
+                initialDimension={{ width: 220, height: 190 }}
               >
                 <PieChart>
                   <Pie
@@ -321,9 +307,9 @@ export function BreakdownDonutChart({
                     cx="50%"
                     cy="50%"
                     innerRadius={58}
-                    outerRadius={80}
-                    paddingAngle={2.5}
-                    cornerRadius={5}
+                    outerRadius={82}
+                    paddingAngle={2}
+                    cornerRadius={4}
                     stroke="none"
                     onClick={(_data, idx) => {
                       const clicked = slices[idx];
@@ -340,7 +326,7 @@ export function BreakdownDonutChart({
                         <Cell
                           key={slice.id}
                           fill={slice.color}
-                          fillOpacity={isDimmed ? 0.28 : 1}
+                          fillOpacity={isDimmed ? 0.35 : 1}
                           className="cursor-pointer outline-none"
                         />
                       );
@@ -357,27 +343,27 @@ export function BreakdownDonutChart({
                 data-testid="donut-center-label"
                 className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center"
               >
-                <span className="max-w-[104px] truncate text-[11px] font-semibold text-[#63636E] dark:text-[#8A8A94]">
+                <span className="max-w-[104px] truncate text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                   {activeSlice
                     ? activeSlice.name
                     : mode === "expense"
                       ? "Total Keluar"
                       : "Saldo Positif"}
                 </span>
-                <span className="mt-0.5 max-w-[114px] truncate text-xs font-extrabold tabular-nums text-[#0F0F12] dark:text-[#FAFAFA]">
+                <span className="mt-0.5 max-w-[112px] truncate text-xs font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
                   {mask(
                     formatRupiah(activeSlice ? activeSlice.amount : totalValue),
                   )}
                 </span>
                 {activeSlice && (
-                  <span className="text-[11px] font-bold tabular-nums text-[#52525B] dark:text-[#A1A1AA]">
+                  <span className="text-[10px] font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {formatPercentId(activeSlice.percent)}
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Interactive Legend */}
+            {/* Interactive Mobile-Friendly Legend */}
             <div className="space-y-1.5" role="list" aria-label="Legenda proporsi">
               {slices.map((slice) => {
                 const isSelected = selectedId === slice.id;
@@ -392,27 +378,27 @@ export function BreakdownDonutChart({
                         prev === slice.id ? null : slice.id,
                       )
                     }
-                    className={`flex min-h-[40px] w-full min-w-0 touch-manipulation items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs transition-colors ${
+                    className={`flex w-full min-w-0 touch-manipulation items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left text-xs transition-colors ${
                       isSelected
-                        ? "border-[#0F0F12] bg-monetra-lightMuted dark:border-[#FAFAFA] dark:bg-monetra-darkMuted"
-                        : "border-transparent bg-monetra-lightMuted/70 hover:bg-monetra-lightMuted dark:bg-monetra-darkMuted/70 dark:hover:bg-monetra-darkMuted"
+                        ? "border-emerald-400 bg-emerald-50/70 dark:border-emerald-600 dark:bg-emerald-950/40"
+                        : "border-transparent bg-[#F7F9FC] hover:bg-slate-100/80 dark:bg-[#0B1120] dark:hover:bg-slate-800/60"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
                         style={{ backgroundColor: slice.color }}
                         aria-hidden="true"
                       />
-                      <span className="truncate font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
                         {slice.name}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                      <span className="text-[11px] font-semibold text-[#63636E] dark:text-[#8A8A94]">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         {formatPercentId(slice.percent)}
                       </span>
-                      <span className="font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
                         {mask(formatRupiah(slice.amount))}
                       </span>
                     </div>

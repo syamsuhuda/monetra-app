@@ -19,30 +19,12 @@ export default {
       },
       colors: {
         monetra: {
-          // Monochrome Neo-Bank surfaces (Light & Dark)
-          lightBg: "#F5F5F7",
+          lightBg: "#F7F9FC",
           lightCard: "#FFFFFF",
-          lightMuted: "#EFEFF2",
-          lightBorder: "rgba(0, 0, 0, 0.08)",
-          darkBg: "#09090B",
-          darkCard: "#131316",
-          darkMuted: "#1B1B1F",
-          darkBorder: "rgba(255, 255, 255, 0.08)",
-          // Monochrome primary accent tokens
-          ink: "#0F0F12",
-          inkHover: "#27272A",
-          darkInk: "#FAFAFA",
-          darkInkHover: "#E4E4E7",
-          // Legacy accent tokens mapped safely to high-contrast monochrome for Stage 2 & 3 components
-          cobalt: "#0F0F12",
-          cobaltStrong: "#18181B",
-          cobaltSoft: "#EFEFF2",
-          cobaltDark: "#27272A",
-          cobaltDarkText: "#E4E4E7",
-          obsidian: "#0F0F12",
-          obsidianDark: "#131316",
-          obsidianBorder: "rgba(255, 255, 255, 0.12)",
-          // Semantic finance colors
+          lightBorder: "#E2E8F0",
+          darkBg: "#0B1120",
+          darkCard: "#151F32",
+          darkBorder: "#1E293B",
           emerald: "#10B981",
           emeraldDark: "#059669",
         },

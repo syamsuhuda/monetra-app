@@ -138,7 +138,7 @@ export function MessageActionMenu({
           handleCloseFromUi();
         }
       }}
-      className="animate-menu-fade-in fixed inset-0 z-50 bg-black/55"
+      className="animate-menu-fade-in fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]"
     >
       <div
         style={{
@@ -146,20 +146,20 @@ export function MessageActionMenu({
           left: `${clampedLeft}px`,
           width: `${ACTION_MENU_WIDTH_PX}px`,
         }}
-        className="animate-menu-pop-in fixed overflow-hidden rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard shadow-2xl dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="animate-menu-pop-in fixed overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95 shadow-2xl backdrop-blur-md dark:border-white/10 dark:bg-[#18222d]/95"
       >
         {/* Selected Message Mini Preview + WIB Timestamp */}
-        <div className="border-b border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
-          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+        <div className="border-b border-slate-200/80 px-3.5 py-2.5 dark:border-white/10">
+          <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
             <span>{isUser ? "Anda" : "Monetra"}</span>
             {timestampLabel && (
-              <span className="truncate font-medium tabular-nums text-[#63636E] dark:text-[#8A8A94]">
+              <span className="truncate font-normal text-slate-400 tabular-nums dark:text-slate-400">
                 {timestampLabel}
               </span>
             )}
           </div>
           {previewText && (
-            <p className="mt-0.5 line-clamp-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+            <p className="mt-0.5 line-clamp-1 text-xs text-slate-600 dark:text-slate-300">
               {previewText}
             </p>
           )}
@@ -171,10 +171,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onReply(message)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-xl px-3 text-left text-[14px] font-medium text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-white/10 dark:active:bg-white/15"
             >
               <Reply
-                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
+                className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                 aria-hidden="true"
               />
               <span>Balas</span>
@@ -185,10 +185,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onCopy(message)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-xl px-3 text-left text-[14px] font-medium text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-white/10 dark:active:bg-white/15"
             >
               <Copy
-                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
+                className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                 aria-hidden="true"
               />
               <span>Salin</span>
@@ -199,10 +199,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onViewImage(activeImageUrl)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-xl px-3 text-left text-[14px] font-medium text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-white/10 dark:active:bg-white/15"
             >
               <Image
-                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
+                className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                 aria-hidden="true"
               />
               <span>Lihat Gambar</span>
@@ -213,10 +213,10 @@ export function MessageActionMenu({
             <button
               type="button"
               onClick={() => onShareSplitBill(message.splitBillPayload!)}
-              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-2xl px-3 text-left text-[14px] font-semibold text-[#0F0F12] transition-colors hover:bg-monetra-lightMuted active:bg-black/10 dark:text-[#FAFAFA] dark:hover:bg-monetra-darkMuted dark:active:bg-white/10"
+              className="flex min-h-[46px] w-full touch-manipulation items-center gap-3 rounded-xl px-3 text-left text-[14px] font-medium text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200/80 dark:text-slate-100 dark:hover:bg-white/10 dark:active:bg-white/15"
             >
               <ReceiptText
-                className="h-4 w-4 shrink-0 text-[#52525B] dark:text-[#A1A1AA]"
+                className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                 aria-hidden="true"
               />
               <span>Bagikan Tagihan WA</span>

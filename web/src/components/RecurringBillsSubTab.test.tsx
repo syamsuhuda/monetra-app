@@ -96,7 +96,7 @@ function DataVersionProbe() {
   return <div data-testid="data-version">{dataVersion}</div>;
 }
 
-function renderRecurringBillsTab(createSignal = 0) {
+function renderRecurringBillsTab() {
   return render(
     <FinancialDataProvider>
       <DataVersionProbe />
@@ -104,7 +104,6 @@ function renderRecurringBillsTab(createSignal = 0) {
         token="jwt-token"
         wallets={WALLETS}
         onUnauthorized={vi.fn()}
-        createSignal={createSignal}
       />
     </FinancialDataProvider>,
   );
@@ -159,24 +158,10 @@ describe("RecurringBillsSubTab", () => {
       bill: makeBill({ id: "bill-new", name: "Domain Pribadi", intervalMonths: 12 }),
     });
 
-    const { rerender } = renderRecurringBillsTab(0);
+    renderRecurringBillsTab();
     await screen.findByText("Belum ada tagihan rutin");
 
-    // Inline add buttons are removed; creation is triggered via global FAB signal
-    expect(screen.queryByRole("button", { name: /Tambah Tagihan Pertama/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Tambah$/i })).not.toBeInTheDocument();
-
-    rerender(
-      <FinancialDataProvider>
-        <DataVersionProbe />
-        <RecurringBillsSubTab
-          token="jwt-token"
-          wallets={WALLETS}
-          onUnauthorized={vi.fn()}
-          createSignal={1}
-        />
-      </FinancialDataProvider>,
-    );
+    fireEvent.click(screen.getByRole("button", { name: /Tambah Tagihan Pertama/i }));
 
     fireEvent.change(
       screen.getByPlaceholderText(/Spotify, Sewa VPS, Domain/i),
@@ -250,7 +235,7 @@ describe("RecurringBillsSubTab", () => {
     const initialVersion = Number(screen.getByTestId("data-version").textContent);
 
     fireEvent.click(screen.getByRole("button", { name: /Tandai Dibayar/i }));
-    expect(screen.getByText(/Konfirmasi Bayar: Spotify Premium/i)).toBeInTheDocument();
+    expect(screen.getByText(/Konfirmasi Bayar — Spotify Premium/i)).toBeInTheDocument();
 
     // Update actual amount to 59000 (actual vs estimated variance)
     const amountInput = screen.getByDisplayValue("55.000");
@@ -261,7 +246,7 @@ describe("RecurringBillsSubTab", () => {
     expect(
       await screen.findByText(/Saldo dompet GoPay tidak cukup/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Konfirmasi Bayar: Spotify Premium/i)).toBeInTheDocument();
+    expect(screen.getByText(/Konfirmasi Bayar — Spotify Premium/i)).toBeInTheDocument();
 
     // Retry -> succeeds, closes modal, and increments dataVersion via notifyDataChanged
     fireEvent.click(screen.getByRole("button", { name: /Konfirmasi Dibayar/i }));
@@ -269,7 +254,7 @@ describe("RecurringBillsSubTab", () => {
     await waitFor(() => {
       expect(apiMocks.payRecurringBill).toHaveBeenCalledTimes(2);
       expect(
-        screen.queryByText(/Konfirmasi Bayar: Spotify Premium/i),
+        screen.queryByText(/Konfirmasi Bayar — Spotify Premium/i),
       ).not.toBeInTheDocument();
       expect(Number(screen.getByTestId("data-version").textContent)).toBeGreaterThan(
         initialVersion,

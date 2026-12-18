@@ -59,11 +59,11 @@ describe("EmergencyFundCard", () => {
     );
 
     expect(
-      screen.getByText(/Dana Darurat belum diatur/i),
+      screen.getByText(/Belum ada dompet yang ditandai sebagai Dana Darurat/i),
     ).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("button", { name: /Atur Dana Darurat di Kelola Dompet/i }),
+      screen.getByRole("button", { name: /Atur di Kelola Dompet/i }),
     );
     expect(onOpenWalletManager).toHaveBeenCalledTimes(1);
   });

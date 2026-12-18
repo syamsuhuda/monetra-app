@@ -335,54 +335,47 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
     pin.length === PIN_LENGTH && !busy && !isShaking && !isPinLocked;
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center overflow-y-auto bg-monetra-lightBg px-5 py-8 dark:bg-monetra-darkBg">
-      <div className="animate-view-enter flex w-full max-w-[380px] flex-col items-center sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-monetra-lightBorder sm:bg-monetra-lightCard sm:px-9 sm:py-10 dark:sm:border-monetra-darkBorder dark:sm:bg-monetra-darkCard">
-        <div className="mb-5">
-          <MonetraLogo size={56} />
+    <div className="fixed inset-0 flex items-center justify-center overflow-y-auto bg-[#F7F9FC] px-5 py-8 dark:bg-[#0B1120]">
+      <div className="animate-view-enter flex w-full max-w-[360px] flex-col items-center">
+        <div className="mb-4 rounded-[28px] p-1 shadow-lg shadow-emerald-500/15">
+          <MonetraLogo size={68} />
         </div>
 
-        <h1 className="text-2xl font-extrabold tracking-tight text-[#0F0F12] dark:text-[#FAFAFA]">
-          Halo, Bos
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          Halo, Bos! 👋
         </h1>
-        <p className="mt-1 text-center text-sm font-medium text-[#52525B] dark:text-[#A1A1AA]">
-          Masukkan PIN 6 angka untuk masuk ke{" "}
-          <span className="font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+        <p className="mt-1.5 text-center text-sm text-slate-500 dark:text-slate-400">
+          Masukkan PIN{" "}
+          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
             Monetra
           </span>
         </p>
 
         {/* Hard Lockout (Level 4) Dedicated Recovery Panel */}
         {isHardLocked ? (
-          <div className="mt-7 w-full space-y-3.5">
+          <div className="mt-6 w-full space-y-4">
             <div
               role="alert"
               aria-live="assertive"
-              className="rounded-3xl border border-rose-200 bg-rose-50/70 p-5 text-center dark:border-rose-900/60 dark:bg-rose-950/35"
+              className="rounded-3xl border border-rose-200 bg-rose-50/95 p-5 text-center shadow-sm dark:border-rose-900/70 dark:bg-rose-950/50"
             >
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-900/70 dark:text-rose-300">
                 <ShieldAlert className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h2 className="mt-3 text-base font-bold text-[#0F0F12] dark:text-[#FAFAFA]">
+              <h2 className="mt-3 text-base font-bold text-rose-900 dark:text-rose-100">
                 Login PIN Dibekukan Otomatis
               </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#52525B] dark:text-[#A1A1AA]">
+              <p className="mt-1.5 text-xs leading-relaxed text-rose-800 dark:text-rose-200">
                 Demi keamanan akun, login dengan PIN dibekukan permanen karena
                 terlalu banyak percobaan salah. Buka kembali akses lewat{" "}
-                <strong className="text-[#0F0F12] dark:text-[#FAFAFA]">
-                  Passkey
-                </strong>{" "}
-                atau{" "}
-                <strong className="text-[#0F0F12] dark:text-[#FAFAFA]">
-                  Reset PIN lewat Email OTP
-                </strong>
-                .
+                <strong>Passkey</strong> atau <strong>Reset PIN lewat Email OTP</strong>.
               </p>
             </div>
 
             {errorMessage && (
               <div
                 role="alert"
-                className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-center text-xs font-semibold text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+                className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-center text-xs font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
               >
                 {errorMessage}
               </div>
@@ -394,7 +387,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleBiometricLogin()}
-                  className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] px-4 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                  className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50"
                 >
                   {isBiometricLoading ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -412,10 +405,10 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                   setSuccessMessage(null);
                   setIsResetOpen(true);
                 }}
-                className={`flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold transition-colors active:scale-[0.98] disabled:opacity-50 ${
+                className={`flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold shadow-sm transition-colors active:scale-[0.98] disabled:opacity-50 ${
                   webauthnReady
-                    ? "border border-monetra-lightBorder bg-monetra-lightMuted text-[#0F0F12] hover:bg-black/[0.06] dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:hover:bg-white/[0.1]"
-                    : "bg-[#0F0F12] text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                    ? "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700"
                 }`}
               >
                 <Mail className="h-4 w-4" aria-hidden="true" />
@@ -426,7 +419,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
             {successMessage && (
               <div
                 role="status"
-                className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-center text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-center text-xs font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
               >
                 {successMessage}
               </div>
@@ -434,9 +427,9 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
           </div>
         ) : (
           <>
-            {/* Minimalist Monochrome PIN Dots (open, no heavy box) */}
+            {/* PIN Dots (strictly 6 bubbles) */}
             <div
-              className={`mt-7 flex items-center justify-center gap-4 py-2 ${
+              className={`mt-7 flex items-center justify-center gap-3.5 ${
                 isShaking ? "animate-shake" : ""
               }`}
               aria-label={`PIN terisi ${pin.length} dari ${PIN_LENGTH} digit`}
@@ -446,12 +439,10 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                 return (
                   <span
                     key={index}
-                    className={`h-3.5 w-3.5 rounded-full transition-all duration-150 ${
-                      isShaking
-                        ? "border-2 border-rose-500 bg-rose-500/20"
-                        : filled
-                          ? "scale-110 bg-[#0F0F12] dark:bg-[#FAFAFA]"
-                          : "border-2 border-black/20 bg-transparent dark:border-white/25"
+                    className={`h-3.5 w-3.5 rounded-full transition-transform duration-150 ${
+                      filled
+                        ? "scale-110 bg-emerald-500 shadow-sm shadow-emerald-500/40 dark:bg-emerald-400"
+                        : "border-2 border-slate-300 bg-transparent dark:border-slate-700"
                     }`}
                   />
                 );
@@ -459,14 +450,14 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
             </div>
 
             {/* Status / Lockout / Error */}
-            <div className="mt-3 flex min-h-[28px] w-full items-center justify-center">
+            <div className="mt-4 flex min-h-[24px] w-full items-center justify-center">
               {isLoading ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   Memverifikasi PIN...
                 </span>
               ) : isBiometricLoading ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F0F12] dark:text-[#FAFAFA]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   Memverifikasi sidik jari...
                 </span>
@@ -474,7 +465,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                 <div
                   role="alert"
                   aria-live="polite"
-                  className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-center text-xs font-semibold tabular-nums text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+                  className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-center text-xs font-semibold tabular-nums text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
                 >
                   <div className="flex items-center justify-center gap-2">
                     <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -485,7 +476,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                     </span>
                   </div>
                   {attemptsBeforeHardLock !== null && (
-                    <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                    <span className="text-[11px] font-medium text-amber-700/90 dark:text-amber-300/90">
                       Sisa {attemptsBeforeHardLock} percobaan sebelum pembekuan permanen.
                     </span>
                   )}
@@ -493,18 +484,18 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
               ) : errorMessage ? (
                 <span
                   role="alert"
-                  className="text-center text-xs font-semibold text-rose-700 dark:text-rose-400"
+                  className="text-center text-xs font-medium text-rose-500 dark:text-rose-400"
                 >
                   {errorMessage}
                 </span>
               ) : null}
             </div>
 
-            {/* Minimalist Monochrome Numpad (open borderless feel, 1-thumb ergonomics) */}
+            {/* Numpad */}
             <div
               aria-disabled={isPinLocked}
-              className={`mt-5 grid w-full max-w-[288px] grid-cols-3 justify-items-center gap-x-5 gap-y-3 transition-opacity ${
-                isPinLocked ? "opacity-40" : ""
+              className={`mt-5 grid grid-cols-3 gap-4 transition-opacity ${
+                isPinLocked ? "opacity-45" : ""
               }`}
             >
               {digits.map((digit) => (
@@ -513,7 +504,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                   type="button"
                   disabled={digitInputDisabled}
                   onClick={() => applyDigits(digit)}
-                  className="flex h-16 w-16 touch-manipulation items-center justify-center rounded-full bg-transparent text-2xl font-semibold tabular-nums text-[#0F0F12] transition-all duration-100 hover:bg-black/[0.05] active:scale-95 active:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-45 dark:text-[#FAFAFA] dark:hover:bg-white/[0.07] dark:active:bg-white/[0.14]"
+                  className="flex h-16 w-16 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-xl font-semibold text-slate-800 shadow-sm transition-transform duration-100 active:scale-[0.96] active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:active:bg-slate-800"
                 >
                   {digit}
                 </button>
@@ -524,16 +515,16 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                 disabled={busy || isShaking || isPinLocked || pin.length === 0}
                 onClick={handleBackspace}
                 aria-label="Hapus digit terakhir"
-                className="flex h-16 w-16 touch-manipulation items-center justify-center rounded-full text-[#52525B] transition-all duration-100 hover:bg-black/[0.05] hover:text-[#0F0F12] active:scale-95 disabled:cursor-not-allowed disabled:opacity-25 dark:text-[#A1A1AA] dark:hover:bg-white/[0.07] dark:hover:text-[#FAFAFA]"
+                className="flex h-16 w-16 touch-manipulation items-center justify-center rounded-full border border-transparent text-slate-500 transition-transform duration-100 hover:bg-slate-200/60 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
               >
-                <Delete className="h-5 w-5" aria-hidden="true" />
+                <Delete className="h-6 w-6" aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 disabled={digitInputDisabled}
                 onClick={() => applyDigits("0")}
-                className="flex h-16 w-16 touch-manipulation items-center justify-center rounded-full bg-transparent text-2xl font-semibold tabular-nums text-[#0F0F12] transition-all duration-100 hover:bg-black/[0.05] active:scale-95 active:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-45 dark:text-[#FAFAFA] dark:hover:bg-white/[0.07] dark:active:bg-white/[0.14]"
+                className="flex h-16 w-16 touch-manipulation items-center justify-center rounded-full border border-monetra-lightBorder bg-monetra-lightCard text-xl font-semibold text-slate-800 shadow-sm transition-transform duration-100 active:scale-[0.96] active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100 dark:active:bg-slate-800"
               >
                 0
               </button>
@@ -543,27 +534,27 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                 disabled={!canConfirm}
                 onClick={() => void handleSubmit(pin)}
                 aria-label="Masuk"
-                className={`flex h-16 w-16 touch-manipulation items-center justify-center rounded-full transition-all duration-150 ${
+                className={`flex h-16 w-16 touch-manipulation items-center justify-center rounded-full transition-transform duration-100 ${
                   canConfirm
-                    ? "bg-[#0F0F12] text-white hover:bg-[#27272A] active:scale-95 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
-                    : "cursor-not-allowed bg-monetra-lightMuted text-[#63636E]/60 dark:bg-monetra-darkMuted dark:text-[#8A8A94]/50"
+                    ? "bg-emerald-500 text-white shadow-md shadow-emerald-500/30 hover:bg-emerald-600 active:scale-[0.92] dark:bg-emerald-500"
+                    : "cursor-not-allowed bg-slate-200 text-slate-400 opacity-60 dark:bg-slate-800 dark:text-slate-600"
                 }`}
               >
                 {isLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Check className="h-5 w-5" strokeWidth={2.5} aria-hidden="true" />
+                  <Check className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
                 )}
               </button>
             </div>
 
-            {/* Biometric Pill Button */}
+            {/* Biometric Pill Button (always available as unlock path when enabled) */}
             {webauthnReady && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleBiometricLogin()}
-                className="animate-slide-up-fade mt-6 inline-flex min-h-[44px] touch-manipulation items-center gap-2 rounded-full border border-monetra-lightBorder bg-monetra-lightCard px-5 py-2.5 text-xs font-bold text-[#0F0F12] transition-all duration-150 hover:bg-monetra-lightMuted active:scale-[0.97] disabled:opacity-50 dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:hover:bg-white/[0.1]"
+                className="animate-slide-up-fade mt-6 inline-flex touch-manipulation items-center gap-2 rounded-full border border-emerald-500/35 bg-monetra-lightCard px-4 py-2.5 text-xs font-semibold text-emerald-700 shadow-sm transition-transform duration-100 hover:bg-emerald-50 active:scale-[0.96] disabled:opacity-50 dark:border-emerald-500/30 dark:bg-monetra-darkCard dark:text-emerald-300 dark:hover:bg-emerald-950/60"
               >
                 {isBiometricLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -577,7 +568,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
             {successMessage && (
               <div
                 role="status"
-                className="mt-4 w-full rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-center text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-center text-xs font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
               >
                 {successMessage}
               </div>
@@ -590,7 +581,7 @@ export function PinLoginScreen({ onSuccess }: PinLoginScreenProps) {
                 setSuccessMessage(null);
                 setIsResetOpen(true);
               }}
-              className="mt-4 inline-flex min-h-[44px] touch-manipulation items-center justify-center rounded-full px-4 text-xs font-semibold text-[#52525B] underline-offset-4 transition-colors hover:text-[#0F0F12] hover:underline disabled:opacity-50 dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+              className="mt-5 touch-manipulation text-xs font-semibold text-slate-500 underline-offset-4 hover:text-emerald-600 hover:underline disabled:opacity-50 dark:text-slate-400 dark:hover:text-emerald-400"
             >
               {isPinLocked ? "Lupa PIN? Reset via Email" : "Lupa PIN?"}
             </button>
@@ -730,19 +721,9 @@ function ResetPinSheet({
   const canSaveNewPin =
     newPin.length === 6 && confirmPin.length === 6 && newPin === confirmPin;
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isSubmitting, onClose]);
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[1px] sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-label="Reset PIN"
@@ -750,18 +731,17 @@ function ResetPinSheet({
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
-      <div className="safe-pb animate-slide-up-fade w-full max-w-[440px] rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 sm:hidden dark:bg-white/20" />
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-monetra-lightMuted text-[#0F0F12] dark:bg-monetra-darkMuted dark:text-[#FAFAFA]">
+      <div className="safe-pb w-full max-w-[440px] rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
               <KeyRound className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-base font-bold tracking-tight text-[#0F0F12] dark:text-[#FAFAFA]">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
                 Reset PIN
               </h2>
-              <p className="text-xs font-medium text-[#63636E] dark:text-[#8A8A94]">
+              <p className="text-[11px] font-semibold text-slate-400">
                 Langkah {step} dari 3
               </p>
             </div>
@@ -771,41 +751,41 @@ function ResetPinSheet({
             disabled={isSubmitting}
             onClick={onClose}
             aria-label="Tutup"
-            className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-full text-[#52525B] transition-colors hover:bg-monetra-lightMuted dark:text-[#A1A1AA] dark:hover:bg-monetra-darkMuted"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* 3-Step Indicator */}
-        <div className="mt-4 grid grid-cols-3 gap-1.5">
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
           {[1, 2, 3].map((s) => (
             <div
               key={s}
               className={`h-1.5 rounded-full transition-colors ${
                 s <= step
-                  ? "bg-[#0F0F12] dark:bg-[#FAFAFA]"
-                  : "bg-monetra-lightMuted dark:bg-monetra-darkMuted"
+                  ? "bg-emerald-500"
+                  : "bg-slate-200 dark:bg-slate-800"
               }`}
             />
           ))}
         </div>
 
         {isRateLimited && countdown.isActive && (
-          <div className="mt-3.5 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold tabular-nums text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold tabular-nums text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
             Terlalu sering minta kode. Coba lagi dalam {countdown.humanLabel}
           </div>
         )}
 
         {sheetError && (
-          <div className="mt-3.5 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {sheetError}
           </div>
         )}
 
         {step === 1 && (
           <div className="mt-4 space-y-4">
-            <p className="text-xs leading-relaxed text-[#52525B] dark:text-[#A1A1AA]">
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               Kode verifikasi 6 angka akan dikirim ke email utama yang terdaftar
               di Monetra.
             </p>
@@ -813,7 +793,7 @@ function ResetPinSheet({
               type="button"
               disabled={isSubmitting || countdown.isActive}
               onClick={() => void handleRequestOtp()}
-              className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold tabular-nums text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+              className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold tabular-nums text-white shadow-sm shadow-emerald-500/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-monetra-emeraldDark"
             >
               {isSubmitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -831,10 +811,10 @@ function ResetPinSheet({
 
         {step === 2 && (
           <form onSubmit={handleVerifyOtp} className="mt-4 space-y-3.5">
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-2.5 text-xs dark:border-monetra-darkBorder dark:bg-monetra-darkMuted">
-              <span className="truncate text-[#52525B] dark:text-[#A1A1AA]">
+            <div className="flex items-center justify-between rounded-2xl bg-[#F7F9FC] px-3.5 py-2.5 text-xs dark:bg-[#0B1120]">
+              <span className="text-slate-600 dark:text-slate-300">
                 Dikirim ke{" "}
-                <strong className="text-[#0F0F12] dark:text-[#FAFAFA]">
+                <strong className="text-slate-900 dark:text-slate-100">
                   {maskedEmail}
                 </strong>
               </span>
@@ -842,7 +822,7 @@ function ResetPinSheet({
                 type="button"
                 disabled={countdown.isActive || isSubmitting}
                 onClick={() => void handleRequestOtp()}
-                className="shrink-0 font-bold tabular-nums text-[#0F0F12] underline underline-offset-2 disabled:text-[#63636E] disabled:no-underline dark:text-[#FAFAFA] dark:disabled:text-[#8A8A94]"
+                className="font-bold tabular-nums text-emerald-600 disabled:text-slate-400 dark:text-emerald-400"
               >
                 {countdown.isActive
                   ? `Tunggu ${countdown.humanLabel}`
@@ -853,7 +833,7 @@ function ResetPinSheet({
             <div>
               <label
                 htmlFor="reset-otp-input"
-                className="mb-1.5 block text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+                className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
               >
                 Masukkan 6 angka kode verifikasi dari emailmu
               </label>
@@ -871,14 +851,14 @@ function ResetPinSheet({
                   setOtp(digits);
                 }}
                 placeholder="000000"
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-3 text-center text-base font-bold tracking-[0.35em] tabular-nums text-[#0F0F12] focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-center text-base font-bold tracking-[0.35em] tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
 
             <button
               type="submit"
               disabled={isSubmitting || otp.length !== 6}
-              className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+              className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-emeraldDark"
             >
               {isSubmitting && (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -890,23 +870,22 @@ function ResetPinSheet({
 
         {step === 3 && (
           <form onSubmit={handleConfirmReset} className="mt-4 space-y-3.5">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Email terverifikasi</span>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <span>✓ Email terverifikasi</span>
             </div>
 
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1 flex items-center justify-between">
                 <label
                   htmlFor="reset-new-pin"
-                  className="text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+                  className="text-xs font-semibold text-slate-600 dark:text-slate-300"
                 >
                   PIN Baru (6 digit)
                 </label>
                 <button
                   type="button"
                   onClick={() => setShowPins((s) => !s)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#52525B] hover:text-[#0F0F12] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400"
                 >
                   {showPins ? (
                     <>
@@ -935,14 +914,14 @@ function ResetPinSheet({
                   setNewPin(digits);
                 }}
                 placeholder="••••••"
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-3 text-sm font-bold tracking-widest tabular-nums text-[#0F0F12] focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tracking-widest tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
             </div>
 
             <div>
               <label
                 htmlFor="reset-confirm-pin"
-                className="mb-1.5 block text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+                className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
               >
                 Konfirmasi PIN Baru (6 digit)
               </label>
@@ -960,10 +939,10 @@ function ResetPinSheet({
                   setConfirmPin(digits);
                 }}
                 placeholder="••••••"
-                className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightMuted px-3.5 py-3 text-sm font-bold tracking-widest tabular-nums text-[#0F0F12] focus:border-[#0F0F12] focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkMuted dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] px-3.5 py-2.5 text-sm font-bold tracking-widest tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
               />
               {pinsMismatch && (
-                <p className="mt-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400">
+                <p className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
                   PIN tidak cocok
                 </p>
               )}
@@ -972,7 +951,7 @@ function ResetPinSheet({
             <button
               type="submit"
               disabled={isSubmitting || !canSaveNewPin}
-              className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-[#0F0F12] py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+              className="flex w-full touch-manipulation items-center justify-center gap-2 rounded-2xl bg-monetra-emerald py-3 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-monetra-emeraldDark"
             >
               {isSubmitting && (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

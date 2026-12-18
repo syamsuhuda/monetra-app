@@ -201,25 +201,13 @@ describe("DebtsSubTab", () => {
     apiMocks.fetchDebts.mockResolvedValue(makeResponse([]));
     apiMocks.createDebt.mockResolvedValue({});
 
-    const { rerender } = renderDebtsTab();
+    renderDebtsTab();
 
     expect(
       await screen.findByText("Belum ada catatan pinjaman"),
     ).toBeInTheDocument();
 
-    // Inline Catat button is removed; creation is triggered via global FAB signal
-    expect(screen.queryByRole("button", { name: /^Catat$/i })).not.toBeInTheDocument();
-
-    rerender(
-      <FinancialDataProvider>
-        <DebtsSubTab
-          token="jwt-token"
-          wallets={WALLETS}
-          onUnauthorized={vi.fn()}
-          createSignal={1}
-        />
-      </FinancialDataProvider>,
-    );
+    await user.click(screen.getByRole("button", { name: "Catat" }));
 
     // Empty submit shows name validation error
     await user.click(screen.getByRole("button", { name: "Simpan" }));

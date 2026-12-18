@@ -272,7 +272,6 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
     );
     const saveSpy = vi.spyOn(api, "savePaymentAccounts");
 
-    const user = userEvent.setup();
     render(
       <FinancialDataProvider>
         <SettingsSheet
@@ -296,12 +295,6 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
       </FinancialDataProvider>,
     );
 
-    // Main settings screen uses compact drill-down entries instead of inline lists
-    expect(screen.queryByTestId("settings-wallets-subview")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-payment-accounts-subview")).not.toBeInTheDocument();
-
-    // Drill down into Info Pembayaran WA and verify fail-closed error guard
-    await user.click(screen.getByTestId("settings-drill-payment-accounts"));
     await waitFor(() => {
       expect(
         screen.getByText("Gagal memuat daftar rekening tersimpan."),
@@ -310,10 +303,6 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
     expect(screen.queryByRole("button", { name: "Tambah" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Belum ada rekening/)).not.toBeInTheDocument();
     expect(saveSpy).not.toHaveBeenCalled();
-
-    // Back button returns to main Settings screen cleanly
-    await user.click(screen.getByTestId("settings-back-btn"));
-    expect(screen.getByTestId("settings-drill-wallets")).toBeInTheDocument();
   });
 
   it("renders _italic_ cleanly without leaking underscores and trims trailing blank spacers in MarkdownLite", () => {
