@@ -257,7 +257,14 @@ export class BotOrchestrator {
         return this.executeCommand(fastParsed.command, input);
       }
       if (naturalBalanceQuery) {
-        return this.handleLiveBalanceQuery(naturalBalanceQuery, input);
+        const liveBalanceResult = await this.handleLiveBalanceQuery(
+          naturalBalanceQuery,
+          input,
+          { fallthroughOnUnknownWallet: Boolean(input.env?.AI_API_KEY) }
+        );
+        if (liveBalanceResult) {
+          return liveBalanceResult;
+        }
       }
       if (fastParsed.kind === 'pay_debt') {
         return this.handleDebtPaymentFromChat({
@@ -358,7 +365,13 @@ export class BotOrchestrator {
     // 4. Local deterministic fallback (when GEMINI_API_KEY unset or Gemini API error/timeout)
     const fallbackBalanceQuery = parseNaturalBalanceQuery(trimmedText);
     if (fallbackBalanceQuery) {
-      return this.handleLiveBalanceQuery(fallbackBalanceQuery, input);
+      const fallbackBalanceResult = await this.handleLiveBalanceQuery(
+        fallbackBalanceQuery,
+        input
+      );
+      if (fallbackBalanceResult) {
+        return fallbackBalanceResult;
+      }
     }
 
     // 4a. Turn-2 Wallet Clarification Follow-up in local fallback mode (e.g. "gopay" / "pakai gopay")
@@ -2231,8 +2244,9 @@ export class BotOrchestrator {
 
   private async handleLiveBalanceQuery(
     query: NaturalBalanceQuery,
-    input: BotOrchestratorInput
-  ): Promise<BotOrchestratorResult> {
+    input: BotOrchestratorInput,
+    options?: { fallthroughOnUnknownWallet?: boolean }
+  ): Promise<BotOrchestratorResult | null> {
     const wallets = await this.txService.getUserWallets(input.user.id);
     const nick = input.env?.USER_NICKNAME || 'Bos';
     const timeZone = input.timeZone ?? 'Asia/Jakarta';
@@ -2256,6 +2270,7 @@ export class BotOrchestrator {
     const findMatchingWallet = (walletQuery: string | null): WalletRecord | null => {
       if (!walletQuery) return null;
       const norm = walletQuery.trim().toLowerCase();
+      if (norm.length < 2) return null;
       const alias = resolveWalletAlias(norm, true) ?? norm;
       return (
         wallets.find(
@@ -2276,6 +2291,9 @@ export class BotOrchestrator {
     if (query.kind === 'balance_challenge') {
       const targetWallet = findMatchingWallet(query.walletQuery);
       if (query.walletQuery && !targetWallet) {
+        if (options?.fallthroughOnUnknownWallet) {
+          return null;
+        }
         const list = wallets
           .map((w) => `• ${w.name}: **${formatRupiah(w.current_balance)}**`)
           .join('\n');
@@ -2342,6 +2360,9 @@ export class BotOrchestrator {
 
     const matched = findMatchingWallet(query.walletQuery);
     if (!matched) {
+      if (options?.fallthroughOnUnknownWallet) {
+        return null;
+      }
       const list = wallets
         .map((w) => `• ${w.name}: **${formatRupiah(w.current_balance)}**`)
         .join('\n');

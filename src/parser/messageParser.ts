@@ -16,6 +16,7 @@ const FAST_PATH_COMMAND_ALIASES: Record<string, BotCommand> = {
   'info saldo': 'saldo',
   'lihat saldo': 'saldo',
   'saldo dompet': 'saldo',
+  'total saldo': 'saldo',
   'isi dompet': 'saldo',
   'hari ini': 'hari ini',
   'rekap hari ini': 'hari ini',
@@ -1365,6 +1366,11 @@ const BALANCE_MUTATION_BLOCK_REGEX =
 const BALANCE_INQUIRY_CUE_REGEX =
   /\b(?:berapa|cek|periksa|lihat|info|tampilkan|kasih\s+tau|kasih\s+tahu|sisa|sekarang|terbaru|saat\s+ini|total|semua|tinggal|update|terkini|kembali|ulang)\b/i;
 
+const BALANCE_CONVERSATIONAL_OR_COMPLAINT_REGEX =
+  /\b(?:salah|beda|berbeda|keliru|kok|kenapa|knp|mengapa|padahal|bukan|lagi|kurang|lebih|minus|aneh|sesuai|cocok|revisi|ralat|kayak(?:nya)?|sepertinya|kelihatannya|kelewat|terlewat|lupa|double|dobel|ganda|selisih|hilang|malah|tapi|tetapi|namun|yakin|beneran|serius|harusnya|seharusnya|kemarin|tadi|barusan|berubah|berkurang|bertambah|kepotong|terpotong)\b/i;
+
+const BALANCE_CLAUSE_PUNCTUATION_REGEX = /[,;:]/;
+
 const BALANCE_CHALLENGE_CUE_REGEX =
   /\b(?:bukankah|bukan\s+kah|apakah\s+benar|benar\s+gak|bener\s+gak|benarkah|masa\s+sih|harusnya|seharusnya|kok\s+bukan|bukannya|(?:ya\s+)?kan(?=\s*(?:\?|$|\d|rp\b)))\b/i;
 
@@ -1535,8 +1541,14 @@ export function parseNaturalBalanceQuery(
     }
   }
 
-  // Case 2: Pure natural balance inquiry (must NOT contain digits)
+  // Case 2: Pure natural balance inquiry (must NOT contain digits, clause punctuation, or complaint/dispute cues)
   if (/\d/.test(normalized)) {
+    return null;
+  }
+  if (
+    BALANCE_CLAUSE_PUNCTUATION_REGEX.test(trimmed) ||
+    BALANCE_CONVERSATIONAL_OR_COMPLAINT_REGEX.test(normalized)
+  ) {
     return null;
   }
 
@@ -1544,7 +1556,7 @@ export function parseNaturalBalanceQuery(
   const hasInquiryCue =
     BALANCE_INQUIRY_CUE_REGEX.test(normalized) ||
     trimmed.includes('?') ||
-    Boolean(walletQuery && /^saldo\b/i.test(normalized));
+    /^saldo\b/i.test(normalized);
 
   if (!hasInquiryCue) {
     return null;

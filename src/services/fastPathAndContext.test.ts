@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseNaturalBalanceQuery } from '../parser/messageParser';
 import type { UserRecord, WalletRecord } from '../types/domain';
 import type { Env } from '../types/env';
 import * as aiAgentModule from './aiAgentService';
@@ -838,5 +839,107 @@ describe('Consistent Fast-Path Commands & AI Context Window', () => {
       expect(res.text).toContain('Total saldo dompet');
       expect(res.text).not.toContain('Total Semua Dompet');
     }
+  });
+
+  it('keeps pure "saldo" / "saldo BCA" fast-path while routing natural balance disputes to AI Agent', async () => {
+    // 1. Parser-level checks: natural complaints/disputes must return null
+    expect(parseNaturalBalanceQuery('saldo saya salah, cek lagi')).toBeNull();
+    expect(parseNaturalBalanceQuery('kok saldo BCA beda ya')).toBeNull();
+    expect(parseNaturalBalanceQuery('saldo kayaknya kurang nih')).toBeNull();
+    expect(parseNaturalBalanceQuery('saldo bca tidak sesuai')).toBeNull();
+    expect(parseNaturalBalanceQuery('saldo bca gak cocok')).toBeNull();
+
+    // Pure balance queries remain supported
+    expect(parseNaturalBalanceQuery('saldo BCA')).toEqual({
+      kind: 'balance_query',
+      walletQuery: 'bca',
+    });
+    expect(parseNaturalBalanceQuery('cek saldo dong')).toEqual({
+      kind: 'balance_query',
+      walletQuery: null,
+    });
+
+    const mockTxService = {
+      getClient: () => ({}),
+      getUserWallets: vi.fn().mockResolvedValue(WALLETS),
+      getAwaitingSplitReceipt: vi.fn().mockResolvedValue(null),
+    } as unknown as TransactionService;
+
+    const aiSpy = vi.spyOn(aiAgentModule, 'runAiAgent').mockResolvedValue({
+      status: 'ok',
+      plainText: 'Dompet mana yang terasa berbeda, Bos? Mau dicek catatan terakhir atau cocokkan saldo?',
+      htmlText: 'Dompet mana yang terasa berbeda, Bos? Mau dicek catatan terakhir atau cocokkan saldo?',
+      toolCalls: [],
+    });
+
+    const orchestrator = new BotOrchestrator(mockTxService);
+
+    // 2. Pure "saldo" and "saldo BCA" stay fast-path (0 AI calls)
+    const fastAll = await orchestrator.processMessage({
+      user: USER,
+      text: 'saldo',
+      source: 'web',
+      externalMessageId: 'web_bal_1',
+      env: AGENT_ENV,
+    });
+    expect(aiSpy).not.toHaveBeenCalled();
+    expect(fastAll.kind).toBe('reply');
+    if (fastAll.kind === 'reply') {
+      expect(fastAll.text).toContain('BCA');
+    }
+
+    const fastBca = await orchestrator.processMessage({
+      user: USER,
+      text: 'saldo BCA',
+      source: 'web',
+      externalMessageId: 'web_bal_2',
+      env: AGENT_ENV,
+    });
+    expect(aiSpy).not.toHaveBeenCalled();
+    expect(fastBca.kind).toBe('reply');
+    if (fastBca.kind === 'reply') {
+      expect(fastBca.text).toContain('Saldo BCA Saat Ini');
+      expect(fastBca.text).not.toContain('tidak ditemukan');
+    }
+
+    // 3. Natural complaints/disputes must fall through to AI Agent (NEVER "Dompet ... tidak ditemukan")
+    const naturalDisputes = [
+      'saldo saya salah, cek lagi',
+      'kok saldo BCA beda ya',
+      'saldo kayaknya kurang nih',
+      'cek saldo rekening utama kemarin',
+      'saldo tabungan rahasia',
+    ];
+
+    for (let i = 0; i < naturalDisputes.length; i++) {
+      aiSpy.mockClear();
+      const res = await orchestrator.processMessage({
+        user: USER,
+        text: naturalDisputes[i],
+        source: 'web',
+        externalMessageId: `web_bal_dispute_${i}`,
+        env: AGENT_ENV,
+      });
+
+      expect(aiSpy).toHaveBeenCalledTimes(1);
+      expect(res.kind).toBe('reply');
+      if (res.kind === 'reply') {
+        expect(res.text).not.toMatch(/Dompet ".*" tidak ditemukan/i);
+        expect(res.text).toContain('Dompet mana yang terasa berbeda');
+      }
+    }
+
+    // 4. Verify AI system prompt includes natural balance-dispute guidance + zero-hallucination guardrail
+    const sysInstruction = aiAgentModule.buildAgentSystemInstruction({
+      now: new Date(),
+      timeZone: 'Asia/Jakarta',
+      wallets: WALLETS,
+      expenseCategories: [],
+      incomeCategories: [],
+      receivables: [],
+      activeDraft: null,
+    });
+    expect(sysInstruction).toContain('BANTAHAN, KERAGUAN & CHAT NATURAL SEHARI-HARI');
+    expect(sysInstruction).toContain('NOL HALUSINASI DATA KEUANGAN');
   });
 });
