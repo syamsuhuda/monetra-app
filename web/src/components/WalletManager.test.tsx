@@ -87,8 +87,17 @@ describe("WalletManager", () => {
       expect(screen.getByText("BCA")).toBeInTheDocument();
     });
 
+    // Collapsed rows should not repeat the archive hint text
+    expect(screen.queryByText(/Arsip tersedia jika saldo Rp0/i)).not.toBeInTheDocument();
+
     // Archive button for BCA (balance Rp1.500.000) is disabled, while OVO (Rp0) is enabled
+    await user.click(screen.getByRole("button", { name: "Aksi untuk BCA" }));
     expect(screen.getByRole("button", { name: "Arsipkan BCA" })).toBeDisabled();
+    expect(
+      screen.getByText("Kosongkan saldo ke Rp0 dulu untuk mengarsipkan"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Aksi untuk OVO" }));
     expect(screen.getByRole("button", { name: "Arsipkan OVO" })).toBeEnabled();
 
     // Create new wallet
@@ -124,7 +133,8 @@ describe("WalletManager", () => {
       );
     });
 
-    // Set OVO as default
+    // Set OVO as default (re-open action menu after rename closes it)
+    await user.click(screen.getByRole("button", { name: "Aksi untuk OVO" }));
     await user.click(screen.getByRole("button", { name: "Jadikan OVO utama" }));
     await waitFor(() => {
       expect(defaultSpy).toHaveBeenCalledWith(
@@ -206,6 +216,7 @@ describe("WalletManager", () => {
     await screen.findByText("BCA");
 
     // Toggle active wallet BCA as Dana Darurat
+    await user.click(screen.getByRole("button", { name: "Aksi untuk BCA" }));
     await user.click(
       screen.getByRole("button", { name: "Tandai BCA sebagai Dana Darurat" }),
     );

@@ -5,24 +5,29 @@ import type { DashboardSafeToSpendSummary } from "../../types/chat";
 export interface SafeToSpendCardProps {
   safeToSpend: DashboardSafeToSpendSummary;
   isBalanceHidden: boolean;
+  embedded?: boolean;
 }
 
 export function SafeToSpendCard({
   safeToSpend,
   isBalanceHidden,
+  embedded = false,
 }: SafeToSpendCardProps) {
   const mask = (value: string) => (isBalanceHidden ? "•••••••" : value);
   const basisLabel =
     safeToSpend.basis === "hybrid_budget"
       ? "Acuan anggaran & saldo harian"
       : "Acuan saldo dompet harian";
+  const containerClass = embedded
+    ? "min-w-0 p-4"
+    : "min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard";
 
   if (!safeToSpend.isCurrentMonth || safeToSpend.safeToSpendPerDay === null) {
     return (
       <section
         data-testid="safe-to-spend-card"
         aria-label="Aman Belanja Hari Ini"
-        className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className={containerClass}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -50,7 +55,7 @@ export function SafeToSpendCard({
     <section
       data-testid="safe-to-spend-card"
       aria-label="Aman Belanja Hari Ini"
-      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className={containerClass}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">

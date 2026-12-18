@@ -272,6 +272,7 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
     );
     const saveSpy = vi.spyOn(api, "savePaymentAccounts");
 
+    const user = userEvent.setup();
     render(
       <FinancialDataProvider>
         <SettingsSheet
@@ -294,6 +295,8 @@ describe("Zero-Tolerance Web PWA Hardening Regressions", () => {
         />
       </FinancialDataProvider>,
     );
+
+    await user.click(screen.getByRole("button", { name: /Info Pembayaran WA/i }));
 
     await waitFor(() => {
       expect(

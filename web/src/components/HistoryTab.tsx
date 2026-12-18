@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
-  Plus,
   ReceiptText,
   Search,
   SlidersHorizontal,
@@ -34,20 +33,12 @@ import type {
   WebTransactionsResponse,
   WebTransactionWallet,
 } from "../types/chat";
-import { DebtsSubTab } from "./DebtsSubTab";
 import { PeriodPickerSheet } from "./PeriodPickerSheet";
-import { QuickAddSheet } from "./QuickAddSheet";
-import { RecurringBillsSubTab } from "./RecurringBillsSubTab";
 
 interface HistoryTabProps {
   token: string;
   onUnauthorized: () => void;
   onGoToChatWithPrompt: (prompt: string) => void;
-  initialSubTab?: "transactions" | "bills" | "debts";
-  initialPayDebtId?: string | null;
-  urgentDebtCount?: number;
-  onConsumedPayIntent?: () => void;
-  onRemindersChanged?: () => void;
 }
 
 type TypeFilter = "all" | "expense" | "income" | "transfer" | "adjustment";
@@ -169,25 +160,11 @@ export function HistoryTab({
   token,
   onUnauthorized,
   onGoToChatWithPrompt,
-  initialSubTab,
-  initialPayDebtId,
-  urgentDebtCount = 0,
-  onConsumedPayIntent,
-  onRemindersChanged,
 }: HistoryTabProps) {
   const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
   const maskAmount = (value: string) => (isBalanceHidden ? "Rp ••••••" : value);
   const currentWibMonth = getCurrentWibMonth();
   const currentWibDate = getCurrentWibDate();
-
-  const [subTab, setSubTab] = useState<"transactions" | "bills" | "debts">(
-    initialSubTab ?? "transactions",
-  );
-  useEffect(() => {
-    if (initialSubTab) {
-      setSubTab(initialSubTab);
-    }
-  }, [initialSubTab]);
 
   const [month, setMonth] = useState<string>(currentWibMonth);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -198,8 +175,6 @@ export function HistoryTab({
   const [searchScope, setSearchScope] = useState<"all" | "month">("all");
   const [selectedWalletId, setSelectedWalletId] = useState<string>("");
   const [selectedType, setSelectedType] = useState<TypeFilter>("all");
-  const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [transactions, setTransactions] = useState<WebTransactionItem[]>([]);
   const [wallets, setWallets] = useState<WebTransactionWallet[]>([]);
@@ -240,12 +215,6 @@ export function HistoryTab({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
-
-  useEffect(() => {
-    if (!toastMsg) return;
-    const t = window.setTimeout(() => setToastMsg(null), 2800);
-    return () => window.clearTimeout(t);
-  }, [toastMsg]);
 
   const isGlobalSearchActive = Boolean(debouncedQuery && searchScope === "all");
 
@@ -392,108 +361,60 @@ export function HistoryTab({
 
   return (
     <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
-      {/* Sticky Header & Filters */}
-      <div className="shrink-0 border-b border-monetra-lightBorder bg-monetra-lightCard px-4 pb-3 pt-4 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+      {/* Clean Typographic Header & Filters */}
+      <header className="shrink-0 bg-[#F7F9FC] px-4 pb-3 pt-4 dark:bg-[#0B1120]">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
             Riwayat
           </h1>
 
-          {/* Bounded WIB Period Selector (transactions only) */}
-          {subTab === "transactions" && (
-            <div className="flex items-center gap-1 rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] p-1 dark:border-monetra-darkBorder dark:bg-[#0B1120]">
-              <button
-                type="button"
-                aria-label={selectedDate ? "Hari sebelumnya" : "Bulan sebelumnya"}
-                onClick={handlePrevPeriod}
-                className="flex h-7 w-7 touch-manipulation items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-white active:scale-95 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsPickerOpen(true)}
-                aria-label="Pilih tanggal atau bulan"
-                className="inline-flex min-w-[92px] touch-manipulation items-center justify-center gap-1.5 rounded-xl px-2 py-1 text-xs font-bold tabular-nums text-slate-800 hover:bg-white dark:text-slate-100 dark:hover:bg-slate-800"
-              >
-                <Calendar className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>
-                  {selectedDate
-                    ? formatDateChipLabel(selectedDate)
-                    : formatMonthLabel(month)}
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-label={selectedDate ? "Hari berikutnya" : "Bulan berikutnya"}
-                disabled={!canGoNext}
-                onClick={handleNextPeriod}
-                className="flex h-7 w-7 touch-manipulation items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          {/* Bounded WIB Period Selector */}
+          <div className="flex items-center gap-0.5 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard p-1 dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
+            <button
+              type="button"
+              aria-label={selectedDate ? "Hari sebelumnya" : "Bulan sebelumnya"}
+              onClick={handlePrevPeriod}
+              className="flex h-7 w-7 cursor-pointer touch-manipulation items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 active:scale-95 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPickerOpen(true)}
+              aria-label="Pilih tanggal atau bulan"
+              className="inline-flex min-w-[92px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl px-2 py-1 text-xs font-bold tabular-nums text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+            >
+              <Calendar className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <span>
+                {selectedDate
+                  ? formatDateChipLabel(selectedDate)
+                  : formatMonthLabel(month)}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={selectedDate ? "Hari berikutnya" : "Bulan berikutnya"}
+              disabled={!canGoNext}
+              onClick={handleNextPeriod}
+              className="flex h-7 w-7 cursor-pointer touch-manipulation items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        {subTab === "transactions" && selectedDate && (
+        {selectedDate && (
           <div className="mt-2 flex items-center justify-end">
             <button
               type="button"
               onClick={() => setSelectedDate(null)}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
             >
               <span>Filter tanggal: {formatDateChipLabel(selectedDate)}</span>
               <X className="h-3 w-3" aria-hidden="true" />
             </button>
           </div>
         )}
-
-        {/* Segmented Pill Switch: Catatan | Tagihan | Pinjaman */}
-        <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-[#F7F9FC] p-1 dark:bg-[#0B1120]">
-          <button
-            type="button"
-            onClick={() => setSubTab("transactions")}
-            className={`rounded-xl py-2 text-xs font-bold transition-colors ${
-              subTab === "transactions"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
-                : "text-slate-500 dark:text-slate-400"
-            }`}
-          >
-            Catatan
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab("bills")}
-            className={`rounded-xl py-2 text-xs font-bold transition-colors ${
-              subTab === "bills"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
-                : "text-slate-500 dark:text-slate-400"
-            }`}
-          >
-            Tagihan
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab("debts")}
-            className={`relative flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-colors ${
-              subTab === "debts"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-50"
-                : "text-slate-500 dark:text-slate-400"
-            }`}
-          >
-            <span>Pinjaman</span>
-            {urgentDebtCount > 0 && (
-              <span
-                className="h-2 w-2 rounded-full bg-rose-500"
-                aria-label={`${urgentDebtCount} pinjaman butuh perhatian`}
-              />
-            )}
-          </button>
-        </div>
-
-        {subTab === "transactions" && (
-          <>
 
         {/* Search Input */}
         <div className="relative mt-3">
@@ -506,7 +427,7 @@ export function HistoryTab({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Cari catatan..."
-            className="w-full rounded-2xl border border-monetra-lightBorder bg-[#F7F9FC] py-2.5 pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-100"
+            className="w-full rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard py-2.5 pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-100"
           />
           {searchInput && (
             <button
@@ -517,7 +438,7 @@ export function HistoryTab({
                 setDebouncedQuery("");
                 setSearchScope("all");
               }}
-              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -530,10 +451,10 @@ export function HistoryTab({
             <button
               type="button"
               onClick={() => setSearchScope("all")}
-              className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+              className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                 searchScope === "all"
                   ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                  : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300"
+                  : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
               }`}
             >
               Semua Bulan
@@ -541,10 +462,10 @@ export function HistoryTab({
             <button
               type="button"
               onClick={() => setSearchScope("month")}
-              className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+              className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                 searchScope === "month"
                   ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                  : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300"
+                  : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300"
               }`}
             >
               Bulan Ini
@@ -569,10 +490,10 @@ export function HistoryTab({
                 key={chip.id}
                 type="button"
                 onClick={() => setSelectedType(chip.id)}
-                className={`shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                   active
                     ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                    : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800"
+                    : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
                 {chip.label}
@@ -591,10 +512,10 @@ export function HistoryTab({
             <button
               type="button"
               onClick={() => setSelectedWalletId("")}
-              className={`shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                 selectedWalletId === ""
                   ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
-                  : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800"
+                  : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
               }`}
             >
               Semua Dompet
@@ -610,10 +531,10 @@ export function HistoryTab({
                 onClick={() =>
                   setSelectedWalletId((prev) => (prev === w.id ? "" : w.id))
                 }
-                className={`shrink-0 touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`shrink-0 cursor-pointer touch-manipulation rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                   active
                     ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
-                    : "border border-monetra-lightBorder bg-[#F7F9FC] text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800"
+                    : "border border-monetra-lightBorder bg-monetra-lightCard text-slate-600 hover:bg-slate-100 dark:border-monetra-darkBorder dark:bg-monetra-darkCard dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
                 {w.name}
@@ -621,29 +542,10 @@ export function HistoryTab({
             );
           })}
         </div>
-          </>
-        )}
-      </div>
+      </header>
 
-      {subTab === "debts" ? (
-        <DebtsSubTab
-          token={token}
-          wallets={wallets}
-          onUnauthorized={onUnauthorized}
-          initialPayDebtId={initialPayDebtId}
-          onConsumedInitialPayDebtId={onConsumedPayIntent}
-          onRemindersChanged={onRemindersChanged}
-        />
-      ) : subTab === "bills" ? (
-        <RecurringBillsSubTab
-          token={token}
-          wallets={wallets}
-          onUnauthorized={onUnauthorized}
-        />
-      ) : (
-        <>
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-4 pb-24 pt-4">
+      <div className="flex-1 overflow-y-auto px-4 pb-24 pt-1">
         {/* Active Summary Card (hidden on initial load error to avoid false Rp0) */}
         {!(errorMsg && transactions.length === 0 && summary.count === 0) && (
         <div className="mb-4 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard">
@@ -918,43 +820,6 @@ export function HistoryTab({
         }}
         onClose={() => setIsPickerOpen(false)}
       />
-
-      <QuickAddSheet
-        isOpen={isQuickAddOpen}
-        onClose={() => setIsQuickAddOpen(false)}
-        token={token}
-        onUnauthorized={onUnauthorized}
-        initialWallets={wallets}
-        initialCategories={categories}
-        onSaved={(msg) => {
-          setIsQuickAddOpen(false);
-          setToastMsg(msg);
-          notifyDataChanged();
-        }}
-      />
-
-      {toastMsg && (
-        <div
-          role="status"
-          className="pointer-events-none absolute bottom-16 left-1/2 z-30 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-xs font-bold text-white shadow-lg dark:bg-emerald-600"
-        >
-          {toastMsg}
-        </div>
-      )}
-
-      {/* Quick Add FAB */}
-      <button
-        type="button"
-        data-testid="quick-add-fab"
-        onClick={() => setIsQuickAddOpen(true)}
-        aria-label="Catat transaksi cepat"
-        className="absolute bottom-4 right-4 z-20 inline-flex touch-manipulation items-center gap-1.5 rounded-full bg-monetra-emerald px-4 py-3 text-xs font-bold text-white shadow-lg shadow-emerald-600/30 transition-transform active:scale-95 dark:bg-monetra-emeraldDark"
-      >
-        <Plus className="h-4 w-4" aria-hidden="true" />
-        <span>Catat</span>
-      </button>
-        </>
-      )}
     </div>
   );
 }

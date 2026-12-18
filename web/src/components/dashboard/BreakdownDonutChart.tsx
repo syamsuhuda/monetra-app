@@ -28,6 +28,7 @@ export interface BreakdownDonutChartProps {
   isLoading?: boolean;
   isBalanceHidden?: boolean;
   onGoToChatWithPrompt?: (prompt: string) => void;
+  embedded?: boolean;
 }
 
 const SLICE_PALETTE = [
@@ -158,6 +159,7 @@ export function BreakdownDonutChart({
   isLoading = false,
   isBalanceHidden = false,
   onGoToChatWithPrompt,
+  embedded = false,
 }: BreakdownDonutChartProps) {
   const [mode, setMode] = useState<DonutMode>("expense");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -208,7 +210,11 @@ export function BreakdownDonutChart({
   return (
     <section
       aria-label="Grafik Proporsi Keuangan"
-      className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      className={
+        embedded
+          ? "min-w-0"
+          : "min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+      }
     >
       {/* Header + Mode Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -12,14 +12,9 @@ import {
   ApiError,
   ackDebtReminders,
   deleteTransaction,
-  fetchSecurityStatus,
-  getWebAuthnStatus,
   toFriendlyErrorMessage,
-  type SecurityStatusResponse,
-  type WebAuthnStatus,
 } from "../../lib/api";
 import type {
-  AuthSession,
   ChatTransactionMeta,
   DebtRemindersResponse,
   SplitBillSharePayload,
@@ -31,15 +26,10 @@ import {
   computeDistanceFromBottom,
   evaluateScrollAnchor,
 } from "../../utils/viewportMetrics";
-import { BiometricSheet } from "../BiometricSheet";
-import { ChangeEmailSheet } from "../ChangeEmailSheet";
-import { ExportCsvSheet } from "../ExportCsvSheet";
 import { MonetraAvatar, MonetraLogo } from "../MonetraLogo";
-import { SettingsSheet } from "../SettingsSheet";
 import { ImageLightboxModal } from "../common/ImageLightboxModal";
 import { SplitBillShareSheet } from "../sheets/SplitBillShareSheet";
 import { ChatComposer } from "./ChatComposer";
-import { ChatHeader } from "./ChatHeader";
 import { MessageActionMenu } from "./MessageActionMenu";
 import { QuickEditTransactionSheet } from "./QuickEditTransactionSheet";
 import { SwipeableMessageRow } from "./SwipeableMessageRow";
@@ -55,13 +45,13 @@ interface ChatTabProps {
   isActive?: boolean;
   isKeyboardOpen?: boolean;
   onUnauthorized: () => void;
-  onLogout: () => void;
   queuedMessage: string | null;
   onConsumeQueuedMessage: () => void;
   reminders?: DebtRemindersResponse | null;
   onGoToDebts?: (debtId?: string) => void;
   onAckReminders?: () => void;
-  onSessionUpdate?: (next: AuthSession) => void;
+  onOpenPaymentSettings?: () => void;
+  onRegisterResetChat?: (handler: (() => Promise<void>) | null) => void;
 }
 
 const EMPTY_EXAMPLES = [
@@ -75,30 +65,17 @@ export function ChatTab({
   isActive = true,
   isKeyboardOpen = false,
   onUnauthorized,
-  onLogout,
   queuedMessage,
   onConsumeQueuedMessage,
   reminders,
   onGoToDebts,
   onAckReminders,
-  onSessionUpdate,
+  onOpenPaymentSettings,
+  onRegisterResetChat,
 }: ChatTabProps) {
   const { notifyDataChanged } = useFinancialData();
-  const [notifInfoBanner, setNotifInfoBanner] = useState<string | null>(null);
   const [inputText, setInputText] = useState("");
   const [showScrollButton, setShowScrollButton] = useState(false);
-  const [biometricStatus, setBiometricStatus] = useState<WebAuthnStatus | null>(
-    null,
-  );
-  const [securityStatus, setSecurityStatus] =
-    useState<SecurityStatusResponse | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isBiometricOpen, setIsBiometricOpen] = useState(false);
-  const [biometricMode, setBiometricMode] = useState<
-    "biometric" | "change_pin"
-  >("biometric");
-  const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false);
-  const [isExportCsvOpen, setIsExportCsvOpen] = useState(false);
   const [fullscreenImageUrl, setFullscreenImageUrl] = useState<string | null>(
     null,
   );
@@ -133,14 +110,6 @@ export function ChatTab({
   const anchorRafRef = useRef<number | null>(null);
   const anchorTimeoutRef = useRef<number | null>(null);
 
-  const [notifPermission, setNotifPermission] = useState<
-    NotificationPermission | "unsupported"
-  >(() =>
-    typeof window !== "undefined" && "Notification" in window
-      ? Notification.permission
-      : "unsupported",
-  );
-
   // Daily debt reminder ack
   useEffect(() => {
     if (
@@ -156,56 +125,6 @@ export function ChatTab({
         .catch(() => {});
     }
   }, [reminders, token, onUnauthorized, onAckReminders]);
-
-  const handleBellClick = useCallback(async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      setNotifPermission("unsupported");
-      setNotifInfoBanner("Browser ini tidak mendukung notifikasi.");
-      return;
-    }
-    if (Notification.permission === "default") {
-      const perm = await Notification.requestPermission();
-      setNotifPermission(perm);
-      setNotifInfoBanner(
-        perm === "granted"
-          ? "Notifikasi pengingat pinjaman aktif."
-          : "Izin notifikasi ditolak di browser.",
-      );
-      return;
-    }
-    setNotifPermission(Notification.permission);
-    if (Notification.permission === "denied") {
-      setNotifInfoBanner(
-        "Izin notifikasi diblokir. Aktifkan lewat pengaturan situs browser.",
-      );
-      return;
-    }
-    setNotifInfoBanner(
-      reminders && reminders.urgentCount > 0
-        ? `Notifikasi aktif. Ada ${reminders.urgentCount} pinjaman mendekati atau lewat jatuh tempo.`
-        : "Notifikasi aktif. Tidak ada pinjaman jatuh tempo saat ini.",
-    );
-  }, [reminders]);
-
-  const refreshSecurityStatus = useCallback(() => {
-    void fetchSecurityStatus(token, onUnauthorized)
-      .then((sec) => {
-        setSecurityStatus(sec);
-        setBiometricStatus({
-          enabled: sec.webauthnEnabled,
-          count: sec.webauthnCount,
-        });
-      })
-      .catch(() => {
-        void getWebAuthnStatus()
-          .then((status) => setBiometricStatus(status))
-          .catch(() => {});
-      });
-  }, [token, onUnauthorized]);
-
-  useEffect(() => {
-    refreshSecurityStatus();
-  }, [refreshSecurityStatus]);
 
   // Unified single-slot History API handler shared by Image Lightbox, Message Action Menu,
   // & SplitBillShareSheet so Android Back closes whichever overlay is active without races.
@@ -389,6 +308,15 @@ export function ChatTab({
     onResetSuccess: handleResetSuccess,
     onImageUrlReplaced: handleImageUrlReplaced,
   });
+
+  useEffect(() => {
+    onRegisterResetChat?.(async () => {
+      await sendText("/reset");
+    });
+    return () => {
+      onRegisterResetChat?.(null);
+    };
+  }, [onRegisterResetChat, sendText]);
 
   const handleScroll = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -626,27 +554,6 @@ export function ChatTab({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">
-      <ChatHeader
-        urgentDebtCount={reminders?.urgentCount ?? 0}
-        onBellClick={() => void handleBellClick()}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
-
-      {/* Notification Info Banner */}
-      {notifInfoBanner && (
-        <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-200">
-          <span>{notifInfoBanner}</span>
-          <button
-            type="button"
-            onClick={() => setNotifInfoBanner(null)}
-            className="rounded p-1 hover:bg-emerald-200/50"
-            aria-label="Tutup info notifikasi"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
       {/* Error Banner */}
       {errorBanner && (
         <div
@@ -944,75 +851,10 @@ export function ChatTab({
         onUnauthorized={onUnauthorized}
         manageHistory={false}
         onClose={() => closeActiveOverlay("ui")}
-        onOpenPaymentSettings={() => setIsSettingsOpen(true)}
-      />
-
-      <SettingsSheet
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        token={token}
-        onUnauthorized={onUnauthorized}
-        securityStatus={securityStatus}
-        biometricStatus={biometricStatus}
-        notifPermission={notifPermission}
-        urgentDebtCount={reminders?.urgentCount ?? 0}
-        isResettingChat={isSending}
-        onOpenBiometric={() => {
-          setBiometricMode("biometric");
-          setIsBiometricOpen(true);
+        onOpenPaymentSettings={() => {
+          closeActiveOverlay("ui");
+          onOpenPaymentSettings?.();
         }}
-        onOpenChangePin={() => {
-          setBiometricMode("change_pin");
-          setIsBiometricOpen(true);
-        }}
-        onOpenChangeEmail={() => setIsChangeEmailOpen(true)}
-        onOpenExportCsv={() => setIsExportCsvOpen(true)}
-        onRequestNotifications={handleBellClick}
-        onConfirmResetChat={async () => {
-          await sendText("/reset");
-        }}
-        onLogout={onLogout}
-      />
-
-      <BiometricSheet
-        isOpen={isBiometricOpen}
-        onClose={() => setIsBiometricOpen(false)}
-        token={token}
-        onUnauthorized={onUnauthorized}
-        status={biometricStatus}
-        onStatusChange={(next) => {
-          setBiometricStatus(next);
-          refreshSecurityStatus();
-        }}
-        onSessionUpdate={onSessionUpdate}
-        mode={biometricMode}
-      />
-
-      <ChangeEmailSheet
-        isOpen={isChangeEmailOpen}
-        onClose={() => setIsChangeEmailOpen(false)}
-        token={token}
-        currentMaskedEmail={securityStatus?.maskedEmail ?? null}
-        onUnauthorized={onUnauthorized}
-        onEmailUpdated={(nextMaskedEmail) => {
-          setSecurityStatus((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  maskedEmail: nextMaskedEmail,
-                  emailConfigured: true,
-                }
-              : prev,
-          );
-          refreshSecurityStatus();
-        }}
-      />
-
-      <ExportCsvSheet
-        isOpen={isExportCsvOpen}
-        onClose={() => setIsExportCsvOpen(false)}
-        token={token}
-        onUnauthorized={onUnauthorized}
       />
 
       <QuickEditTransactionSheet

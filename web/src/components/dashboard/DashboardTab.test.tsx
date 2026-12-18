@@ -194,6 +194,14 @@ describe("DashboardTab", () => {
 
     await user.click(debtCard);
     expect(onGoToDebts).toHaveBeenCalledTimes(1);
+
+    // Floating + Catat button is present on Dashboard
+    expect(screen.getByTestId("quick-add-fab")).toBeInTheDocument();
+
+    // Unified Analytics tabs switch cleanly between Tren, Proporsi, and Budget
+    await user.click(screen.getByRole("tab", { name: /Budget/i }));
+    expect(screen.getByText("Pantauan Budget")).toBeInTheDocument();
+    expect(screen.getByText("Makanan & Minuman")).toBeInTheDocument();
   });
 
   it("prevents race conditions (AUD-06) when switching months rapidly by discarding stale out-of-order responses", async () => {

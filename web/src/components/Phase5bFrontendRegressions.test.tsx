@@ -526,6 +526,7 @@ describe("Fase 5B — Frontend Sync, Dashboard, Security Headers, Excel & DR Reg
       </FinancialDataProvider>,
     );
 
+    await user.click(await screen.findByRole("tab", { name: /Budget/i }));
     await screen.findByText("Kopi");
     // 79% must be "Aman" (threshold aligned to >= 80%), NOT "Hampir mentok"
     expect(screen.getByText("Aman")).toBeInTheDocument();

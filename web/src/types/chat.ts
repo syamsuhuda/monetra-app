@@ -141,7 +141,7 @@ export interface AuthSession {
   expiresAt: string;
 }
 
-export type AppTab = "chat" | "dashboard" | "history";
+export type AppTab = "chat" | "history" | "dashboard" | "bills" | "settings";
 
 export type TransactionType =
   | "income"

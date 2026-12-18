@@ -102,6 +102,9 @@ describe("HistoryTab adjustment sign & filter", () => {
       expect(screen.getByText("+Rp450.000")).toBeInTheDocument();
     });
 
+    // Floating + Catat button must not render on HistoryTab (exclusive to Dashboard)
+    expect(screen.queryByTestId("quick-add-fab")).not.toBeInTheDocument();
+
     expect(screen.getByText("-Rp125.000")).toBeInTheDocument();
     expect(screen.getByText("+Rp75.000")).toBeInTheDocument();
     // Filter chip + row badges for Penyesuaian

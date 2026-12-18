@@ -98,31 +98,29 @@ export function EmergencyFundCard({
       <section
         data-testid="emergency-fund-card"
         aria-label="Dana Darurat dan Ketahanan"
-        className="min-w-0 rounded-3xl border border-monetra-lightBorder bg-monetra-lightCard p-4 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+        className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-monetra-lightBorder bg-monetra-lightCard px-3.5 py-3 shadow-sm dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
       >
-        <div className="flex items-center gap-1.5">
-          <ShieldCheck
-            className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
-            aria-hidden="true"
-          />
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-            Dana Darurat &amp; Ketahanan
-          </h2>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+              Dana Darurat
+            </h2>
+            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              Belum ada dompet dana darurat
+            </p>
+          </div>
         </div>
-
-        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-          Belum ada dompet yang ditandai sebagai Dana Darurat. Tandai rekening
-          tabungan khusus agar saldo harianmu tetap rapi dan ketahanan bulanan
-          otomatis terhitung.
-        </p>
 
         <button
           type="button"
           onClick={onOpenWalletManager}
-          className="mt-3 inline-flex touch-manipulation items-center gap-1.5 rounded-xl bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300"
+          className="inline-flex shrink-0 cursor-pointer touch-manipulation items-center gap-1 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300"
         >
           <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Atur di Kelola Dompet</span>
+          <span>Atur</span>
         </button>
       </section>
     );

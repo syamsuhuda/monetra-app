@@ -1,33 +1,57 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   CalendarClock,
   MessageCircle,
   ReceiptText,
+  Settings,
   X,
 } from "lucide-react";
 import { AppUpdateModal } from "./components/AppUpdateModal";
+import { BillsTab, type BillsSubTabKey } from "./components/BillsTab";
+import { BiometricSheet } from "./components/BiometricSheet";
+import { ChangeEmailSheet } from "./components/ChangeEmailSheet";
 import { ChatTab } from "./components/chat/ChatTab";
 import { DashboardTab } from "./components/DashboardTab";
+import { ExportCsvSheet } from "./components/ExportCsvSheet";
 import { HistoryTab } from "./components/HistoryTab";
 import { PinLoginScreen } from "./components/PinLoginScreen";
+import {
+  SettingsSheet,
+  type SettingsSubView,
+} from "./components/SettingsSheet";
 import {
   FinancialDataProvider,
   useFinancialData,
 } from "./context/FinancialDataContext";
 import { useAppUpdate } from "./hooks/useAppUpdate";
 import { useVisualViewportHeight } from "./hooks/useVisualViewportHeight";
-import { clearSession, fetchDebtReminders, getStoredSession } from "./lib/api";
+import {
+  clearSession,
+  fetchDebtReminders,
+  fetchSecurityStatus,
+  getStoredSession,
+  getWebAuthnStatus,
+  type SecurityStatusResponse,
+  type WebAuthnStatus,
+} from "./lib/api";
 import type {
   AppTab,
   AuthSession,
   DebtRemindersResponse,
 } from "./types/chat";
 
-const TABS: Array<{ id: AppTab; label: string; icon: typeof MessageCircle }> = [
+const TABS: Array<{
+  id: AppTab;
+  label: string;
+  icon: typeof MessageCircle;
+  isCenter?: boolean;
+}> = [
   { id: "chat", label: "Chat", icon: MessageCircle },
-  { id: "dashboard", label: "Dashboard", icon: BarChart3 },
   { id: "history", label: "Riwayat", icon: ReceiptText },
+  { id: "dashboard", label: "Dashboard", icon: BarChart3, isCenter: true },
+  { id: "bills", label: "Tagihan", icon: CalendarClock },
+  { id: "settings", label: "Setelan", icon: Settings },
 ];
 
 const NOTIF_STORAGE_KEY = "monetra_debt_notif_date";
@@ -79,18 +103,89 @@ function AuthenticatedShell({
   const { dataVersion } = useFinancialData();
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [queuedPrompt, setQueuedPrompt] = useState<string | null>(null);
-  const [historySubTab, setHistorySubTab] = useState<
-    "transactions" | "bills" | "debts"
-  >("transactions");
+  const [billsSubTab, setBillsSubTab] = useState<BillsSubTabKey>("bills");
   const [payDebtId, setPayDebtId] = useState<string | null>(null);
   const [reminders, setReminders] = useState<DebtRemindersResponse | null>(
     null,
   );
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(false);
+  const [securityStatus, setSecurityStatus] =
+    useState<SecurityStatusResponse | null>(null);
+  const [biometricStatus, setBiometricStatus] = useState<WebAuthnStatus | null>(
+    null,
+  );
+  const [isBiometricOpen, setIsBiometricOpen] = useState(false);
+  const [biometricMode, setBiometricMode] = useState<
+    "biometric" | "change_pin"
+  >("biometric");
+  const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false);
+  const [isExportCsvOpen, setIsExportCsvOpen] = useState(false);
+  const [settingsSubView, setSettingsSubView] =
+    useState<SettingsSubView>("main");
+  const [isResettingChat, setIsResettingChat] = useState(false);
+  const resetChatHandlerRef = useRef<(() => Promise<void>) | null>(null);
+  const [notifInfoBanner, setNotifInfoBanner] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState<
+    NotificationPermission | "unsupported"
+  >(() =>
+    typeof window !== "undefined" && "Notification" in window
+      ? Notification.permission
+      : "unsupported",
+  );
   const { isKeyboardOpen } = useVisualViewportHeight({
     lockViewportPan: activeTab === "chat",
   });
   const hideBottomNavForKeyboard = activeTab === "chat" && isKeyboardOpen;
+
+  const refreshSecurityStatus = useCallback(() => {
+    void fetchSecurityStatus(session.token, onUnauthorized)
+      .then((sec) => {
+        setSecurityStatus(sec);
+        setBiometricStatus({
+          enabled: sec.webauthnEnabled,
+          count: sec.webauthnCount,
+        });
+      })
+      .catch(() => {
+        void getWebAuthnStatus()
+          .then((status) => setBiometricStatus(status))
+          .catch(() => {});
+      });
+  }, [session.token, onUnauthorized]);
+
+  useEffect(() => {
+    refreshSecurityStatus();
+  }, [refreshSecurityStatus]);
+
+  const handleRequestNotifications = useCallback(async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifPermission("unsupported");
+      setNotifInfoBanner("Browser ini tidak mendukung notifikasi.");
+      return;
+    }
+    if (Notification.permission === "default") {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      setNotifInfoBanner(
+        perm === "granted"
+          ? "Notifikasi pengingat pinjaman aktif."
+          : "Izin notifikasi ditolak di browser.",
+      );
+      return;
+    }
+    setNotifPermission(Notification.permission);
+    if (Notification.permission === "denied") {
+      setNotifInfoBanner(
+        "Izin notifikasi diblokir. Aktifkan lewat pengaturan situs browser.",
+      );
+      return;
+    }
+    setNotifInfoBanner(
+      reminders && reminders.urgentCount > 0
+        ? `Notifikasi aktif. Ada ${reminders.urgentCount} pinjaman mendekati atau lewat jatuh tempo.`
+        : "Notifikasi aktif. Tidak ada pinjaman jatuh tempo saat ini.",
+    );
+  }, [reminders]);
 
   const loadReminders = useCallback(
     async (signal?: AbortSignal) => {
@@ -118,9 +213,31 @@ function AuthenticatedShell({
   }, []);
 
   const handleGoToDebts = useCallback((debtId?: string) => {
-    setHistorySubTab("debts");
+    setBillsSubTab("debts");
     if (debtId) setPayDebtId(debtId);
-    setActiveTab("history");
+    setActiveTab("bills");
+  }, []);
+
+  const handleOpenPaymentSettings = useCallback(() => {
+    setSettingsSubView("payment_accounts");
+    setActiveTab("settings");
+  }, []);
+
+  const handleRegisterResetChat = useCallback(
+    (handler: (() => Promise<void>) | null) => {
+      resetChatHandlerRef.current = handler;
+    },
+    [],
+  );
+
+  const handleConfirmResetChat = useCallback(async () => {
+    if (!resetChatHandlerRef.current) return;
+    setIsResettingChat(true);
+    try {
+      await resetChatHandlerRef.current();
+    } finally {
+      setIsResettingChat(false);
+    }
   }, []);
 
   const urgentDebt = reminders?.overdue[0] ?? reminders?.dueSoon[0] ?? null;
@@ -184,7 +301,6 @@ function AuthenticatedShell({
               isActive={activeTab === "chat"}
               isKeyboardOpen={isKeyboardOpen}
               onUnauthorized={onUnauthorized}
-              onLogout={onLogout}
               queuedMessage={queuedPrompt}
               onConsumeQueuedMessage={() => setQueuedPrompt(null)}
               reminders={reminders}
@@ -194,7 +310,8 @@ function AuthenticatedShell({
                   prev ? { ...prev, needsDailyChatReminder: false } : prev,
                 );
               }}
-              onSessionUpdate={onSessionUpdate}
+              onOpenPaymentSettings={handleOpenPaymentSettings}
+              onRegisterResetChat={handleRegisterResetChat}
             />
           </div>
 
@@ -205,7 +322,6 @@ function AuthenticatedShell({
               onGoToChatWithPrompt={handleGoToChatWithPrompt}
               onGoToDebts={handleGoToDebts}
               onGoToHistory={() => {
-                setHistorySubTab("transactions");
                 setActiveTab("history");
               }}
             />
@@ -216,51 +332,120 @@ function AuthenticatedShell({
               token={session.token}
               onUnauthorized={onUnauthorized}
               onGoToChatWithPrompt={handleGoToChatWithPrompt}
-              initialSubTab={historySubTab}
+            />
+          )}
+
+          {activeTab === "bills" && (
+            <BillsTab
+              token={session.token}
+              onUnauthorized={onUnauthorized}
+              initialSubTab={billsSubTab}
               initialPayDebtId={payDebtId}
               urgentDebtCount={reminders?.urgentCount ?? 0}
               onConsumedPayIntent={() => setPayDebtId(null)}
               onRemindersChanged={() => void loadReminders()}
             />
           )}
+
+          {activeTab === "settings" && (
+            <SettingsSheet
+              mode="page"
+              isOpen
+              onClose={() => setActiveTab("dashboard")}
+              initialSubView={settingsSubView}
+              onSubViewConsumed={() => setSettingsSubView("main")}
+              token={session.token}
+              onUnauthorized={onUnauthorized}
+              securityStatus={securityStatus}
+              biometricStatus={biometricStatus}
+              notifPermission={notifPermission}
+              notifInfoBanner={notifInfoBanner}
+              onDismissNotifBanner={() => setNotifInfoBanner(null)}
+              urgentDebtCount={reminders?.urgentCount ?? 0}
+              isResettingChat={isResettingChat}
+              onOpenBiometric={() => {
+                setBiometricMode("biometric");
+                setIsBiometricOpen(true);
+              }}
+              onOpenChangePin={() => {
+                setBiometricMode("change_pin");
+                setIsBiometricOpen(true);
+              }}
+              onOpenChangeEmail={() => setIsChangeEmailOpen(true)}
+              onOpenExportCsv={() => setIsExportCsvOpen(true)}
+              onRequestNotifications={handleRequestNotifications}
+              onConfirmResetChat={handleConfirmResetChat}
+              onLogout={onLogout}
+            />
+          )}
         </main>
 
-        {/* Bottom 3-Tab Navigation Bar (auto-hidden on mobile Chat while keyboard is open) */}
+        {/* Bottom 5-Slot Navigation Bar (auto-hidden on mobile Chat while keyboard is open) */}
         {!hideBottomNavForKeyboard && (
           <nav
             aria-label="Navigasi utama"
-            className="safe-pb flex-none shrink-0 border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95"
+            className="safe-pb relative z-20 flex-none shrink-0 border-t border-slate-200/90 bg-white/95 px-1.5 pt-1 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95"
           >
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-5 items-end">
               {TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
                 const showBadge =
-                  tab.id === "history" &&
+                  tab.id === "bills" &&
                   reminders !== null &&
                   reminders.urgentCount > 0;
+
+                if (tab.isCenter) {
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={() => setActiveTab(tab.id)}
+                      className="group relative flex min-h-[54px] cursor-pointer touch-manipulation flex-col items-center justify-end pb-1 text-[10px] font-bold transition-transform duration-100 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 rounded-xl"
+                    >
+                      <span
+                        className={`-mt-5 mb-0.5 flex h-12 w-12 items-center justify-center rounded-full shadow-md ring-4 ring-white transition-all duration-150 dark:ring-slate-900 ${
+                          isActive
+                            ? "bg-emerald-600 text-white shadow-emerald-600/35 dark:bg-emerald-500 dark:text-slate-950"
+                            : "bg-emerald-500 text-white shadow-emerald-500/25 group-hover:bg-emerald-600 dark:bg-emerald-600 dark:group-hover:bg-emerald-500"
+                        }`}
+                      >
+                        <Icon
+                          className="h-5 w-5"
+                          strokeWidth={isActive ? 2.4 : 2.1}
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span
+                        className={
+                          isActive
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-slate-500 dark:text-slate-400"
+                        }
+                      >
+                        {tab.label}
+                      </span>
+                    </button>
+                  );
+                }
+
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`relative flex min-h-[48px] touch-manipulation flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[11px] font-bold transition-all duration-100 active:scale-[0.96] ${
+                    className={`relative flex min-h-[54px] cursor-pointer touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-semibold transition-colors duration-100 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                       isActive
-                        ? "border border-emerald-200/80 bg-emerald-50 text-emerald-700 shadow-[0_1px_2px_rgba(16,185,129,0.08)] dark:border-emerald-800/70 dark:bg-emerald-950/70 dark:text-emerald-300"
-                        : "border border-transparent text-slate-500 hover:bg-slate-100/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200"
+                        ? "font-bold text-emerald-700 dark:text-emerald-400"
+                        : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                     }`}
                   >
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-0.5 h-0.5 w-6 rounded-full bg-emerald-500 dark:bg-emerald-400"
-                      />
-                    )}
                     <div className="relative">
                       <Icon
                         className="h-5 w-5"
-                        strokeWidth={isActive ? 2.4 : 2}
+                        strokeWidth={isActive ? 2.3 : 1.9}
                         aria-hidden="true"
                       />
                       {showBadge && (
@@ -276,6 +461,47 @@ function AuthenticatedShell({
             </div>
           </nav>
         )}
+
+        <BiometricSheet
+          isOpen={isBiometricOpen}
+          onClose={() => setIsBiometricOpen(false)}
+          token={session.token}
+          onUnauthorized={onUnauthorized}
+          status={biometricStatus}
+          onStatusChange={(next) => {
+            setBiometricStatus(next);
+            refreshSecurityStatus();
+          }}
+          onSessionUpdate={onSessionUpdate}
+          mode={biometricMode}
+        />
+
+        <ChangeEmailSheet
+          isOpen={isChangeEmailOpen}
+          onClose={() => setIsChangeEmailOpen(false)}
+          token={session.token}
+          currentMaskedEmail={securityStatus?.maskedEmail ?? null}
+          onUnauthorized={onUnauthorized}
+          onEmailUpdated={(nextMaskedEmail) => {
+            setSecurityStatus((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    maskedEmail: nextMaskedEmail,
+                    emailConfigured: true,
+                  }
+                : prev,
+            );
+            refreshSecurityStatus();
+          }}
+        />
+
+        <ExportCsvSheet
+          isOpen={isExportCsvOpen}
+          onClose={() => setIsExportCsvOpen(false)}
+          token={session.token}
+          onUnauthorized={onUnauthorized}
+        />
       </div>
     </div>
   );
