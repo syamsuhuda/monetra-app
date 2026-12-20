@@ -328,8 +328,8 @@ describe('hasSplitCaptionIntent', () => {
 });
 
 describe('buildAdaptiveThinkingConfig', () => {
-  it('returns thinkingLevel: low for non-lite models (including gemini-4-hydrogen) and undefined for lite models', () => {
-    expect(buildAdaptiveThinkingConfig('gemini-4-hydrogen')).toEqual({
+  it('returns thinkingLevel: low for non-lite models (including gemini-helium) and undefined for lite models', () => {
+    expect(buildAdaptiveThinkingConfig('gemini-helium')).toEqual({
       thinkingLevel: 'low',
     });
     expect(buildAdaptiveThinkingConfig('gemini-3.8-flash')).toEqual({
@@ -350,7 +350,7 @@ describe('mapSplitInstructions thinkingConfig & defensive retry', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sends thinkingLevel: low without deprecated sampling params on gemini-4-hydrogen and retries without thinkingConfig on HTTP 400 thinking error', async () => {
+  it('sends thinkingLevel: low without deprecated sampling params on gemini-helium and retries without thinkingConfig on HTTP 400 thinking error', async () => {
     const validSplitPayload = {
       candidates: [
         {
@@ -389,8 +389,8 @@ describe('mapSplitInstructions thinkingConfig & defensive retry', () => {
     const res = await mapSplitInstructions(
       {
         AI_API_KEY: 'test-key',
-        AI_VISION_MODEL: 'gemini-4-hydrogen',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_VISION_MODEL: 'gemini-helium',
+        AI_AGENT_MODEL: 'gemini-helium',
         AI_FALLBACK_MODEL: 'gemini-3.8-flash',
       },
       [{ name: 'Gelato Medium', qty: 2, unit_price: 50000, subtotal: 100000 }],
@@ -400,8 +400,8 @@ describe('mapSplitInstructions thinkingConfig & defensive retry', () => {
 
     expect(res.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-4-hydrogen:generateContent');
-    expect(fetchMock.mock.calls[1][0]).toContain('/models/gemini-4-hydrogen:generateContent');
+    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-helium:generateContent');
+    expect(fetchMock.mock.calls[1][0]).toContain('/models/gemini-helium:generateContent');
 
     const firstBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(firstBody.generationConfig).toEqual({
@@ -588,11 +588,11 @@ describe('AI Vision Resilience (Retry + Multimodal Fallback Chain)', () => {
 
     expect(
       buildGeminiModelChain({
-        primaryModel: 'gemini-4-hydrogen',
+        primaryModel: 'gemini-helium',
         configuredFallbackModel: 'gemini-3.8-flash',
       })
     ).toEqual([
-      'gemini-4-hydrogen',
+      'gemini-helium',
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
     ]);

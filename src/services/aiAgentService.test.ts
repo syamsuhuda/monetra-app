@@ -474,12 +474,12 @@ describe('Dual-Model & Auto-Fallback (AI_AGENT_MODEL -> AI_FALLBACK_MODEL)', () 
     expect(body.generationConfig.responseMimeType).toBeUndefined();
   });
 
-  it('sends thinkingLevel: "low" on gemini-4-hydrogen without deprecated sampling params or responseMimeType', async () => {
+  it('sends thinkingLevel: "low" on gemini-helium without deprecated sampling params or responseMimeType', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           candidates: [
-            { content: { role: 'model', parts: [{ text: 'Halo dari 4 Hydrogen!' }] } },
+            { content: { role: 'model', parts: [{ text: 'Halo dari Gemini Helium!' }] } },
           ],
         }),
         { status: 200 }
@@ -491,7 +491,7 @@ describe('Dual-Model & Auto-Fallback (AI_AGENT_MODEL -> AI_FALLBACK_MODEL)', () 
       env: {
         AI_API_KEY: 'test-key',
         AI_PROVIDER: 'google',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-helium',
         AI_FALLBACK_MODEL: 'gemini-3.8-flash',
         DEFAULT_TIMEZONE: 'Asia/Jakarta',
       },
@@ -503,7 +503,7 @@ describe('Dual-Model & Auto-Fallback (AI_AGENT_MODEL -> AI_FALLBACK_MODEL)', () 
     });
 
     expect(res.status).toBe('ok');
-    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-4-hydrogen:generateContent');
+    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-helium:generateContent');
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(body.generationConfig).toEqual({
       maxOutputTokens: 2048,
@@ -1117,7 +1117,7 @@ describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI 
       env: {
         AI_API_KEY: 'test-key',
         AI_PROVIDER: 'google',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-helium',
         DEFAULT_TIMEZONE: 'Asia/Jakarta',
       },
       user: USER,
@@ -1195,7 +1195,7 @@ describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI 
       env: {
         AI_API_KEY: 'test-key',
         AI_PROVIDER: 'google',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-helium',
         DEFAULT_TIMEZONE: 'Asia/Jakarta',
       },
       user: USER,
@@ -1258,7 +1258,7 @@ describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI 
       env: {
         AI_API_KEY: 'test-key',
         AI_PROVIDER: 'google',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-helium',
         DEFAULT_TIMEZONE: 'Asia/Jakarta',
       },
       user: USER,
@@ -1323,7 +1323,7 @@ describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI 
       env: {
         AI_API_KEY: 'test-key',
         AI_PROVIDER: 'google',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-helium',
         DEFAULT_TIMEZONE: 'Asia/Jakarta',
         FALLBACK_AI_BASE_URL: 'https://openrouter.ai/api/v1',
         FALLBACK_AI_API_KEY: 'sk-or-test',
@@ -1387,7 +1387,7 @@ describe('Recurring Bills AI Agent & Anti-Ambiguity Guardrails (Gemini + OpenAI 
       env: {
         AI_API_KEY: 'test-key',
         AI_PROVIDER: 'google',
-        AI_AGENT_MODEL: 'gemini-4-hydrogen',
+        AI_AGENT_MODEL: 'gemini-helium',
         DEFAULT_TIMEZONE: 'Asia/Jakarta',
       },
       user: USER,

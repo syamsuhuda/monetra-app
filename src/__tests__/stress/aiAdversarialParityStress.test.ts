@@ -487,7 +487,7 @@ describe('Stress Test 5 — Adversarial AI Guardrails (35+ Fuzz Cases) & 19-Tool
     const env = {
       AI_API_KEY: 'test-key',
       AI_PROVIDER: 'gemini',
-      AI_AGENT_MODEL: 'gemini-4-hydrogen',
+      AI_AGENT_MODEL: 'gemini-helium',
       GEMINI_FALLBACK_MODELS: 'gemini-3.8-flash,gemini-3.5-flash-lite',
       DEFAULT_TIMEZONE: 'Asia/Jakarta',
       BOT_NAME: 'Monetra',
