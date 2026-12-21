@@ -41,18 +41,29 @@ vi.mock('../lib/supabase', () => ({
   })),
 }));
 import {
+  hashPin,
+  PBKDF2_ITERATIONS,
+  PinPepperConfigError,
+  requirePinPepper,
   requireWebAuth,
   signAuthToken,
   verifyAccessPin,
   verifyAuthToken,
+  verifyPinHash,
+  verifyPinHashWithStatus,
 } from './authService';
+import { verifyStepUpPin } from './backupService';
 import type { Env } from '../types/env';
+
+const TEST_PIN_PEPPER = 'test-auth-pin-pepper-0123456789abcdef';
+const ALT_PIN_PEPPER = 'alt-auth-pin-pepper-fedcba9876543210';
 
 const TEST_ENV: Env = {
   SUPABASE_URL: 'https://example.supabase.co',
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
   APP_ACCESS_PIN: '246810',
   APP_AUTH_SECRET: 'super-secret-auth-key-for-hmac',
+  PIN_PEPPER: TEST_PIN_PEPPER,
   APP_USER_ID: 'user-uuid-1',
   BOT_NAME: 'Monetra',
   USER_FULL_NAME: 'Syamsu Huda',
@@ -202,6 +213,253 @@ describe('authService - Single-User PIN & 30-Day HMAC-SHA256 Token', () => {
         TEST_ENV
       );
       expect(freshRes.status).toBe(200);
+    });
+  });
+
+  describe('PIN_PEPPER versioned hashing, fail-closed checks, and lazy upgrade', () => {
+    async function createLegacyHash(pin: string): Promise<string> {
+      const salt = new Uint8Array(16);
+      crypto.getRandomValues(salt);
+      const keyMaterial = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(pin),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const derivedBits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+        keyMaterial,
+        256
+      );
+      const toHex = (bytes: Uint8Array) =>
+        Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${toHex(salt)}$${toHex(new Uint8Array(derivedBits))}`;
+    }
+
+    it('hashes PIN with hmac_pbkdf2_sha256$100000$, random salts, and rejects different pepper', async () => {
+      const h1 = await hashPin('246810', TEST_PIN_PEPPER);
+      const h2 = await hashPin('246810', TEST_PIN_PEPPER);
+
+      expect(h1).toMatch(/^hmac_pbkdf2_sha256\$100000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+      expect(h2).toMatch(/^hmac_pbkdf2_sha256\$100000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+      expect(h1).not.toBe(h2);
+
+      expect(await verifyPinHash('246810', h1, TEST_PIN_PEPPER)).toBe(true);
+      expect(await verifyPinHash('000000', h1, TEST_PIN_PEPPER)).toBe(false);
+      expect(await verifyPinHash('246810', h1, ALT_PIN_PEPPER)).toBe(false);
+      expect(await verifyPinHashWithStatus('246810', h1, TEST_PIN_PEPPER)).toEqual({
+        valid: true,
+        needsRehash: false,
+      });
+    });
+
+    it('fails closed when PIN_PEPPER is missing, empty, or shorter than 32 characters', async () => {
+      const peppered = await hashPin('246810', TEST_PIN_PEPPER);
+      const legacy = await createLegacyHash('246810');
+
+      for (const badPepper of [undefined, '', '   ', 'short-pepper-only-22ch']) {
+        expect(() => requirePinPepper({ PIN_PEPPER: badPepper })).toThrow(PinPepperConfigError);
+        await expect(hashPin('246810', badPepper ?? '')).rejects.toThrow(PinPepperConfigError);
+        await expect(verifyPinHash('246810', peppered, badPepper)).rejects.toThrow(
+          PinPepperConfigError
+        );
+        await expect(verifyPinHash('246810', legacy, badPepper)).rejects.toThrow(
+          PinPepperConfigError
+        );
+      }
+    });
+
+    it('returns HTTP 503 without incrementing lockout when login PIN_PEPPER is missing or short', async () => {
+      const app = createApp();
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const peppered = await hashPin('246810', TEST_PIN_PEPPER);
+      const legacy = await createLegacyHash('246810');
+
+      for (const storedHash of [peppered, legacy]) {
+        const rpcSpy = vi.fn();
+        vi.mocked(supabaseModule.createSupabaseAdmin).mockReturnValueOnce({
+          from: vi.fn(() => ({
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { pin_hash: storedHash, token_version: 1 },
+                  error: null,
+                }),
+              }),
+            }),
+          })),
+          rpc: rpcSpy,
+        } as never);
+
+        const res = await app.request(
+          '/api/v1/auth/login',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: '246810' }),
+          },
+          { ...TEST_ENV, PIN_PEPPER: 'too-short' }
+        );
+
+        expect(res.status).toBe(503);
+        const body = (await res.json()) as { error: string };
+        expect(body.error).not.toContain('PIN_PEPPER');
+        expect(rpcSpy).not.toHaveBeenCalledWith('record_pin_failure_atomic', expect.anything());
+      }
+      errSpy.mockRestore();
+    });
+
+    it('lazily upgrades legacy pbkdf2_sha256 hash on login and uses CAS eq(pin_hash)', async () => {
+      const app = createApp();
+      const legacy = await createLegacyHash('246810');
+      let updatedPinHash = '';
+      const casEqCalls: Array<[string, string]> = [];
+
+      vi.mocked(supabaseModule.createSupabaseAdmin).mockReturnValueOnce({
+        from: vi.fn(() => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { pin_hash: legacy, token_version: 3 },
+                error: null,
+              }),
+            }),
+          }),
+          update: (patch: { pin_hash?: string; updated_at?: string }) => {
+            updatedPinHash = patch.pin_hash ?? '';
+            return {
+              eq: (col: string, val: string) => {
+                casEqCalls.push([col, val]);
+                return {
+                  eq: async (col2: string, val2: string) => {
+                    casEqCalls.push([col2, val2]);
+                    return { error: null };
+                  },
+                };
+              },
+            };
+          },
+        })),
+        rpc: vi.fn(async () => ({
+          data: [{ was_hard_locked: false, previous_lockout_level: 0 }],
+          error: null,
+        })),
+      } as never);
+
+      const res = await app.request(
+        '/api/v1/auth/login',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin: '246810' }),
+        },
+        TEST_ENV
+      );
+
+      expect(res.status).toBe(200);
+      expect(updatedPinHash).toMatch(/^hmac_pbkdf2_sha256\$100000\$/);
+      expect(await verifyPinHash('246810', updatedPinHash, TEST_PIN_PEPPER)).toBe(true);
+      expect(casEqCalls).toEqual([
+        ['user_id', TEST_ENV.APP_USER_ID!],
+        ['pin_hash', legacy],
+      ]);
+    });
+
+    it('still allows verified login and logs safe error when lazy upgrade DB update fails', async () => {
+      const app = createApp();
+      const legacy = await createLegacyHash('246810');
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      vi.mocked(supabaseModule.createSupabaseAdmin).mockReturnValueOnce({
+        from: vi.fn(() => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { pin_hash: legacy, token_version: 1 },
+                error: null,
+              }),
+            }),
+          }),
+          update: () => ({
+            eq: () => ({
+              eq: async () => ({ error: { code: '08006', message: 'transient outage' } }),
+            }),
+          }),
+        })),
+        rpc: vi.fn(async () => ({
+          data: [{ was_hard_locked: false, previous_lockout_level: 0 }],
+          error: null,
+        })),
+      } as never);
+
+      const res = await app.request(
+        '/api/v1/auth/login',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin: '246810' }),
+        },
+        TEST_ENV
+      );
+
+      expect(res.status).toBe(200);
+      expect(errSpy).toHaveBeenCalledWith(
+        '[auth-security] Lazy PIN hash upgrade failed:',
+        { code: '08006' }
+      );
+      const logged = JSON.stringify(errSpy.mock.calls);
+      expect(logged).not.toContain('246810');
+      expect(logged).not.toContain(TEST_PIN_PEPPER);
+      errSpy.mockRestore();
+    });
+
+    it('verifyStepUpPin fails closed (503, no lockout) without PIN_PEPPER and lazily upgrades legacy hash', async () => {
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const legacy = await createLegacyHash('246810');
+      const rpcSpy = vi.fn(async () => ({
+        data: [{ was_hard_locked: false, previous_lockout_level: 0 }],
+        error: null,
+      }));
+      let upgradedHash = '';
+      const mockDb = {
+        from: vi.fn(() => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { pin_hash: legacy, token_version: 1 },
+                error: null,
+              }),
+            }),
+          }),
+          update: (patch: { pin_hash?: string }) => ({
+            eq: () => ({
+              eq: async () => {
+                upgradedHash = patch.pin_hash ?? '';
+                return { error: null };
+              },
+            }),
+          }),
+        })),
+        rpc: rpcSpy,
+      };
+
+      const failRes = await verifyStepUpPin(
+        mockDb as never,
+        { ...TEST_ENV, PIN_PEPPER: undefined },
+        '246810'
+      );
+      expect(failRes.ok).toBe(false);
+      if (!failRes.ok) {
+        expect(failRes.status).toBe(503);
+        expect(failRes.body.error).not.toContain('PIN_PEPPER');
+      }
+      expect(rpcSpy).not.toHaveBeenCalledWith('record_pin_failure_atomic', expect.anything());
+
+      const okRes = await verifyStepUpPin(mockDb as never, TEST_ENV, '246810');
+      expect(okRes).toEqual({ ok: true });
+      expect(upgradedHash).toMatch(/^hmac_pbkdf2_sha256\$100000\$/);
+      errSpy.mockRestore();
     });
   });
 });

@@ -19,10 +19,13 @@ import {
 import { computeWibQueryRange, type TransactionService } from './transactionService';
 import { verifyAuthenticationAndIssueToken } from './webauthnService';
 
+const TEST_PIN_PEPPER = 'test-audit-pin-pepper-0123456789abcdef';
+
 const TEST_ENV: Env = {
   SUPABASE_URL: 'https://example.supabase.co',
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
   APP_AUTH_SECRET: 'audit-regression-secret-12345',
+  PIN_PEPPER: TEST_PIN_PEPPER,
   APP_USER_ID: 'u-audit-1',
   DEFAULT_TIMEZONE: 'Asia/Jakarta',
   META_GRAPH_API_VERSION: 'v21.0',
@@ -610,7 +613,7 @@ describe('Audit Regression Tests (AUD-07: Persistent Atomic PIN Brute-Force Lock
 
   it('[AUD-07 / 035] returns 400 for non-6-digit PIN, 401 with decreasing remainingAttempts (4->3->2->1), 423 PIN_LOCKED (5m) on 5th failure with Retry-After + intrusion alert, and blocks even valid PIN while locked without verifying hash', async () => {
     const app = createApp();
-    const validPinHash = await hashPin('246810');
+    const validPinHash = await hashPin('246810', TEST_PIN_PEPPER);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const alertSpy = vi
       .spyOn(securityAlertModule, 'dispatchPinIntrusionAlert')
@@ -734,7 +737,7 @@ describe('Audit Regression Tests (AUD-07: Persistent Atomic PIN Brute-Force Lock
     expect(statusJson.webauthnEnabled).toBe(true);
 
     // Attempt during active lockout with CORRECT PIN must STILL return 423 WITHOUT verifying hash, incrementing counter, or re-sending alert
-    const verifySpy = vi.spyOn(authServiceModule, 'verifyPinHash');
+    const verifySpy = vi.spyOn(authServiceModule, 'verifyPinHashWithStatus');
     const recordCountBefore = mockDb.recordCalls.length;
     const blockedRes = await app.request(
       '/api/v1/auth/login',
@@ -758,7 +761,7 @@ describe('Audit Regression Tests (AUD-07: Persistent Atomic PIN Brute-Force Lock
     expect(computePinLockoutMinutes(3)).toBe(60);
 
     const app = createApp();
-    const validPinHash = await hashPin('246810');
+    const validPinHash = await hashPin('246810', TEST_PIN_PEPPER);
     let currentNow = Date.UTC(2026, 10, 24, 0, 0, 0);
     vi.spyOn(Date, 'now').mockImplementation(() => currentNow);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -839,7 +842,7 @@ describe('Audit Regression Tests (AUD-07: Persistent Atomic PIN Brute-Force Lock
 
     // Spam 5 more times while hard-locked (even with valid PIN after 24h) -> STILL 423 PIN_HARD_LOCKED, ZERO hash checks, ZERO extra alerts
     currentNow += 24 * 60 * 60_000;
-    const verifySpy = vi.spyOn(authServiceModule, 'verifyPinHash');
+    const verifySpy = vi.spyOn(authServiceModule, 'verifyPinHashWithStatus');
     for (let i = 0; i < 3; i++) {
       const spamRes = await app.request(
         '/api/v1/auth/login',
@@ -875,7 +878,7 @@ describe('Audit Regression Tests (AUD-07: Persistent Atomic PIN Brute-Force Lock
 
   it('[035] resets cumulative counter to 0 on valid PIN login after temporary cooldown expires', async () => {
     const app = createApp();
-    const validPinHash = await hashPin('246810');
+    const validPinHash = await hashPin('246810', TEST_PIN_PEPPER);
     let currentNow = Date.UTC(2026, 10, 24, 2, 0, 0);
     vi.spyOn(Date, 'now').mockImplementation(() => currentNow);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -929,7 +932,7 @@ describe('Audit Regression Tests (AUD-07: Persistent Atomic PIN Brute-Force Lock
 
   it('[AUD-07] fails closed (HTTP 503, no DB detail leak) when lockout RPC fails on wrong PIN', async () => {
     const app = createApp();
-    const validPinHash = await hashPin('246810');
+    const validPinHash = await hashPin('246810', TEST_PIN_PEPPER);
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     vi.spyOn(supabaseModule, 'createSupabaseAdmin').mockReturnValue({

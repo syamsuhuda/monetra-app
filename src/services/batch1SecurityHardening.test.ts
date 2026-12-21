@@ -14,6 +14,7 @@ import type { TransactionService } from './transactionService';
 import * as webauthnModule from './webauthnService';
 
 const AUTH_SECRET = 'test-batch1-auth-secret-0123456789';
+const TEST_PIN_PEPPER = 'test-batch1-pin-pepper-0123456789abcdef';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 
 const BASE_ENV: Env = {
@@ -21,6 +22,7 @@ const BASE_ENV: Env = {
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
   APP_ACCESS_PIN: '123456',
   APP_AUTH_SECRET: AUTH_SECRET,
+  PIN_PEPPER: TEST_PIN_PEPPER,
   APP_USER_ID: USER_ID,
   RESEND_API_KEY: 're_test_key',
   RECOVERY_EMAIL: 'owner@example.com',
@@ -163,7 +165,7 @@ describe('Batch 1 (#2) — POST /api/v1/auth/logout-all', () => {
   });
 
   it('rejects wrong PIN with 401 INVALID_PIN, records lockout failure, and does not revoke tokens', async () => {
-    const pinHash = await hashPin('654321');
+    const pinHash = await hashPin('654321', TEST_PIN_PEPPER);
     const mockDb = makeSecurityDb({ pinHash, tokenVersion: 1 });
     vi.spyOn(supabaseModule, 'createSupabaseAdmin').mockReturnValue(mockDb as never);
 
@@ -197,7 +199,7 @@ describe('Batch 1 (#2) — POST /api/v1/auth/logout-all', () => {
   });
 
   it('bumps token_version on valid PIN so the previous Bearer token is immediately rejected 401', async () => {
-    const pinHash = await hashPin('654321');
+    const pinHash = await hashPin('654321', TEST_PIN_PEPPER);
     const mockDb = makeSecurityDb({ pinHash, tokenVersion: 1 });
     vi.spyOn(supabaseModule, 'createSupabaseAdmin').mockReturnValue(mockDb as never);
 

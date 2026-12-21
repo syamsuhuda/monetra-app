@@ -51,6 +51,7 @@ export interface Env {
   APP_USER_ID?: string;
   APP_ACCESS_PIN?: string;
   APP_AUTH_SECRET?: string;
+  PIN_PEPPER?: string;
 
   // Email Recovery (Resend)
   RESEND_API_KEY?: string;

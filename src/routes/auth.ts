@@ -15,12 +15,15 @@ import {
   incrementTokenVersionAtomic,
   PIN_RECOVERY_METHODS,
   PinLockoutServiceError,
+  PinPepperConfigError,
   recordPinFailureAtomic,
+  requirePinPepper,
   requireWebAuth,
   resetPinLockoutAtomic,
   signAuthToken,
+  upgradePinHashToPeppered,
   verifyAccessPin,
-  verifyPinHash,
+  verifyPinHashWithStatus,
 } from '../services/authService';
 import { verifyStepUpPin } from '../services/backupService';
 import {
@@ -261,8 +264,28 @@ authRoutes.post('/auth/login', async (c) => {
   }
 
   let isPinValid = false;
+  let needsRehash = false;
+  let validPepper: string | null = null;
   if (settings.pinHash) {
-    isPinValid = await verifyPinHash(parsed.data.pin, settings.pinHash);
+    try {
+      validPepper = requirePinPepper(c.env);
+      const verifyRes = await verifyPinHashWithStatus(
+        parsed.data.pin,
+        settings.pinHash,
+        validPepper
+      );
+      isPinValid = verifyRes.valid;
+      needsRehash = verifyRes.needsRehash;
+    } catch (err) {
+      if (err instanceof PinPepperConfigError) {
+        console.error('[auth-security] Fail-closed PIN configuration error:', err.message);
+        return c.json(
+          { error: 'Layanan keamanan sementara tidak tersedia. Coba lagi sebentar ya.' },
+          503
+        );
+      }
+      throw err;
+    }
   } else {
     if (!c.env.APP_ACCESS_PIN) {
       return c.json(
@@ -349,6 +372,16 @@ authRoutes.post('/auth/login', async (c) => {
   }
 
   await resetPinLockoutAtomic(supabase, subject);
+
+  if (needsRehash && settings.pinHash && validPepper) {
+    await upgradePinHashToPeppered(
+      supabase,
+      subject,
+      parsed.data.pin,
+      validPepper,
+      settings.pinHash
+    );
+  }
 
   const signed = await signAuthToken(
     c.env.APP_AUTH_SECRET,

@@ -8,6 +8,9 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const PBKDF2_ITERATIONS = 100_000;
+export const MIN_PIN_PEPPER_LENGTH = 32;
+export const PIN_HASH_SCHEME_PEPPERED = 'hmac_pbkdf2_sha256';
+export const PIN_HASH_SCHEME_LEGACY = 'pbkdf2_sha256';
 export const PIN_MAX_ATTEMPTS = 5;
 export const PIN_HARD_LOCK_ATTEMPTS = 20;
 export const PIN_LOCKOUT_DURATIONS_MINUTES = {
@@ -83,6 +86,18 @@ export class PinLockoutServiceError extends Error {
     super(message);
     this.name = 'PinLockoutServiceError';
   }
+}
+
+export class PinPepperConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PinPepperConfigError';
+  }
+}
+
+export interface PinVerificationResult {
+  valid: boolean;
+  needsRehash: boolean;
 }
 
 const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
@@ -270,16 +285,53 @@ function hexToBytes(hex: string): Uint8Array | null {
   return out;
 }
 
-/**
- * Hashes a 6-digit PIN using Web Crypto PBKDF2-SHA256 with 16-byte random salt and 100,000 iterations.
- */
-export async function hashPin(pin: string): Promise<string> {
-  const salt = new Uint8Array(16);
-  crypto.getRandomValues(salt);
+function validatePinPepperValue(pepper: string | null | undefined): string {
+  if (typeof pepper !== 'string') {
+    throw new PinPepperConfigError('PIN pepper is not configured');
+  }
+  const trimmed = pepper.trim();
+  if (trimmed.length < MIN_PIN_PEPPER_LENGTH) {
+    throw new PinPepperConfigError(
+      `PIN pepper must be at least ${MIN_PIN_PEPPER_LENGTH} characters`
+    );
+  }
+  return trimmed;
+}
 
+/**
+ * Validates that the dedicated PIN_PEPPER secret is present and long enough.
+ * Fails closed without ever falling back to empty string or APP_AUTH_SECRET.
+ */
+export function requirePinPepper(
+  env: Pick<Env, 'PIN_PEPPER'> | null | undefined
+): string {
+  return validatePinPepperValue(env?.PIN_PEPPER);
+}
+
+function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+async function hmacSha256Raw(keyText: string, data: string): Promise<Uint8Array> {
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(keyText),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', hmacKey, encoder.encode(data));
+  return new Uint8Array(sig);
+}
+
+async function derivePbkdf2Hex(
+  keyBytes: Uint8Array,
+  salt: Uint8Array,
+  iterations: number
+): Promise<string> {
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(pin),
+    toExactArrayBuffer(keyBytes),
     'PBKDF2',
     false,
     ['deriveBits']
@@ -288,61 +340,140 @@ export async function hashPin(pin: string): Promise<string> {
   const derivedBits = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
-      salt,
-      iterations: PBKDF2_ITERATIONS,
+      salt: toExactArrayBuffer(salt),
+      iterations,
       hash: 'SHA-256',
     },
     keyMaterial,
     256
   );
 
-  return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derivedBits))}`;
+  return bytesToHex(new Uint8Array(derivedBits));
 }
 
 /**
- * Verifies a PIN against a stored `pbkdf2_sha256$<iterations>$<saltHex>$<hashHex>` hash in constant time.
+ * Hashes a 6-digit PIN using HMAC-SHA256(PIN_PEPPER, pin) followed by Web Crypto PBKDF2-SHA256
+ * with 16-byte random salt and 100,000 iterations.
+ */
+export async function hashPin(pin: string, pepper: string): Promise<string> {
+  const validPepper = validatePinPepperValue(pepper);
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+
+  const prehashed = await hmacSha256Raw(validPepper, pin);
+  const derivedHex = await derivePbkdf2Hex(prehashed, salt, PBKDF2_ITERATIONS);
+
+  return `${PIN_HASH_SCHEME_PEPPERED}$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${derivedHex}`;
+}
+
+/**
+ * Verifies a PIN against a stored versioned hash (`hmac_pbkdf2_sha256$...` or legacy `pbkdf2_sha256$...`)
+ * in constant time. Fails closed with PinPepperConfigError when PIN_PEPPER is missing or too short.
+ */
+export async function verifyPinHashWithStatus(
+  pin: string | null | undefined,
+  storedHash: string | null | undefined,
+  pepper: string | null | undefined
+): Promise<PinVerificationResult> {
+  if (!pin || !storedHash) {
+    return { valid: false, needsRehash: false };
+  }
+  const parts = storedHash.split('$');
+  if (parts.length !== 4) {
+    return { valid: false, needsRehash: false };
+  }
+
+  const [scheme, iterStr, saltHex, expectedHex] = parts;
+  if (scheme !== PIN_HASH_SCHEME_PEPPERED && scheme !== PIN_HASH_SCHEME_LEGACY) {
+    return { valid: false, needsRehash: false };
+  }
+
+  const iterations = Number.parseInt(iterStr, 10);
+  if (
+    !Number.isInteger(iterations) ||
+    iterations <= 0 ||
+    iterations > PBKDF2_ITERATIONS ||
+    String(iterations) !== iterStr
+  ) {
+    return { valid: false, needsRehash: false };
+  }
+
+  const salt = hexToBytes(saltHex);
+  if (!salt || !expectedHex || !/^[0-9a-f]+$/i.test(expectedHex)) {
+    return { valid: false, needsRehash: false };
+  }
+
+  const validPepper = validatePinPepperValue(pepper);
+
+  try {
+    const keyBytes =
+      scheme === PIN_HASH_SCHEME_PEPPERED
+        ? await hmacSha256Raw(validPepper, pin)
+        : encoder.encode(pin);
+    const actualHex = await derivePbkdf2Hex(keyBytes, salt, iterations);
+    const valid = timingSafeEqualStrings(actualHex, expectedHex.toLowerCase());
+    return {
+      valid,
+      needsRehash: valid && scheme === PIN_HASH_SCHEME_LEGACY,
+    };
+  } catch {
+    return { valid: false, needsRehash: false };
+  }
+}
+
+/**
+ * Verifies a PIN against a stored versioned hash in constant time.
  */
 export async function verifyPinHash(
   pin: string | null | undefined,
-  storedHash: string | null | undefined
+  storedHash: string | null | undefined,
+  pepper: string | null | undefined
 ): Promise<boolean> {
-  if (!pin || !storedHash) return false;
-  const parts = storedHash.split('$');
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2_sha256') return false;
+  const result = await verifyPinHashWithStatus(pin, storedHash, pepper);
+  return result.valid;
+}
 
-  const iterations = Number.parseInt(parts[1], 10);
-  if (!Number.isInteger(iterations) || iterations <= 0 || iterations > PBKDF2_ITERATIONS) {
-    return false;
-  }
-
-  const salt = hexToBytes(parts[2]);
-  const expectedHex = parts[3];
-  if (!salt || !expectedHex) return false;
-
+/**
+ * Best-effort compare-and-swap lazy upgrade from legacy `pbkdf2_sha256$` to `hmac_pbkdf2_sha256$`.
+ * Logs structured errors without exposing PIN, pepper, or hashes.
+ */
+export async function upgradePinHashToPeppered(
+  supabase: SupabaseClient,
+  userId: string,
+  pin: string,
+  pepper: string,
+  previousHash: string
+): Promise<void> {
   try {
-    const keyMaterial = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(pin),
-      'PBKDF2',
-      false,
-      ['deriveBits']
-    );
+    const newPinHash = await hashPin(pin, pepper);
+    const nowIso = new Date().toISOString();
+    const query = supabase
+      .from('app_security_settings')
+      .update({
+        pin_hash: newPinHash,
+        updated_at: nowIso,
+      })
+      .eq('user_id', userId) as unknown as {
+      eq?: (col: string, val: string) => PromiseLike<{ error?: unknown }>;
+    } & PromiseLike<{ error?: unknown }>;
 
-    const derivedBits = await crypto.subtle.deriveBits(
-      {
-        name: 'PBKDF2',
-        salt: salt.buffer as ArrayBuffer,
-        iterations,
-        hash: 'SHA-256',
-      },
-      keyMaterial,
-      256
-    );
+    const res =
+      typeof query.eq === 'function'
+        ? await query.eq('pin_hash', previousHash)
+        : await query;
 
-    const actualHex = bytesToHex(new Uint8Array(derivedBits));
-    return timingSafeEqualStrings(actualHex, expectedHex.toLowerCase());
-  } catch {
-    return false;
+    if (res?.error) {
+      console.error('[auth-security] Lazy PIN hash upgrade failed:', {
+        code:
+          typeof (res.error as { code?: unknown }).code === 'string'
+            ? (res.error as { code: string }).code
+            : 'ERR',
+      });
+    }
+  } catch (err) {
+    console.error('[auth-security] Lazy PIN hash upgrade unexpected error:', {
+      name: err instanceof Error ? err.name : 'Error',
+    });
   }
 }
 

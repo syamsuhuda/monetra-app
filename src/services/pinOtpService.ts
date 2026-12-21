@@ -6,6 +6,8 @@ import {
   getSecuritySettings,
   getSecuritySettingsStrict,
   hashPin,
+  PinPepperConfigError,
+  requirePinPepper,
   resetPinLockoutAtomic,
   toBase64Url,
 } from './authService';
@@ -174,14 +176,14 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export class PinOtpError extends Error {
-  readonly status: 400 | 429 | 500;
+  readonly status: 400 | 429 | 500 | 503;
   readonly code?: 'OTP_RATE_LIMITED';
   readonly retryAfterSeconds?: number;
   readonly retryAt?: string;
   readonly remainingAttempts?: number;
 
   constructor(
-    status: 400 | 429 | 500,
+    status: 400 | 429 | 500 | 503,
     message: string,
     extra?: {
       code?: 'OTP_RATE_LIMITED';
@@ -639,6 +641,20 @@ export async function confirmPinWithVerificationToken(params: {
     throw new PinOtpError(400, 'PIN baru harus tepat 6 digit angka.');
   }
 
+  let pinPepper: string;
+  try {
+    pinPepper = requirePinPepper(env);
+  } catch (err) {
+    if (err instanceof PinPepperConfigError) {
+      console.error('[auth-security] Fail-closed PIN configuration error:', err.message);
+      throw new PinOtpError(
+        503,
+        'Layanan keamanan sementara tidak tersedia. Coba lagi sebentar ya.'
+      );
+    }
+    throw err;
+  }
+
   const verifiedTok = await verifyVerificationToken(
     verificationToken.trim(),
     authSecret,
@@ -709,7 +725,7 @@ export async function confirmPinWithVerificationToken(params: {
     await consumeQuery;
   }
 
-  const newPinHash = await hashPin(newPin.trim());
+  const newPinHash = await hashPin(newPin.trim(), pinPepper);
   let currentSettings;
   try {
     currentSettings = await getSecuritySettingsStrict(supabase, userId);

@@ -539,6 +539,7 @@ describe('Zero-Tolerance Forensic Audit Regressions', () => {
     it('fails closed in confirmPinWithVerificationToken when app_security_settings fails rather than resetting token_version', async () => {
       const env = {
         APP_AUTH_SECRET: 'test-secret-key-32-chars-minimum-1234',
+        PIN_PEPPER: 'test-zero-tol-pin-pepper-0123456789abcd',
         APP_RECOVERY_EMAIL: 'owner@example.com',
       } as unknown as Env;
       const token = await signVerificationToken(

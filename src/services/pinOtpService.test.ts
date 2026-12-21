@@ -23,6 +23,8 @@ vi.mock('../lib/supabase', () => ({
 }));
 
 const AUTH_SECRET = 'test-pin-otp-auth-secret-12345';
+const TEST_PIN_PEPPER = 'test-otp-pin-pepper-0123456789abcdef';
+const ROTATED_PIN_PEPPER = 'rotated-otp-pin-pepper-fedcba9876543';
 const USER_ID = 'user-uuid-1';
 
 const TEST_ENV: Env = {
@@ -30,6 +32,7 @@ const TEST_ENV: Env = {
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
   APP_ACCESS_PIN: '123456',
   APP_AUTH_SECRET: AUTH_SECRET,
+  PIN_PEPPER: TEST_PIN_PEPPER,
   APP_USER_ID: USER_ID,
   RESEND_API_KEY: 're_test_key',
   RECOVERY_EMAIL: 'syamsu@gmail.com',
@@ -45,12 +48,13 @@ describe('PBKDF2 PIN Hashing & Fallback Login', () => {
     vi.restoreAllMocks();
   });
 
-  it('hashes PIN with 100,000 PBKDF2-SHA256 iterations and verifies match vs wrong PIN', async () => {
-    const hashed = await hashPin('654321');
-    expect(hashed.startsWith(`pbkdf2_sha256$${PBKDF2_ITERATIONS}$`)).toBe(true);
-    expect(await verifyPinHash('654321', hashed)).toBe(true);
-    expect(await verifyPinHash('000000', hashed)).toBe(false);
-    expect(await verifyPinHash('654321', 'invalid-format')).toBe(false);
+  it('hashes PIN with 100,000 hmac_pbkdf2_sha256 iterations and verifies match vs wrong PIN/pepper', async () => {
+    const hashed = await hashPin('654321', TEST_PIN_PEPPER);
+    expect(hashed.startsWith(`hmac_pbkdf2_sha256$${PBKDF2_ITERATIONS}$`)).toBe(true);
+    expect(await verifyPinHash('654321', hashed, TEST_PIN_PEPPER)).toBe(true);
+    expect(await verifyPinHash('000000', hashed, TEST_PIN_PEPPER)).toBe(false);
+    expect(await verifyPinHash('654321', hashed, ROTATED_PIN_PEPPER)).toBe(false);
+    expect(await verifyPinHash('654321', 'invalid-format', TEST_PIN_PEPPER)).toBe(false);
   });
 
   it('falls back to APP_ACCESS_PIN when app_security_settings has no pin_hash, and uses pin_hash once set', async () => {
@@ -104,7 +108,7 @@ describe('PBKDF2 PIN Hashing & Fallback Login', () => {
     );
     expect(fallbackRes.status).toBe(200);
 
-    storedPinHash = await hashPin('654321');
+    storedPinHash = await hashPin('654321', TEST_PIN_PEPPER);
     const oldPinRes = await app.request(
       '/api/v1/auth/login',
       {
@@ -430,7 +434,8 @@ describe('3-Step Email OTP Flow (Request -> Verify -> Confirm)', () => {
     expect(res1.status).toBe(200);
     expect(storedTokenVersion).toBe(2);
     expect(storedPinHash).not.toBeNull();
-    expect(await verifyPinHash('654321', storedPinHash)).toBe(true);
+    expect(storedPinHash!.startsWith(`hmac_pbkdf2_sha256$${PBKDF2_ITERATIONS}$`)).toBe(true);
+    expect(await verifyPinHash('654321', storedPinHash, TEST_PIN_PEPPER)).toBe(true);
 
     // 3. Reusing the same verificationToken is rejected with 400
     const res2 = await app.request(
@@ -454,6 +459,129 @@ describe('3-Step Email OTP Flow (Request -> Verify -> Confirm)', () => {
     expect(sanitizeSixDigits('12a34b5678')).toBe('123456');
     expect(sanitizeSixDigits('09-87 65')).toBe('098765');
     expect(sanitizeSixDigits('abcdef')).toBe('');
+  });
+
+  it('fails closed 503 before consuming OTP when PIN_PEPPER is missing, and recovers after pepper rotation', async () => {
+    const now = Date.now();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const resetToken = await signVerificationToken(
+      { otpId: 'otp-rot-1', userId: USER_ID, purpose: 'reset_pin' },
+      AUTH_SECRET,
+      now
+    );
+    const changeToken = await signVerificationToken(
+      { otpId: 'otp-chg-1', userId: USER_ID, purpose: 'change_pin' },
+      AUTH_SECRET,
+      now
+    );
+
+    const consumedIds = new Set<string>();
+    let storedPinHash = await hashPin('111111', TEST_PIN_PEPPER);
+    let storedTokenVersion = 1;
+
+    const mockSupabase = {
+      rpc: vi.fn(async () => ({
+        data: [{ was_hard_locked: false, previous_lockout_level: 0 }],
+        error: null,
+      })),
+      from: vi.fn((table: string) => {
+        if (table === 'pin_otp_codes') {
+          return {
+            select: () => ({
+              eq: (_c1: string, idVal: string) => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: {
+                        id: idVal,
+                        verified_at: new Date(now - 5_000).toISOString(),
+                        consumed_at: consumedIds.has(idVal) ? new Date(now).toISOString() : null,
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            }),
+            update: () => ({
+              eq: (_c: string, idVal: string) => ({
+                is: () => ({
+                  select: () => ({
+                    maybeSingle: async () => {
+                      if (consumedIds.has(idVal)) return { data: null, error: null };
+                      consumedIds.add(idVal);
+                      return { data: { id: idVal }, error: null };
+                    },
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'app_security_settings') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { pin_hash: storedPinHash, token_version: storedTokenVersion },
+                  error: null,
+                }),
+              }),
+            }),
+            upsert: async (row: { pin_hash: string; token_version: number }) => {
+              storedPinHash = row.pin_hash;
+              storedTokenVersion = row.token_version;
+              return { error: null };
+            },
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+
+    // 1. Missing PIN_PEPPER -> 503 and OTP token NOT consumed
+    await expect(
+      confirmPinWithVerificationToken({
+        supabase: mockSupabase as never,
+        env: { ...TEST_ENV, PIN_PEPPER: undefined },
+        userId: USER_ID,
+        purpose: 'reset_pin',
+        verificationToken: resetToken,
+        newPin: '222222',
+        nowMs: now,
+      })
+    ).rejects.toMatchObject({ status: 503 });
+    expect(consumedIds.has('otp-rot-1')).toBe(false);
+
+    // 2. Old hash fails under ROTATED_PIN_PEPPER, but reset_pin recovers using ROTATED_PIN_PEPPER
+    expect(await verifyPinHash('111111', storedPinHash, ROTATED_PIN_PEPPER)).toBe(false);
+    const resetRes = await confirmPinWithVerificationToken({
+      supabase: mockSupabase as never,
+      env: { ...TEST_ENV, PIN_PEPPER: ROTATED_PIN_PEPPER },
+      userId: USER_ID,
+      purpose: 'reset_pin',
+      verificationToken: resetToken,
+      newPin: '222222',
+      nowMs: now,
+    });
+    expect(resetRes.tokenVersion).toBe(2);
+    expect(storedPinHash.startsWith(`hmac_pbkdf2_sha256$${PBKDF2_ITERATIONS}$`)).toBe(true);
+    expect(await verifyPinHash('222222', storedPinHash, ROTATED_PIN_PEPPER)).toBe(true);
+
+    // 3. change_pin also hashes with hmac_pbkdf2_sha256 and bumps token_version
+    const changeRes = await confirmPinWithVerificationToken({
+      supabase: mockSupabase as never,
+      env: { ...TEST_ENV, PIN_PEPPER: ROTATED_PIN_PEPPER },
+      userId: USER_ID,
+      purpose: 'change_pin',
+      verificationToken: changeToken,
+      newPin: '333333',
+      nowMs: now,
+    });
+    expect(changeRes.tokenVersion).toBe(3);
+    expect(storedPinHash.startsWith(`hmac_pbkdf2_sha256$${PBKDF2_ITERATIONS}$`)).toBe(true);
+    expect(await verifyPinHash('333333', storedPinHash, ROTATED_PIN_PEPPER)).toBe(true);
+    errSpy.mockRestore();
   });
 });
 

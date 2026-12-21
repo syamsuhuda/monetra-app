@@ -7,10 +7,13 @@ import {
   computeEffectivePinLockStatus,
   getSecuritySettingsStrict,
   PinLockoutServiceError,
+  PinPepperConfigError,
   recordPinFailureAtomic,
+  requirePinPepper,
   resetPinLockoutAtomic,
+  upgradePinHashToPeppered,
   verifyAccessPin,
-  verifyPinHash,
+  verifyPinHashWithStatus,
 } from './authService';
 import {
   dispatchPinIntrusionAlert,
@@ -349,8 +352,32 @@ export async function verifyStepUpPin(
   }
 
   let isPinValid = false;
+  let needsRehash = false;
+  let validPepper: string | null = null;
   if (settings.pinHash) {
-    isPinValid = await verifyPinHash(pin, settings.pinHash);
+    try {
+      validPepper = requirePinPepper(env);
+      const verifyRes = await verifyPinHashWithStatus(
+        pin,
+        settings.pinHash,
+        validPepper
+      );
+      isPinValid = verifyRes.valid;
+      needsRehash = verifyRes.needsRehash;
+    } catch (err) {
+      if (err instanceof PinPepperConfigError) {
+        console.error('[auth-security] Fail-closed PIN configuration error:', err.message);
+        return {
+          ok: false,
+          status: 503,
+          body: {
+            error: 'Layanan keamanan sementara tidak tersedia. Coba lagi sebentar ya.',
+            code: 'SECURITY_SERVICE_UNAVAILABLE',
+          },
+        };
+      }
+      throw err;
+    }
   } else {
     if (!env.APP_ACCESS_PIN) {
       return {
@@ -438,6 +465,11 @@ export async function verifyStepUpPin(
   }
 
   await resetPinLockoutAtomic(supabase, subject);
+
+  if (needsRehash && settings.pinHash && validPepper) {
+    await upgradePinHashToPeppered(supabase, subject, pin, validPepper, settings.pinHash);
+  }
+
   return { ok: true };
 }
 
