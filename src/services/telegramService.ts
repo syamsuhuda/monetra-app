@@ -50,10 +50,13 @@ export type ParsedCallbackAction =
   | { action: 'balance_adj_confirm'; adjustmentId: string }
   | { action: 'balance_adj_cancel'; adjustmentId: string }
   | { action: 'debt_delete'; debtId: string }
+  | { action: 'reset_confirm'; token: string }
+  | { action: 'reset_cancel'; token: string }
   | { action: 'unknown' };
 
 const CALLBACK_UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RESET_CONFIRM_TOKEN_REGEX = /^[0-9a-f]{12,32}$/i;
 
 export function parseTelegramCallbackData(
   data: string | undefined
@@ -137,8 +140,35 @@ export function parseTelegramCallbackData(
   ) {
     return { action: 'debt_delete', debtId: parts[1] };
   }
+  if (
+    parts[0] === 'rst_ok' &&
+    parts.length === 2 &&
+    parts[1] &&
+    RESET_CONFIRM_TOKEN_REGEX.test(parts[1])
+  ) {
+    return { action: 'reset_confirm', token: parts[1] };
+  }
+  if (
+    parts[0] === 'rst_no' &&
+    parts.length === 2 &&
+    parts[1] &&
+    RESET_CONFIRM_TOKEN_REGEX.test(parts[1])
+  ) {
+    return { action: 'reset_cancel', token: parts[1] };
+  }
 
   return { action: 'unknown' };
+}
+
+export function buildResetConfirmKeyboard(token: string): TelegramReplyMarkup {
+  return {
+    inline_keyboard: [
+      [
+        { text: '✅ Ya, Hapus Obrolan', callback_data: `rst_ok:${token}` },
+        { text: '❌ Batal', callback_data: `rst_no:${token}` },
+      ],
+    ],
+  };
 }
 
 /**

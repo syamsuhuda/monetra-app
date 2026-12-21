@@ -610,8 +610,8 @@ describe('Dual-Model & Auto-Fallback (AI_AGENT_MODEL -> AI_FALLBACK_MODEL)', () 
   });
 });
 
-describe('User Identity ("Syamsu Huda" / "Bos") & Self References', () => {
-  it('injects botName Monetra, userFullName Syamsu Huda and nickname Bos into systemInstruction', () => {
+describe('User Identity ("Monetra" / "Bos") & Self References', () => {
+  it('injects botName Monetra and nickname Bos into systemInstruction without exposing full name', () => {
     const instruction = buildAgentSystemInstruction({
       now: new Date('2026-11-20T05:00:00.000Z'),
       timeZone: 'Asia/Jakarta',
@@ -621,13 +621,12 @@ describe('User Identity ("Syamsu Huda" / "Bos") & Self References', () => {
       receivables: [],
       activeDraft: null,
       botName: 'Monetra',
-      userFullName: 'Syamsu Huda',
       userNickname: 'Bos',
     });
 
     expect(instruction).toContain('Monetra');
-    expect(instruction).toContain('Syamsu Huda');
     expect(instruction).toContain('Bos');
+    expect(instruction).not.toContain('Syamsu Huda');
     expect(instruction).toContain('hindari kata sapaan "Anda", "Kamu", "Kak", atau "Bro"');
   });
 

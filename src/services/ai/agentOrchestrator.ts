@@ -519,7 +519,6 @@ export async function runAiAgent(params: {
         recentTransactions,
         replyTarget,
         botName: env.BOT_NAME || 'Monetra',
-        userFullName: env.USER_FULL_NAME || 'Syamsu Huda',
         userNickname: env.USER_NICKNAME || 'Bos',
       });
 

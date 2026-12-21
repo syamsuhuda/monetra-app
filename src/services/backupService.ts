@@ -15,6 +15,7 @@ import {
 import {
   dispatchPinIntrusionAlert,
   type RequestSecurityMeta,
+  type SecurityActionSource,
 } from './securityAlertService';
 import type { Env } from '../types/env';
 
@@ -294,6 +295,7 @@ export async function verifyStepUpPin(
   pin: string,
   options?: {
     meta?: RequestSecurityMeta;
+    source?: SecurityActionSource;
     onBackgroundTask?: (task: Promise<unknown>) => void;
   }
 ): Promise<StepUpPinResult> {
@@ -390,7 +392,7 @@ export async function verifyStepUpPin(
         failedAttempts: attemptResult.failedAttempts,
         isHardLocked: attemptResult.isHardLocked,
         retryAfterSeconds: attemptResult.retryAfterSeconds,
-        source: 'Backup & Restore',
+        source: options?.source ?? 'Backup & Restore',
         meta: reqMeta,
       });
       if (options?.onBackgroundTask) {

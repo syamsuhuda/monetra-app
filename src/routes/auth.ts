@@ -12,6 +12,7 @@ import {
   computeEffectivePinLockStatus,
   getSecuritySettings,
   getSecuritySettingsStrict,
+  incrementTokenVersionAtomic,
   PIN_RECOVERY_METHODS,
   PinLockoutServiceError,
   recordPinFailureAtomic,
@@ -21,6 +22,7 @@ import {
   verifyAccessPin,
   verifyPinHash,
 } from '../services/authService';
+import { verifyStepUpPin } from '../services/backupService';
 import {
   confirmChangeEmailNewOtp,
   confirmPinWithVerificationToken,
@@ -44,6 +46,7 @@ import {
   resolveWebAuthnUserId,
   verifyAndSaveRegistration,
   verifyAuthenticationAndIssueToken,
+  verifyAuthenticationForStepUp,
   WebAuthnError,
 } from '../services/webauthnService';
 import type { Env } from '../types/env';
@@ -98,6 +101,26 @@ const ChangeEmailConfirmNewSchema = z.object({
   newEmail: z.string().trim().email('Format alamat email baru tidak valid.'),
   otp: z.string().trim().regex(/^\d{6}$/, 'Kode verifikasi harus tepat 6 angka.'),
 });
+
+const LogoutAllSchema = z
+  .object({
+    pin: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'PIN harus tepat 6 digit angka.')
+      .optional(),
+    webauthnResponse: z.unknown().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasPin = Boolean(data.pin);
+    const hasWebAuthn = data.webauthnResponse !== undefined && data.webauthnResponse !== null;
+    if (hasPin === hasWebAuthn) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Pilih verifikasi PIN atau sidik jari untuk keluar dari semua perangkat.',
+      });
+    }
+  });
 
 function handlePinOtpError(c: Context<{ Bindings: Env }>, err: unknown) {
   if (err instanceof PinOtpError) {
@@ -478,6 +501,121 @@ authRoutes.post('/auth/webauthn/login/verify', async (c) => {
     return c.json({ token, expiresAt }, 200);
   } catch (err) {
     return handleWebAuthnError(c, err);
+  }
+});
+
+/**
+ * POST /api/v1/auth/logout-all (Protected)
+ * Step-up verified (PIN or Passkey) atomic token_version bump to revoke every active session.
+ */
+authRoutes.post('/auth/logout-all', requireWebAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  c.header('Pragma', 'no-cache');
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = LogoutAllSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error:
+          parsed.error.issues[0]?.message ??
+          'Masukkan PIN atau verifikasi sidik jari untuk melanjutkan.',
+        code: 'INVALID_STEP_UP_PAYLOAD',
+      },
+      400
+    );
+  }
+
+  const supabase = createSupabaseAdmin(c.env);
+  const userId = resolveWebAuthnUserId(c.env);
+  const reqMeta = extractRequestSecurityMeta(c.req.raw);
+
+  if (parsed.data.pin) {
+    const stepUp = await verifyStepUpPin(supabase, c.env, parsed.data.pin, {
+      meta: reqMeta,
+      source: 'Autentikasi PIN',
+      onBackgroundTask: (task) => scheduleBackgroundSecurityTask(c, task),
+    });
+    if (!stepUp.ok) {
+      if (stepUp.retryAfterSeconds !== undefined) {
+        c.header('Retry-After', String(stepUp.retryAfterSeconds));
+      }
+      return c.json(stepUp.body, stepUp.status);
+    }
+  } else {
+    const rawResp = parsed.data.webauthnResponse as {
+      response?: AuthenticationResponseJSON;
+      id?: string;
+    };
+    const responseJson =
+      typeof rawResp?.id === 'string'
+        ? (rawResp as unknown as AuthenticationResponseJSON)
+        : rawResp?.response && typeof rawResp.response.id === 'string'
+          ? rawResp.response
+          : null;
+    if (!responseJson?.id || !responseJson?.response?.clientDataJSON) {
+      return c.json(
+        {
+          error: 'Data verifikasi sidik jari tidak lengkap.',
+          code: 'STEP_UP_FAILED',
+        },
+        400
+      );
+    }
+
+    try {
+      const { wasHardLocked } = await verifyAuthenticationForStepUp(
+        supabase,
+        c.env,
+        c.req.raw,
+        responseJson
+      );
+      if (wasHardLocked) {
+        scheduleBackgroundSecurityTask(
+          c,
+          dispatchHardLockoutRecoveredAlert({
+            supabase,
+            env: c.env,
+            userId,
+            recoveryMethod: 'Passkey / Sidik Jari',
+            meta: reqMeta,
+          })
+        );
+      }
+    } catch (err) {
+      if (err instanceof WebAuthnError) {
+        return c.json(
+          {
+            error: err.message,
+            code: 'STEP_UP_FAILED',
+          },
+          err.status
+        );
+      }
+      console.error('[auth-logout-all] Passkey step-up error:', err);
+      return c.json(
+        { error: 'Ada gangguan sebentar pada verifikasi sidik jari.' },
+        500
+      );
+    }
+  }
+
+  try {
+    const tokenVersion = await incrementTokenVersionAtomic(supabase, userId);
+    return c.json({ ok: true, revokedAll: true, tokenVersion }, 200);
+  } catch (err) {
+    console.error(
+      '[auth-logout-all] Fail-closed token revocation error:',
+      err instanceof Error ? err.message : 'ERR'
+    );
+    return c.json(
+      {
+        error:
+          'Gagal mencabut sesi di server. Coba lagi sebentar ya.',
+        code: 'REVOKE_SERVICE_UNAVAILABLE',
+      },
+      503
+    );
   }
 });
 

@@ -19,6 +19,7 @@ export {
   getWebAuthnRegisterOptions,
   getWebAuthnStatus,
   loginWithPin,
+  logoutAllDevices,
   requestChangeEmailNewOtp,
   requestChangeEmailOldOtp,
   requestChangePinOtp,

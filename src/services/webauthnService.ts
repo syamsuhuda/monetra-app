@@ -292,7 +292,7 @@ export async function createRegistrationOptions(
     rpName: env.BOT_NAME?.trim() || 'Monetra',
     rpID,
     userName: env.USER_NICKNAME?.trim() || 'Bos',
-    userDisplayName: env.USER_FULL_NAME?.trim() || 'Syamsu Huda',
+    userDisplayName: env.USER_FULL_NAME?.trim() || env.USER_NICKNAME?.trim() || 'Bos',
     userID: new Uint8Array(encoder.encode(userId)),
     excludeCredentials: existing.map((cred) => ({
       id: cred.id,
@@ -438,16 +438,12 @@ export async function createAuthenticationOptions(
   return options;
 }
 
-export async function verifyAuthenticationAndIssueToken(
+async function verifyPasskeyAssertion(
   supabase: SupabaseClient,
   env: Env,
   request: Request,
   response: AuthenticationResponseJSON
-): Promise<{ token: string; expiresAt: string; wasHardLocked: boolean }> {
-  if (!env.APP_AUTH_SECRET) {
-    throw new WebAuthnError('Authentication is not configured on server', 500);
-  }
-
+): Promise<{ userId: string; wasHardLocked: boolean }> {
   const userId = resolveWebAuthnUserId(env);
   const { rpID, expectedOrigin } = resolveWebAuthnRpAndOrigin(request);
 
@@ -518,6 +514,45 @@ export async function verifyAuthenticationAndIssueToken(
   // and automatically lifts any PIN lockout or Hard Lockout state.
   const resetInfo = await resetPinLockoutAtomic(supabase, userId);
 
+  return { userId, wasHardLocked: resetInfo.wasHardLocked };
+}
+
+/**
+ * Verifies a WebAuthn assertion for authenticated step-up actions (e.g. logout-all)
+ * without issuing a new session token.
+ */
+export async function verifyAuthenticationForStepUp(
+  supabase: SupabaseClient,
+  env: Env,
+  request: Request,
+  response: AuthenticationResponseJSON
+): Promise<{ verified: true; userId: string; wasHardLocked: boolean }> {
+  const { userId, wasHardLocked } = await verifyPasskeyAssertion(
+    supabase,
+    env,
+    request,
+    response
+  );
+  return { verified: true, userId, wasHardLocked };
+}
+
+export async function verifyAuthenticationAndIssueToken(
+  supabase: SupabaseClient,
+  env: Env,
+  request: Request,
+  response: AuthenticationResponseJSON
+): Promise<{ token: string; expiresAt: string; wasHardLocked: boolean }> {
+  if (!env.APP_AUTH_SECRET) {
+    throw new WebAuthnError('Authentication is not configured on server', 500);
+  }
+
+  const { userId, wasHardLocked } = await verifyPasskeyAssertion(
+    supabase,
+    env,
+    request,
+    response
+  );
+
   let settings;
   try {
     settings = await getSecuritySettingsStrict(supabase, userId);
@@ -533,6 +568,6 @@ export async function verifyAuthenticationAndIssueToken(
   );
   return {
     ...signed,
-    wasHardLocked: resetInfo.wasHardLocked,
+    wasHardLocked,
   };
 }

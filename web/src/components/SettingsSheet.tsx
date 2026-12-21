@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  browserSupportsWebAuthn,
+  startAuthentication,
+} from "@simplewebauthn/browser";
+import {
   ArrowLeft,
   Bell,
   ChevronRight,
@@ -23,6 +27,8 @@ import {
   ApiError,
   fetchManagedWallets,
   fetchPaymentAccounts,
+  getWebAuthnLoginOptions,
+  logoutAllDevices,
   savePaymentAccounts,
   toFriendlyErrorMessage,
   type SecurityStatusResponse,
@@ -96,6 +102,10 @@ export function SettingsSheet({
   );
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const [confirmingLogoutAll, setConfirmingLogoutAll] = useState(false);
+  const [logoutAllPin, setLogoutAllPin] = useState("");
+  const [isLoggingOutAll, setIsLoggingOutAll] = useState(false);
+  const [logoutAllError, setLogoutAllError] = useState<string | null>(null);
   const [isBackupSheetOpen, setIsBackupSheetOpen] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(() =>
     getLastBackupTimestamp(),
@@ -241,12 +251,26 @@ export function SettingsSheet({
     if (!isOpen) {
       setConfirmingReset(false);
       setConfirmingLogout(false);
+      setConfirmingLogoutAll(false);
+      setLogoutAllPin("");
+      setLogoutAllError(null);
       setActiveSubView("main");
       setEditingAccount(null);
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isResettingChat && !isBackupSheetOpen) {
+      if (
+        event.key === "Escape" &&
+        !isResettingChat &&
+        !isBackupSheetOpen &&
+        !isLoggingOutAll
+      ) {
+        if (confirmingLogoutAll) {
+          setConfirmingLogoutAll(false);
+          setLogoutAllPin("");
+          setLogoutAllError(null);
+          return;
+        }
         if (confirmingLogout) {
           setConfirmingLogout(false);
           return;
@@ -267,6 +291,8 @@ export function SettingsSheet({
     isOpen,
     isResettingChat,
     isBackupSheetOpen,
+    isLoggingOutAll,
+    confirmingLogoutAll,
     confirmingLogout,
     activeSubView,
     mode,
@@ -278,6 +304,94 @@ export function SettingsSheet({
   const isBiometricActive = Boolean(
     biometricStatus?.enabled ?? securityStatus?.webauthnEnabled,
   );
+  const canUsePasskeyStepUp =
+    isBiometricActive &&
+    typeof window !== "undefined" &&
+    browserSupportsWebAuthn();
+
+  const formatLogoutAllError = (err: unknown): string => {
+    if (err instanceof ApiError) {
+      if (err.code === "PIN_HARD_LOCKED" || err.isHardLocked) {
+        return "Login PIN dibekukan karena terlalu banyak percobaan salah. Gunakan sidik jari atau pulihkan lewat Reset PIN di layar masuk.";
+      }
+      if (err.status === 423 || err.code === "PIN_LOCKED") {
+        return err.message;
+      }
+      return err.message;
+    }
+    return toFriendlyErrorMessage(
+      err,
+      "Gagal keluar dari semua perangkat. Coba lagi sebentar ya.",
+    );
+  };
+
+  const handleLogoutAllWithPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoggingOutAll) return;
+    const cleanPin = logoutAllPin.trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+      setLogoutAllError("Masukkan PIN Monetra 6 digit angka.");
+      return;
+    }
+    setIsLoggingOutAll(true);
+    setLogoutAllError(null);
+    try {
+      const res = await logoutAllDevices(
+        token,
+        { pin: cleanPin },
+        onUnauthorized,
+      );
+      if (res.ok) {
+        setConfirmingLogoutAll(false);
+        setLogoutAllPin("");
+        triggerCloseIfSheet();
+        onLogout();
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && !err.code) {
+        return;
+      }
+      setLogoutAllPin("");
+      setLogoutAllError(formatLogoutAllError(err));
+    } finally {
+      setIsLoggingOutAll(false);
+    }
+  };
+
+  const handleLogoutAllWithPasskey = async () => {
+    if (isLoggingOutAll) return;
+    setIsLoggingOutAll(true);
+    setLogoutAllError(null);
+    try {
+      const optionsJSON = await getWebAuthnLoginOptions();
+      const assertion = await startAuthentication({ optionsJSON });
+      const res = await logoutAllDevices(
+        token,
+        { webauthnResponse: assertion },
+        onUnauthorized,
+      );
+      if (res.ok) {
+        setConfirmingLogoutAll(false);
+        setLogoutAllPin("");
+        triggerCloseIfSheet();
+        onLogout();
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && !err.code) {
+        return;
+      }
+      if (
+        err instanceof Error &&
+        (err.name === "NotAllowedError" || err.name === "AbortError")
+      ) {
+        setLogoutAllError("Verifikasi sidik jari dibatalkan.");
+        return;
+      }
+      setLogoutAllError(formatLogoutAllError(err));
+    } finally {
+      setIsLoggingOutAll(false);
+    }
+  };
   const maskedEmail = securityStatus?.maskedEmail ?? null;
 
   const notifBadge =
@@ -662,15 +776,28 @@ export function SettingsSheet({
           </section>
 
           {/* Keluar Aplikasi */}
-          <div className="pt-1">
+          <div className="space-y-2.5 pt-1">
             <button
               type="button"
-              disabled={isResettingChat}
+              disabled={isResettingChat || isLoggingOutAll}
               onClick={() => setConfirmingLogout(true)}
               className="flex min-h-[48px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-2xl border border-rose-200/90 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 transition-colors hover:bg-rose-100 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
               <span>Keluar dari Monetra</span>
+            </button>
+            <button
+              type="button"
+              disabled={isResettingChat || isLoggingOutAll}
+              onClick={() => {
+                setLogoutAllPin("");
+                setLogoutAllError(null);
+                setConfirmingLogoutAll(true);
+              }}
+              className="flex min-h-[44px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-2xl border border-slate-300/90 bg-white px-4 py-2.5 text-xs font-bold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-300 dark:hover:border-rose-800 dark:hover:bg-rose-950/40"
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              <span>Keluar dari Semua Perangkat</span>
             </button>
           </div>
         </div>
@@ -948,6 +1075,121 @@ export function SettingsSheet({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Logout All Devices Confirmation Dialog */}
+      {confirmingLogoutAll && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isLoggingOutAll) {
+              setConfirmingLogoutAll(false);
+              setLogoutAllPin("");
+              setLogoutAllError(null);
+            }
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="logout-all-title"
+            aria-describedby="logout-all-desc"
+            onSubmit={(e) => void handleLogoutAllWithPin(e)}
+            className="safe-pb animate-slide-up-fade w-full max-w-[400px] rounded-t-3xl border-t border-monetra-lightBorder bg-monetra-lightCard p-5 shadow-2xl sm:rounded-3xl sm:border dark:border-monetra-darkBorder dark:bg-monetra-darkCard"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950/70 dark:text-rose-400">
+                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3
+                  id="logout-all-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-50"
+                >
+                  Keluar dari Semua Perangkat?
+                </h3>
+                <p
+                  id="logout-all-desc"
+                  className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300"
+                >
+                  Semua HP dan laptop yang sedang masuk akan langsung terputus.
+                  Masukkan PIN atau pakai sidik jari untuk konfirmasi.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <label
+                htmlFor="logout-all-pin"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                PIN Monetra (6 Digit)
+              </label>
+              <input
+                id="logout-all-pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={6}
+                disabled={isLoggingOutAll}
+                value={logoutAllPin}
+                onChange={(e) =>
+                  setLogoutAllPin(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                placeholder="••••••"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-base font-bold tracking-[0.4em] text-slate-900 outline-none focus:border-rose-500 focus-visible:ring-2 focus-visible:ring-rose-500/30 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+
+            {logoutAllError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300"
+              >
+                {logoutAllError}
+              </div>
+            )}
+
+            <div className="mt-4 flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={isLoggingOutAll}
+                onClick={() => {
+                  setConfirmingLogoutAll(false);
+                  setLogoutAllPin("");
+                  setLogoutAllError(null);
+                }}
+                className="flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-slate-300 bg-slate-100 px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-200/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isLoggingOutAll || !/^\d{6}$/.test(logoutAllPin.trim())}
+                className="flex min-h-[44px] flex-1 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isLoggingOutAll && (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                )}
+                <span>{isLoggingOutAll ? "Memproses..." : "Keluar Semua"}</span>
+              </button>
+            </div>
+
+            {canUsePasskeyStepUp && (
+              <button
+                type="button"
+                disabled={isLoggingOutAll}
+                onClick={() => void handleLogoutAllWithPasskey()}
+                className="mt-2.5 flex min-h-[44px] w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-950/80"
+              >
+                <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                <span>Gunakan Sidik Jari / Passkey</span>
+              </button>
+            )}
+          </form>
         </div>
       )}
 

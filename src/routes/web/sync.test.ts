@@ -13,7 +13,6 @@ const WEB_ENV: Env = {
   APP_AUTH_SECRET: 'test-web-sync-secret-1234567890',
   APP_USER_ID: 'user-sync-1',
   BOT_NAME: 'Monetra',
-  USER_FULL_NAME: 'Syamsu Huda',
   USER_NICKNAME: 'Bos',
   AI_PROVIDER: 'google',
   AI_AGENT_MODEL: 'gemini-helium',
@@ -26,13 +25,13 @@ const WEB_ENV: Env = {
 const MOCK_USER: UserRecord = {
   id: 'user-sync-1',
   phone_number: 'monetra-owner',
-  full_name: 'Syamsu Huda',
+  full_name: 'Bos',
   default_wallet_id: 'w-bca',
   currency: 'IDR',
   timezone: 'Asia/Jakarta',
 };
 
-interface MutableMockDb {
+interface MutableRpcState {
   wallets: Array<Record<string, unknown>>;
   transactions: Array<Record<string, unknown>>;
   debts: Array<Record<string, unknown>>;
@@ -47,75 +46,70 @@ interface MutableMockDb {
   pending_balance_adjustments: Array<Record<string, unknown>>;
   categories: Array<Record<string, unknown>>;
   users: Record<string, unknown>;
-  failTable?: string;
+  txMaxUpdatedAt: string | null;
+  txMaxDeletedAt: string | null;
+  rpcError?: { code?: string; message?: string } | null;
+  rpcEmpty?: boolean;
 }
 
-function makeMockSupabase(db: MutableMockDb) {
-  const buildQuery = (table: string, opts?: { count?: string; head?: boolean }) => {
-    let rows: Array<Record<string, unknown>> =
-      table === 'users'
-        ? [db.users]
-        : [...((db[table as keyof MutableMockDb] as Array<Record<string, unknown>>) ?? [])];
-
-    const builder: Record<string, unknown> = {
-      eq: (col: string, val: unknown) => {
-        if (table !== 'users') {
-          rows = rows.filter((r) => (r[col] ?? db.users.id) === val || col === 'user_id');
-        }
-        if (table === 'pending_balance_adjustments' && col === 'status') {
-          rows = rows.filter((r) => r.status === val);
-        }
-        return builder;
-      },
-      is: (col: string, val: unknown) => {
-        rows = rows.filter((r) => (val === null ? r[col] == null : r[col] === val));
-        return builder;
-      },
-      in: (col: string, vals: unknown[]) => {
-        rows = rows.filter((r) => vals.includes(r[col]));
-        return builder;
-      },
-      order: () => builder,
-      limit: (n: number) => {
-        rows = rows.slice(0, n);
-        return builder;
-      },
-      maybeSingle: async () => {
-        if (table === 'app_security_settings') {
-          return { data: null, error: null };
-        }
-        if (db.failTable === table) {
-          return { data: null, error: { code: 'XX000', message: 'secret internal detail' } };
-        }
-        return { data: rows[0] ?? null, error: null };
-      },
-      then: (resolve: (val: unknown) => unknown) => {
-        if (db.failTable === table) {
-          return Promise.resolve(
-            resolve({ data: null, count: null, error: { code: 'XX000', message: 'secret internal detail' } })
-          );
-        }
-        return Promise.resolve(
-          resolve({
-            data: opts?.head ? null : rows,
-            count: opts?.count ? rows.length : undefined,
-            error: null,
-          })
-        );
-      },
-    };
-    return builder;
-  };
-
+function buildRpcPayload(db: MutableRpcState) {
   return {
-    from: vi.fn((table: string) => ({
-      select: (_cols: string, opts?: { count?: string; head?: boolean }) =>
-        buildQuery(table, opts),
-    })),
+    wallets: db.wallets,
+    txActiveCount: db.transactions.filter((t) => t.deleted_at == null).length,
+    txTotalCount: db.transactions.length,
+    txMaxUpdatedAt: db.txMaxUpdatedAt,
+    txMaxDeletedAt: db.txMaxDeletedAt,
+    txRecent: db.transactions.slice(0, 50),
+    debts: db.debts,
+    debtPaymentsCount: db.debt_payments.length,
+    debtPaymentsLatest: db.debt_payments.slice(0, 1),
+    receivables: db.receivables,
+    budgets: db.category_budgets,
+    recurringBills: db.recurring_bills,
+    recurringPaymentsCount: db.recurring_bill_payments.length,
+    recurringPaymentsLatest: db.recurring_bill_payments.slice(0, 1),
+    reconciliationsCount: db.wallet_reconciliations.length,
+    reconciliationsLatest: db.wallet_reconciliations.slice(0, 1),
+    chatCount: db.chat_messages.length,
+    chatRecent: db.chat_messages.slice(0, 30),
+    pendingReceipts: db.pending_receipts,
+    pendingAdjustments: db.pending_balance_adjustments,
+    userPrefs: db.users,
+    categories: db.categories,
   };
 }
 
-function createInitialDb(): MutableMockDb {
+function makeMockSupabase(db: MutableRpcState) {
+  const rpc = vi.fn(async (fnName: string) => {
+    if (fnName === 'get_user_sync_state') {
+      if (db.rpcError) {
+        return { data: null, error: db.rpcError };
+      }
+      if (db.rpcEmpty) {
+        return { data: null, error: null };
+      }
+      return { data: buildRpcPayload(db), error: null };
+    }
+    return { data: null, error: null };
+  });
+
+  const from = vi.fn((table: string) => ({
+    select: () => ({
+      eq: () => ({
+        maybeSingle: async () => {
+          if (table === 'app_security_settings') {
+            return { data: null, error: null };
+          }
+          return { data: null, error: null };
+        },
+      }),
+    }),
+  }));
+
+  return { rpc, from };
+}
+
+function createInitialDb(): MutableRpcState {
   return {
     wallets: [
       {
@@ -139,6 +133,7 @@ function createInitialDb(): MutableMockDb {
         transaction_date: '2026-12-22T01:00:00Z',
         deleted_at: null,
         created_at: '2026-12-22T01:00:00Z',
+        updated_at: '2026-12-22T01:00:00Z',
       },
     ],
     debts: [],
@@ -163,11 +158,12 @@ function createInitialDb(): MutableMockDb {
     pending_balance_adjustments: [],
     categories: [],
     users: {
-      id: 'user-sync-1',
       default_wallet_id: 'w-bca',
       payment_accounts: [{ id: 'pa-1', label: 'BCA', accountNumber: '1234567890' }],
       emergency_fund_target_months: 6,
     },
+    txMaxUpdatedAt: '2026-12-22T01:00:00Z',
+    txMaxDeletedAt: null,
   };
 }
 
@@ -182,10 +178,11 @@ describe('GET /api/v1/web/sync-state', () => {
     expect(res.status).toBe(401);
   });
 
-  it('returns opaque domain versions with Cache-Control: no-store and tracks INSERT/UPDATE/DELETE/reset accurately', async () => {
+  it('calls get_user_sync_state RPC exactly once per poll, hides private data, and tracks INSERT/UPDATE/DELETE/reset', async () => {
     const db = createInitialDb();
+    const mockDb = makeMockSupabase(db);
     vi.spyOn(supabaseModule, 'createSupabaseAdmin').mockImplementation(
-      () => makeMockSupabase(db) as never
+      () => mockDb as never
     );
     vi.spyOn(TransactionService.prototype, 'resolveCanonicalUser').mockResolvedValue(MOCK_USER);
 
@@ -193,6 +190,7 @@ describe('GET /api/v1/web/sync-state', () => {
     const app = createApp();
 
     const getState = async () => {
+      mockDb.rpc.mockClear();
       const res = await app.request(
         '/api/v1/web/sync-state',
         { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
@@ -200,6 +198,10 @@ describe('GET /api/v1/web/sync-state', () => {
       );
       expect(res.status).toBe(200);
       expect(res.headers.get('Cache-Control')).toContain('no-store');
+      expect(mockDb.rpc).toHaveBeenCalledTimes(1);
+      expect(mockDb.rpc).toHaveBeenCalledWith('get_user_sync_state', {
+        p_user_id: MOCK_USER.id,
+      });
       const rawText = await res.text();
       // Privacy check: zero balances, wallet names, descriptions, or chat text leaked
       expect(rawText).not.toContain('9876543');
@@ -244,8 +246,8 @@ describe('GET /api/v1/web/sync-state', () => {
     expect(s2.chatVersion).not.toBe(s1.chatVersion);
     expect(s2.financeVersion).toBe(s0.financeVersion);
 
-    // Transaction UPDATE (edit description/amount) -> changes financeVersion only
-    db.transactions[0].description = 'Kopi Tuku';
+    // Transaction UPDATE (even beyond recent window via txMaxUpdatedAt) -> changes financeVersion only
+    db.txMaxUpdatedAt = '2026-12-22T01:04:00Z';
     const s3 = await getState();
     expect(s3.financeVersion).not.toBe(s2.financeVersion);
     expect(s3.chatVersion).toBe(s2.chatVersion);
@@ -253,6 +255,7 @@ describe('GET /api/v1/web/sync-state', () => {
 
     // Transaction soft DELETE -> changes financeVersion again
     db.transactions[0].deleted_at = '2026-12-22T01:05:00Z';
+    db.txMaxDeletedAt = '2026-12-22T01:05:00Z';
     const s4 = await getState();
     expect(s4.financeVersion).not.toBe(s3.financeVersion);
 
@@ -263,9 +266,9 @@ describe('GET /api/v1/web/sync-state', () => {
     expect(s5.chatVersion).toBe(s4.chatVersion);
   });
 
-  it('returns 503 safely without leaking internal DB errors when a query fails', async () => {
+  it('fails closed with 503 without leaking internal DB errors when RPC fails or returns empty payload', async () => {
     const db = createInitialDb();
-    db.failTable = 'wallets';
+    db.rpcError = { code: 'XX000', message: 'secret internal detail' };
     vi.spyOn(supabaseModule, 'createSupabaseAdmin').mockImplementation(
       () => makeMockSupabase(db) as never
     );
@@ -274,14 +277,23 @@ describe('GET /api/v1/web/sync-state', () => {
     const { token } = await signAuthToken(WEB_ENV.APP_AUTH_SECRET!, MOCK_USER.id);
     const app = createApp();
 
-    const res = await app.request(
+    const errRes = await app.request(
       '/api/v1/web/sync-state',
       { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
       WEB_ENV
     );
-    expect(res.status).toBe(503);
-    expect(res.headers.get('Cache-Control')).toContain('no-store');
-    const body = await res.text();
-    expect(body).not.toContain('secret internal detail');
+    expect(errRes.status).toBe(503);
+    expect(errRes.headers.get('Cache-Control')).toContain('no-store');
+    expect(await errRes.text()).not.toContain('secret internal detail');
+
+    db.rpcError = null;
+    db.rpcEmpty = true;
+    const emptyRes = await app.request(
+      '/api/v1/web/sync-state',
+      { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
+      WEB_ENV
+    );
+    expect(emptyRes.status).toBe(503);
+    expect(emptyRes.headers.get('Cache-Control')).toContain('no-store');
   });
 });

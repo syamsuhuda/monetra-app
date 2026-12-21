@@ -22,7 +22,6 @@ crons = ["0 3 */3 * *", "*/15 * * * *", "0 1 * * *"]
 DEFAULT_TIMEZONE = "Asia/Jakarta"
 META_GRAPH_API_VERSION = "v21.0"
 BOT_NAME = "Monetra"
-USER_FULL_NAME = "Syamsu Huda"
 USER_NICKNAME = "Bos"
 AI_PROVIDER = "google"
 AI_AGENT_MODEL = "gemini-helium"

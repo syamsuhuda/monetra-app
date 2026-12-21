@@ -699,6 +699,44 @@ export async function resetPinLockout(
 }
 
 /**
+ * Atomically increments `token_version` in `app_security_settings` via Migration 043 RPC
+ * `increment_token_version_atomic`, revoking all previously issued stateless bearer tokens.
+ * Fail-closed: throws PinLockoutServiceError if the RPC is unavailable or fails.
+ */
+export async function incrementTokenVersionAtomic(
+  supabase: SupabaseClient | null | undefined,
+  userId: string
+): Promise<number> {
+  if (!supabase || typeof supabase.rpc !== 'function') {
+    throw new PinLockoutServiceError('Token revocation RPC unavailable');
+  }
+
+  const { data, error } = await supabase.rpc('increment_token_version_atomic', {
+    p_user_id: userId,
+  });
+
+  if (error) {
+    throw new PinLockoutServiceError(
+      `Token revocation RPC failed: ${error.code ?? 'ERR'}`
+    );
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  const nextVersion =
+    row && typeof row === 'object'
+      ? Number((row as { token_version?: unknown }).token_version)
+      : Number(row);
+
+  if (!Number.isInteger(nextVersion) || nextVersion < 1) {
+    throw new PinLockoutServiceError(
+      'Token revocation RPC returned invalid token_version'
+    );
+  }
+
+  return nextVersion;
+}
+
+/**
  * Issues a 30-day HMAC-SHA256 signed bearer token using Web Crypto API.
  */
 export async function signAuthToken(

@@ -7,13 +7,37 @@ export interface SyncStateResponse {
   settingsVersion: string;
 }
 
-interface QueryResultLike<T = unknown> {
-  data: T[] | T | null;
-  count?: number | null;
-  error: { code?: string; message?: string } | null;
+interface RawSyncStatePayload {
+  wallets?: unknown[];
+  txActiveCount?: number | null;
+  txTotalCount?: number | null;
+  txMaxUpdatedAt?: string | null;
+  txMaxDeletedAt?: string | null;
+  txRecent?: unknown[];
+  debts?: unknown[];
+  debtPaymentsCount?: number | null;
+  debtPaymentsLatest?: unknown[];
+  receivables?: unknown[];
+  budgets?: unknown[];
+  recurringBills?: unknown[];
+  recurringPaymentsCount?: number | null;
+  recurringPaymentsLatest?: unknown[];
+  reconciliationsCount?: number | null;
+  reconciliationsLatest?: unknown[];
+  chatCount?: number | null;
+  chatRecent?: unknown[];
+  pendingReceipts?: unknown[];
+  pendingAdjustments?: unknown[];
+  userPrefs?: {
+    default_wallet_id?: string | null;
+    payment_accounts?: unknown;
+    emergency_fund_target_months?: number | null;
+  } | null;
+  categories?: unknown[];
 }
 
-function sortRowsById(rows: unknown[]): unknown[] {
+function sortRowsById(rows: unknown): unknown[] {
+  if (!Array.isArray(rows)) return [];
   return [...rows].sort((a, b) => {
     const idA = String((a as { id?: unknown } | null)?.id ?? '');
     const idB = String((b as { id?: unknown } | null)?.id ?? '');
@@ -21,15 +45,8 @@ function sortRowsById(rows: unknown[]): unknown[] {
   });
 }
 
-function extractRows(res: QueryResultLike): unknown[] {
-  if (Array.isArray(res.data)) return res.data;
-  return res.data ? [res.data] : [];
-}
-
-function assertNoError(label: string, res: QueryResultLike): void {
-  if (res.error) {
-    throw new Error(`Sync state query failed (${label}): ${res.error.code ?? 'ERR'}`);
-  }
+function asArray(val: unknown): unknown[] {
+  return Array.isArray(val) ? val : [];
 }
 
 async function digestDomain(domain: string, payload: unknown): Promise<string> {
@@ -39,140 +56,39 @@ async function digestDomain(domain: string, payload: unknown): Promise<string> {
 
 /**
  * Computes opaque, deterministic SHA-256 sync fingerprints for finance, chat, and settings
- * directly from existing Supabase tables (zero DB migration, zero private data returned).
+ * using a single read-only PostgreSQL RPC (`get_user_sync_state`).
+ * Fail-closed: throws when the RPC fails or returns an invalid payload.
  */
 export async function computeSyncState(
   supabase: SupabaseClient,
   userId: string
 ): Promise<SyncStateResponse> {
-  const [
-    walletsRes,
-    txActiveCountRes,
-    txTotalCountRes,
-    txRecentRes,
-    debtsRes,
-    debtPaymentsRes,
-    receivablesRes,
-    budgetsRes,
-    recurringBillsRes,
-    recurringPaymentsRes,
-    reconciliationsRes,
-    chatMessagesRes,
-    pendingReceiptsRes,
-    pendingAdjustmentsRes,
-    userPrefsRes,
-    categoriesRes,
-  ] = await Promise.all([
-    supabase
-      .from('wallets')
-      .select('id, name, type, current_balance, is_archived, is_emergency_fund, last_reconciled_at')
-      .eq('user_id', userId),
-    supabase
-      .from('transactions')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .is('deleted_at', null),
-    supabase
-      .from('transactions')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId),
-    supabase
-      .from('transactions')
-      .select('id, amount, type, wallet_id, category_id, description, transaction_date, deleted_at, created_at')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(50),
-    supabase
-      .from('debts')
-      .select('id, direction, status, total_amount, paid_amount, due_date, updated_at')
-      .eq('user_id', userId),
-    supabase
-      .from('debt_payments')
-      .select('id, amount, paid_at', { count: 'exact' })
-      .eq('user_id', userId)
-      .order('paid_at', { ascending: false })
-      .limit(1),
-    supabase
-      .from('receivables')
-      .select('id, status, total_amount, paid_amount, settled_at')
-      .eq('user_id', userId),
-    supabase
-      .from('category_budgets')
-      .select('id, category, monthly_limit, updated_at')
-      .eq('user_id', userId),
-    supabase
-      .from('recurring_bills')
-      .select('id, amount, is_active, next_due_date, updated_at, default_wallet_id, category_id')
-      .eq('user_id', userId),
-    supabase
-      .from('recurring_bill_payments')
-      .select('id, amount_paid, paid_date, created_at', { count: 'exact' })
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(1),
-    supabase
-      .from('wallet_reconciliations')
-      .select('id, reconciled_at, delta', { count: 'exact' })
-      .eq('user_id', userId)
-      .order('reconciled_at', { ascending: false })
-      .limit(1),
-    supabase
-      .from('chat_messages')
-      .select('id, role, created_at, image_path, image_pruned, tx_meta', { count: 'exact' })
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(30),
-    supabase
-      .from('pending_receipts')
-      .select('id, status, updated_at, amount')
-      .eq('user_id', userId)
-      .in('status', ['pending', 'awaiting_split', 'split_ready']),
-    supabase
-      .from('pending_balance_adjustments')
-      .select('id, status, created_at')
-      .eq('user_id', userId)
-      .eq('status', 'pending'),
-    supabase
-      .from('users')
-      .select('default_wallet_id, payment_accounts, emergency_fund_target_months')
-      .eq('id', userId)
-      .maybeSingle(),
-    supabase
-      .from('categories')
-      .select('id, name, icon, type')
-      .eq('user_id', userId),
-  ]);
+  if (!supabase || typeof supabase.rpc !== 'function') {
+    throw new Error('Sync state RPC unavailable');
+  }
 
-  assertNoError('wallets', walletsRes);
-  assertNoError('transactions_active_count', txActiveCountRes);
-  assertNoError('transactions_total_count', txTotalCountRes);
-  assertNoError('transactions_recent', txRecentRes);
-  assertNoError('debts', debtsRes);
-  assertNoError('debt_payments', debtPaymentsRes);
-  assertNoError('receivables', receivablesRes);
-  assertNoError('category_budgets', budgetsRes);
-  assertNoError('recurring_bills', recurringBillsRes);
-  assertNoError('recurring_bill_payments', recurringPaymentsRes);
-  assertNoError('wallet_reconciliations', reconciliationsRes);
-  assertNoError('chat_messages', chatMessagesRes);
-  assertNoError('pending_receipts', pendingReceiptsRes);
-  assertNoError('pending_balance_adjustments', pendingAdjustmentsRes);
-  assertNoError('users', userPrefsRes);
-  assertNoError('categories', categoriesRes);
+  const { data, error } = await supabase.rpc('get_user_sync_state', {
+    p_user_id: userId,
+  });
 
-  const wallets = sortRowsById(extractRows(walletsRes)) as Array<{
+  if (error) {
+    throw new Error(`Sync state RPC failed: ${error.code ?? 'ERR'}`);
+  }
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Sync state RPC returned empty or invalid payload');
+  }
+
+  const raw = data as RawSyncStatePayload;
+  const wallets = sortRowsById(raw.wallets) as Array<{
     id?: string;
     name?: string;
     type?: string;
     is_archived?: boolean;
     is_emergency_fund?: boolean;
   }>;
-  const categories = sortRowsById(extractRows(categoriesRes));
-  const userPrefs = (userPrefsRes.data ?? null) as {
-    default_wallet_id?: string | null;
-    payment_accounts?: unknown;
-    emergency_fund_target_months?: number | null;
-  } | null;
+  const categories = sortRowsById(raw.categories);
+  const userPrefs = raw.userPrefs ?? null;
 
   const walletMeta = wallets.map((w) => ({
     id: w.id ?? '',
@@ -185,28 +101,30 @@ export async function computeSyncState(
   const [financeVersion, chatVersion, settingsVersion] = await Promise.all([
     digestDomain('finance', {
       wallets,
-      txActiveCount: txActiveCountRes.count ?? 0,
-      txTotalCount: txTotalCountRes.count ?? 0,
-      txRecent: extractRows(txRecentRes),
-      debts: sortRowsById(extractRows(debtsRes)),
-      debtPaymentsCount: debtPaymentsRes.count ?? 0,
-      debtPaymentsLatest: extractRows(debtPaymentsRes),
-      receivables: sortRowsById(extractRows(receivablesRes)),
-      budgets: sortRowsById(extractRows(budgetsRes)),
-      recurringBills: sortRowsById(extractRows(recurringBillsRes)),
-      recurringPaymentsCount: recurringPaymentsRes.count ?? 0,
-      recurringPaymentsLatest: extractRows(recurringPaymentsRes),
-      reconciliationsCount: reconciliationsRes.count ?? 0,
-      reconciliationsLatest: extractRows(reconciliationsRes),
+      txActiveCount: Number(raw.txActiveCount ?? 0),
+      txTotalCount: Number(raw.txTotalCount ?? 0),
+      txMaxUpdatedAt: raw.txMaxUpdatedAt ?? null,
+      txMaxDeletedAt: raw.txMaxDeletedAt ?? null,
+      txRecent: asArray(raw.txRecent),
+      debts: sortRowsById(raw.debts),
+      debtPaymentsCount: Number(raw.debtPaymentsCount ?? 0),
+      debtPaymentsLatest: asArray(raw.debtPaymentsLatest),
+      receivables: sortRowsById(raw.receivables),
+      budgets: sortRowsById(raw.budgets),
+      recurringBills: sortRowsById(raw.recurringBills),
+      recurringPaymentsCount: Number(raw.recurringPaymentsCount ?? 0),
+      recurringPaymentsLatest: asArray(raw.recurringPaymentsLatest),
+      reconciliationsCount: Number(raw.reconciliationsCount ?? 0),
+      reconciliationsLatest: asArray(raw.reconciliationsLatest),
       defaultWalletId: userPrefs?.default_wallet_id ?? null,
       emergencyFundTargetMonths: userPrefs?.emergency_fund_target_months ?? null,
       categories,
     }),
     digestDomain('chat', {
-      chatCount: chatMessagesRes.count ?? 0,
-      chatRecent: extractRows(chatMessagesRes),
-      pendingReceipts: sortRowsById(extractRows(pendingReceiptsRes)),
-      pendingAdjustments: sortRowsById(extractRows(pendingAdjustmentsRes)),
+      chatCount: Number(raw.chatCount ?? 0),
+      chatRecent: asArray(raw.chatRecent),
+      pendingReceipts: sortRowsById(raw.pendingReceipts),
+      pendingAdjustments: sortRowsById(raw.pendingAdjustments),
     }),
     digestDomain('settings', {
       defaultWalletId: userPrefs?.default_wallet_id ?? null,

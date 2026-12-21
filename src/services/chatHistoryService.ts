@@ -560,6 +560,182 @@ export async function clearHistory(
   await supabase.from('chat_messages').delete().eq('user_id', userId);
 }
 
+export const RESET_CONFIRM_TTL_MS = 2 * 60 * 1000; // 2 minutes
+const PENDING_RESET_ENDPOINT = 'bot:pending_reset';
+const PENDING_RESET_KEY_PREFIX = 'pending_reset:';
+
+function pendingResetKey(channel: 'whatsapp' | 'telegram'): string {
+  return `${PENDING_RESET_KEY_PREFIX}${channel}`;
+}
+
+function generateResetConfirmToken(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+/**
+ * Stores a short-lived (2-minute) persistent reset confirmation marker in `idempotency_keys`
+ * so /reset on WhatsApp/Telegram always requires explicit 2-step confirmation across Worker isolates.
+ */
+export async function createPendingResetConfirmation(
+  supabase: SupabaseClient | null | undefined,
+  userId: string,
+  channel: 'whatsapp' | 'telegram',
+  nowMs: number = Date.now()
+): Promise<{ token: string; expiresAt: string }> {
+  const token = generateResetConfirmToken();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + RESET_CONFIRM_TTL_MS).toISOString();
+
+  if (!supabase || typeof supabase.from !== 'function') {
+    throw new Error('Reset confirmation storage unavailable');
+  }
+
+  const { error } = await supabase.from('idempotency_keys').upsert(
+    {
+      user_id: userId,
+      idempotency_key: pendingResetKey(channel),
+      endpoint: PENDING_RESET_ENDPOINT,
+      request_hash: token,
+      status: 'completed',
+      response_status: 200,
+      response_body: { token, channel, expiresAt },
+      updated_at: nowIso,
+      expires_at: expiresAt,
+    },
+    { onConflict: 'user_id,idempotency_key' }
+  );
+
+  if (error) {
+    throw new Error(`Failed to save pending reset confirmation: ${error.code ?? 'ERR'}`);
+  }
+
+  return { token, expiresAt };
+}
+
+/**
+ * Atomically checks and consumes a pending /reset confirmation for WA/Telegram.
+ * Returns 'confirmed' only when a non-expired matching confirmation is consumed.
+ */
+export async function consumePendingResetConfirmation(
+  supabase: SupabaseClient | null | undefined,
+  userId: string,
+  channel: 'whatsapp' | 'telegram',
+  expectedToken?: string,
+  nowMs: number = Date.now()
+): Promise<'confirmed' | 'expired' | 'not_found'> {
+  if (!supabase || typeof supabase.from !== 'function') {
+    return 'not_found';
+  }
+
+  const key = pendingResetKey(channel);
+  const { data, error } = await supabase
+    .from('idempotency_keys')
+    .select('idempotency_key, request_hash, response_body, expires_at')
+    .eq('user_id', userId)
+    .eq('idempotency_key', key)
+    .maybeSingle();
+
+  if (error || !data) {
+    return 'not_found';
+  }
+
+  const row = data as {
+    idempotency_key?: string;
+    request_hash?: string;
+    response_body?: { token?: string } | null;
+    expires_at?: string;
+  };
+  const storedToken = row.response_body?.token ?? row.request_hash ?? '';
+  if (expectedToken && storedToken !== expectedToken) {
+    return 'not_found';
+  }
+
+  const expiresMs = row.expires_at ? Date.parse(row.expires_at) : NaN;
+  const isExpired = Number.isNaN(expiresMs) || expiresMs <= nowMs;
+
+  let deleteQuery = supabase
+    .from('idempotency_keys')
+    .delete()
+    .eq('user_id', userId)
+    .eq('idempotency_key', key) as unknown as {
+      eq?: (col: string, val: string) => unknown;
+      select?: (cols: string) => {
+        maybeSingle?: () => Promise<{ data: unknown; error: unknown }>;
+      };
+    } & PromiseLike<{ error?: unknown }>;
+
+  if (storedToken && typeof deleteQuery.eq === 'function') {
+    deleteQuery = deleteQuery.eq('request_hash', storedToken) as typeof deleteQuery;
+  }
+
+  if (typeof deleteQuery.select === 'function') {
+    const selected = deleteQuery.select('idempotency_key');
+    if (typeof selected?.maybeSingle === 'function') {
+      const { data: deletedRow, error: delErr } = await selected.maybeSingle();
+      if (delErr || !deletedRow) {
+        return 'not_found';
+      }
+      return isExpired ? 'expired' : 'confirmed';
+    }
+  }
+
+  await deleteQuery;
+  return isExpired ? 'expired' : 'confirmed';
+}
+
+/**
+ * Cancels an active pending /reset confirmation without clearing history.
+ */
+export async function cancelPendingResetConfirmation(
+  supabase: SupabaseClient | null | undefined,
+  userId: string,
+  channel: 'whatsapp' | 'telegram',
+  expectedToken?: string
+): Promise<boolean> {
+  if (!supabase || typeof supabase.from !== 'function') {
+    return false;
+  }
+
+  const key = pendingResetKey(channel);
+  const { data } = await supabase
+    .from('idempotency_keys')
+    .select('idempotency_key, request_hash, response_body')
+    .eq('user_id', userId)
+    .eq('idempotency_key', key)
+    .maybeSingle();
+
+  if (!data) return false;
+  const row = data as {
+    request_hash?: string;
+    response_body?: { token?: string } | null;
+  };
+  const storedToken = row.response_body?.token ?? row.request_hash ?? '';
+  if (expectedToken && storedToken !== expectedToken) {
+    return false;
+  }
+
+  let deleteQuery = supabase
+    .from('idempotency_keys')
+    .delete()
+    .eq('user_id', userId)
+    .eq('idempotency_key', key) as unknown as {
+      eq?: (col: string, val: string) => unknown;
+    } & PromiseLike<{ error?: unknown }>;
+
+  if (storedToken && typeof deleteQuery.eq === 'function') {
+    deleteQuery = deleteQuery.eq('request_hash', storedToken) as typeof deleteQuery;
+  }
+
+  await deleteQuery;
+  return true;
+}
+
 /**
  * Full /reset cleanup: clears chat_messages and cancels any active pending receipts/split bills
  * and pending balance adjustments, while preserving users, wallets, transactions, receivables, and passkeys.

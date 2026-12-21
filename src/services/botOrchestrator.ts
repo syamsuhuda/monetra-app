@@ -65,6 +65,9 @@ import {
 import {
   type ResolvedReplyTarget,
   appendConversationTurn,
+  cancelPendingResetConfirmation,
+  consumePendingResetConfirmation,
+  createPendingResetConfirmation,
   getRecentHistory,
   resetUserSession,
 } from './chatHistoryService';
@@ -73,7 +76,7 @@ import {
   detectTransactionCorrectionIntent,
   extractExplicitWalletMentions,
 } from './ai/semanticGuardrails';
-import { escapeHtml } from './telegramService';
+import { buildResetConfirmKeyboard, escapeHtml } from './telegramService';
 import { mapSplitInstructions } from './receiptOcrService';
 import {
   computeSplitDraftProgress,
@@ -159,15 +162,64 @@ export class BotOrchestrator {
   ): Promise<BotOrchestratorResult> {
     const trimmedText = input.text.trim();
 
-    // 1. Fast-path /reset
+    const supabaseClient =
+      typeof this.txService.getClient === 'function'
+        ? this.txService.getClient()
+        : null;
+
+    // 1. /reset with mandatory 2-step confirmation on WhatsApp & Telegram
     if (/^\/?reset$/i.test(trimmedText)) {
-      await resetUserSession(this.txService.getClient(), input.user.id);
-      return {
-        kind: 'reply',
-        text: '🧹 Riwayat obrolan sudah dibersihkan. Ada yang bisa dibantu?',
-        transactionRecorded: false,
-        event: { type: 'reset_history' },
-      };
+      return this.handleResetRequest(input, supabaseClient);
+    }
+
+    if (input.source === 'whatsapp' || input.source === 'telegram') {
+      if (/^(?:ya\s+reset|hapus\s+obrolan)$/i.test(trimmedText)) {
+        const status = await consumePendingResetConfirmation(
+          supabaseClient,
+          input.user.id,
+          input.source
+        );
+        if (status === 'confirmed') {
+          await resetUserSession(supabaseClient!, input.user.id);
+          const clearedText = '🧹 Riwayat obrolan sudah dibersihkan. Ada yang bisa dibantu?';
+          return {
+            kind: 'reply',
+            text: clearedText,
+            htmlText: clearedText,
+            transactionRecorded: false,
+            event: { type: 'reset_history' },
+          };
+        }
+        const notReadyMsg =
+          status === 'expired'
+            ? 'ℹ️ Permintaan hapus obrolan sudah kedaluwarsa (lewat 2 menit). Tidak ada data yang dihapus. Kirim /reset lagi jika masih ingin membersihkan obrolan.'
+            : 'ℹ️ Tidak ada permintaan hapus obrolan yang menunggu konfirmasi. Kirim /reset jika ingin membersihkan riwayat obrolan.';
+        return {
+          kind: 'reply',
+          text: notReadyMsg,
+          htmlText: escapeHtml(notReadyMsg),
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: escapeHtml(notReadyMsg) },
+        };
+      }
+
+      if (/^batal\s+reset$/i.test(trimmedText)) {
+        const cancelled = await cancelPendingResetConfirmation(
+          supabaseClient,
+          input.user.id,
+          input.source
+        );
+        const cancelMsg = cancelled
+          ? '↩️ Penghapusan riwayat obrolan dibatalkan. Semua pesan dan foto tetap aman.'
+          : 'ℹ️ Tidak ada permintaan hapus obrolan yang aktif.';
+        return {
+          kind: 'reply',
+          text: cancelMsg,
+          htmlText: escapeHtml(cancelMsg),
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: escapeHtml(cancelMsg) },
+        };
+      }
     }
 
     // When user is replying to a specific historical message and AI is available,
@@ -198,10 +250,6 @@ export class BotOrchestrator {
     }
 
     // 2b. Check active pending balance adjustment confirmation/cancellation replies
-    const supabaseClient =
-      typeof this.txService.getClient === 'function'
-        ? this.txService.getClient()
-        : null;
     if (
       !shouldRouteReplyToAi &&
       supabaseClient &&
@@ -240,6 +288,28 @@ export class BotOrchestrator {
           transactionRecorded: false,
           event: { type: 'agent_reply', htmlText: cancelled.htmlText },
         };
+      }
+
+      if (
+        isCancelBalanceReply(trimmedText) &&
+        (input.source === 'whatsapp' || input.source === 'telegram')
+      ) {
+        const cancelledReset = await cancelPendingResetConfirmation(
+          supabaseClient,
+          input.user.id,
+          input.source
+        );
+        if (cancelledReset) {
+          const cancelMsg =
+            '↩️ Penghapusan riwayat obrolan dibatalkan. Semua pesan dan foto tetap aman.';
+          return {
+            kind: 'reply',
+            text: cancelMsg,
+            htmlText: escapeHtml(cancelMsg),
+            transactionRecorded: false,
+            event: { type: 'agent_reply', htmlText: escapeHtml(cancelMsg) },
+          };
+        }
       }
     }
 
@@ -372,7 +442,6 @@ export class BotOrchestrator {
           FALLBACK_AI_PROVIDER_NAME: input.env.FALLBACK_AI_PROVIDER_NAME,
           DEFAULT_TIMEZONE: input.timeZone ?? 'Asia/Jakarta',
           BOT_NAME: input.env.BOT_NAME,
-          USER_FULL_NAME: input.env.USER_FULL_NAME,
           USER_NICKNAME: input.env.USER_NICKNAME,
         },
         user: input.user,
@@ -2102,13 +2171,12 @@ export class BotOrchestrator {
         };
 
       case 'reset':
-        await resetUserSession(this.txService.getClient(), input.user.id);
-        return {
-          kind: 'reply',
-          text: `🧹 Memori obrolan sudah dibersihkan, ${nick}. Ada yang bisa dibantu?`,
-          transactionRecorded: false,
-          event: { type: 'reset_history' },
-        };
+        return this.handleResetRequest(
+          input,
+          typeof this.txService.getClient === 'function'
+            ? this.txService.getClient()
+            : null
+        );
 
       case 'undo': {
         try {
@@ -2316,6 +2384,67 @@ export class BotOrchestrator {
     }
   }
 
+  private async handleResetRequest(
+    input: BotOrchestratorInput,
+    supabaseClient: ReturnType<TransactionService['getClient']> | null
+  ): Promise<BotOrchestratorResult> {
+    if (input.source === 'web') {
+      await resetUserSession(this.txService.getClient(), input.user.id);
+      return {
+        kind: 'reply',
+        text: '🧹 Riwayat obrolan sudah dibersihkan. Ada yang bisa dibantu?',
+        transactionRecorded: false,
+        event: { type: 'reset_history' },
+      };
+    }
+
+    const { token } = await createPendingResetConfirmation(
+      supabaseClient,
+      input.user.id,
+      input.source
+    );
+
+    if (input.source === 'telegram') {
+      const text = [
+        '⚠️ Konfirmasi Hapus Obrolan',
+        '',
+        'Riwayat obrolan dan foto struk di chat akan dihapus permanen. Saldo, transaksi, utang, dan tagihan tetap aman.',
+        '',
+        'Tekan tombol di bawah dalam 2 menit, atau balas YA RESET.',
+      ].join('\n');
+      const htmlText = [
+        '⚠️ <b>Konfirmasi Hapus Obrolan</b>',
+        '',
+        'Riwayat obrolan dan foto struk di chat akan dihapus permanen. Saldo, transaksi, utang, dan tagihan tetap aman.',
+        '',
+        'Tekan tombol di bawah dalam 2 menit, atau balas <b>YA RESET</b>.',
+      ].join('\n');
+      return {
+        kind: 'reply',
+        text,
+        htmlText,
+        replyMarkup: buildResetConfirmKeyboard(token),
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText },
+      };
+    }
+
+    const waText = [
+      '⚠️ *Konfirmasi Hapus Obrolan*',
+      '',
+      'Riwayat obrolan dan foto struk di chat akan dihapus permanen. Saldo, transaksi, utang, dan tagihan tetap aman.',
+      '',
+      'Balas *YA RESET* dalam 2 menit untuk menghapus, atau *batal* untuk membatalkan.',
+    ].join('\n');
+    return {
+      kind: 'reply',
+      text: waText,
+      htmlText: escapeHtml(waText),
+      transactionRecorded: false,
+      event: { type: 'agent_reply', htmlText: escapeHtml(waText) },
+    };
+  }
+
   private async proposeReconcileAdjustment(
     parsed: {
       walletSlug: string;
@@ -2335,6 +2464,18 @@ export class BotOrchestrator {
     };
 
     if (isAllWallets) {
+      if (input.source === 'whatsapp' || input.source === 'telegram') {
+        const blockedMsg =
+          '⚠️ Untuk keamanan, perubahan saldo semua dompet sekaligus hanya bisa dilakukan lewat menu Cocokkan Saldo di Web Monetra. Untuk satu dompet tertentu, sebutkan nama dompetnya ya.';
+        const blockedHtml = escapeHtml(blockedMsg);
+        return {
+          kind: 'reply',
+          text: blockedMsg,
+          htmlText: blockedHtml,
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: blockedHtml },
+        };
+      }
       const wallets = await this.txService.getUserWallets(input.user.id);
       if (wallets.length === 0) {
         return {

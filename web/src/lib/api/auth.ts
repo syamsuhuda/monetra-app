@@ -8,6 +8,7 @@ import type { AuthSession } from "../../types/chat";
 import {
   ApiError,
   authedRequest,
+  clearSession,
   parseJsonSafe,
   safeFetch,
   saveSession,
@@ -486,4 +487,117 @@ export async function confirmChangeEmailNewOtp(
     },
     onUnauthorized,
   );
+}
+
+export async function logoutAllDevices(
+  token: string,
+  payload:
+    | { pin: string }
+    | { webauthnResponse: AuthenticationResponseJSON },
+  onUnauthorized: () => void,
+): Promise<{ ok: true; revokedAll: true; tokenVersion: number }> {
+  const response = await safeFetch("/api/v1/auth/logout-all", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await parseJsonSafe<{
+    ok?: boolean;
+    revokedAll?: boolean;
+    tokenVersion?: number;
+    error?: string;
+    message?: string;
+    code?: string;
+    isHardLocked?: boolean;
+    lockoutLevel?: number;
+    retryAfterSeconds?: number;
+    lockedUntil?: string;
+    remainingAttempts?: number;
+    attemptsUntilNextLockout?: number;
+    attemptsRemainingBeforeHardLock?: number;
+    maxAttempts?: number;
+    recoveryMethods?: string[];
+  }>(response);
+
+  // Distinguish step-up verification failure (keep current session alive)
+  // from expired/revoked Bearer token (clear session & trigger onUnauthorized).
+  if (response.status === 401) {
+    if (data?.code === "INVALID_PIN" || data?.code === "STEP_UP_FAILED") {
+      throw new ApiError(
+        data.message || data.error || "Verifikasi belum berhasil. Coba lagi ya.",
+        401,
+        {
+          code: data.code,
+          remainingAttempts:
+            data.remainingAttempts ?? data.attemptsUntilNextLockout,
+          attemptsUntilNextLockout:
+            data.attemptsUntilNextLockout ?? data.remainingAttempts,
+          attemptsRemainingBeforeHardLock: data.attemptsRemainingBeforeHardLock,
+          maxAttempts: data.maxAttempts,
+        },
+      );
+    }
+    clearSession();
+    onUnauthorized();
+    throw new ApiError("Sesi berakhir. Masukkan PIN lagi ya, Bos.", 401);
+  }
+
+  if (!response.ok || data?.ok !== true) {
+    const headerRetryAfter = Number.parseInt(
+      response.headers.get("Retry-After") ?? "",
+      10,
+    );
+    const retryAfterSeconds =
+      typeof data?.retryAfterSeconds === "number"
+        ? data.retryAfterSeconds
+        : Number.isFinite(headerRetryAfter) && headerRetryAfter > 0
+          ? headerRetryAfter
+          : undefined;
+    const resolvedCode =
+      data?.code ??
+      (data?.error === "PIN_LOCKED" || data?.error === "PIN_HARD_LOCKED"
+        ? data.error
+        : undefined);
+    const humanMessage =
+      typeof data?.message === "string" && data.message.trim().length > 0
+        ? data.message.trim()
+        : typeof data?.error === "string" && data.error.trim().length > 0
+          ? data.error.trim()
+          : "";
+    const message =
+      response.status === 503 && humanMessage
+        ? humanMessage
+        : response.status >= 500
+          ? "Ada gangguan sebentar, coba lagi ya."
+          : humanMessage || "Gagal keluar dari semua perangkat.";
+
+    throw new ApiError(message, response.status, {
+      code: resolvedCode,
+      isHardLocked:
+        Boolean(data?.isHardLocked) || resolvedCode === "PIN_HARD_LOCKED",
+      lockoutLevel:
+        typeof data?.lockoutLevel === "number" ? data.lockoutLevel : undefined,
+      retryAfterSeconds,
+      lockedUntil: data?.lockedUntil,
+      remainingAttempts:
+        data?.remainingAttempts ?? data?.attemptsUntilNextLockout,
+      attemptsUntilNextLockout:
+        data?.attemptsUntilNextLockout ?? data?.remainingAttempts,
+      attemptsRemainingBeforeHardLock: data?.attemptsRemainingBeforeHardLock,
+      maxAttempts: data?.maxAttempts,
+      recoveryMethods: Array.isArray(data?.recoveryMethods)
+        ? data.recoveryMethods
+        : undefined,
+    });
+  }
+
+  return {
+    ok: true,
+    revokedAll: true,
+    tokenVersion: Number(data.tokenVersion) || 1,
+  };
 }

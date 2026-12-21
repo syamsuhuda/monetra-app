@@ -1507,6 +1507,22 @@ export async function executeAgentTool(params: {
         };
 
         if (isAll) {
+          if (source === 'whatsapp' || source === 'telegram') {
+            const blockedMsg =
+              'Untuk keamanan, perubahan saldo semua dompet sekaligus hanya bisa dilakukan lewat menu Cocokkan Saldo di Web Monetra. Untuk satu dompet tertentu, sebutkan nama dompetnya ya.';
+            return {
+              mutated: false,
+              responsePayload: {
+                ok: false,
+                code: 'ALL_WALLETS_RECONCILE_CHANNEL_BLOCKED',
+                error: blockedMsg,
+              },
+              shortCircuit: {
+                htmlText: `⚠️ ${escapeHtml(blockedMsg)}`,
+                plainText: `⚠️ ${blockedMsg}`,
+              },
+            };
+          }
           for (const w of wallets) {
             const targetBal = computeTargetBalance(w.current_balance);
             if (!targetBal.ok) {

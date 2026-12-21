@@ -618,13 +618,11 @@ describe('Security Status & 2-Stage Change Recovery Email', () => {
                   }),
                 };
               }
-              // Recent OTP rate-limit query (.eq(user_id).eq(purpose).gte().order())
+              // Recent OTP rate-limit query (.eq(user_id).gte().order()) for global 24h cap
               return {
                 eq: () => ({
-                  eq: () => ({
-                    gte: () => ({
-                      order: async () => ({ data: [], error: null }),
-                    }),
+                  gte: () => ({
+                    order: async () => ({ data: [], error: null }),
                   }),
                 }),
               };

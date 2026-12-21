@@ -44,6 +44,16 @@ import {
 } from "../lib/backupCrypto";
 
 export const LAST_BACKUP_STORAGE_KEY = "monetra_last_backup_at";
+export const BACKUP_SIZE_WARNING_BYTES = 3.5 * 1024 * 1024; // 3.5 MB
+const backupTextEncoder = new TextEncoder();
+
+function formatSizeMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function measureJsonBytes(value: unknown): number {
+  return backupTextEncoder.encode(JSON.stringify(value)).byteLength;
+}
 
 export function getLastBackupTimestamp(): string | null {
   try {
@@ -226,6 +236,7 @@ export function BackupRestoreSheet({
     walletCount: number;
     transactionCount: number;
     debtCount: number;
+    snapshotBytes: number;
   } | null>(null);
   const [safetyBackupNotice, setSafetyBackupNotice] = useState(false);
 
@@ -353,6 +364,7 @@ export function BackupRestoreSheet({
         backupPin.trim(),
         onUnauthorized,
       );
+      const snapshotBytes = measureJsonBytes(snapshot);
       const encrypted = await encryptBackupSnapshot(snapshot, secret);
       const fileName = formatBackupFileName(new Date());
       const serialized = JSON.stringify(encrypted, null, 2);
@@ -370,6 +382,7 @@ export function BackupRestoreSheet({
         walletCount: encrypted.summaryHint.walletCount,
         transactionCount: encrypted.summaryHint.transactionCount,
         debtCount: encrypted.summaryHint.debtCount,
+        snapshotBytes,
       });
       setBackupPin("");
       if (keyMode === "passphrase") {
@@ -428,6 +441,13 @@ export function BackupRestoreSheet({
 
     try {
       const snapshot = await decryptBackupFile(parsedEnvelope, restoreSecret);
+      const restoredBytes = measureJsonBytes(snapshot);
+      if (restoredBytes > MAX_BACKUP_FILE_BYTES) {
+        setRestoreError(
+          `Isi data backup terlalu besar (${formatSizeMb(restoredBytes)}). Batas maksimal pemulihan adalah 5 MB.`,
+        );
+        return;
+      }
       const validation = await validateBackupSnapshot(token, snapshot, onUnauthorized);
       setDecryptedSnapshot(snapshot);
       setValidationResult(validation);
@@ -458,17 +478,26 @@ export function BackupRestoreSheet({
       return;
     }
 
+    const requestBody = {
+      pin: restorePin.trim(),
+      confirmationText: confirmationText.trim(),
+      snapshot: decryptedSnapshot,
+    };
+    const requestBytes = measureJsonBytes(requestBody);
+    if (requestBytes > MAX_BACKUP_FILE_BYTES) {
+      setRestoreError(
+        `Isi data backup terlalu besar (${formatSizeMb(requestBytes)}). Batas maksimal pemulihan adalah 5 MB.`,
+      );
+      return;
+    }
+
     setIsRestoringBusy(true);
     setRestoreError(null);
 
     try {
       const res = await restoreBackupSnapshot(
         token,
-        {
-          pin: restorePin.trim(),
-          confirmationText: confirmationText.trim(),
-          snapshot: decryptedSnapshot,
-        },
+        requestBody,
         onUnauthorized,
       );
       setRestoreResult(res);
@@ -827,6 +856,24 @@ export function BackupRestoreSheet({
                   Isi: {backupSuccess.walletCount} dompet • {backupSuccess.transactionCount}{" "}
                   transaksi • {backupSuccess.debtCount} utang/piutang.
                 </p>
+                {backupSuccess.snapshotBytes >= BACKUP_SIZE_WARNING_BYTES && (
+                  <div
+                    role="status"
+                    data-testid="backup-size-warning"
+                    className={`mt-2 flex items-start gap-2 rounded-xl border p-2.5 text-[11px] leading-relaxed ${
+                      backupSuccess.snapshotBytes > MAX_BACKUP_FILE_BYTES
+                        ? "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-200"
+                        : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-200"
+                    }`}
+                  >
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {backupSuccess.snapshotBytes > MAX_BACKUP_FILE_BYTES
+                        ? `Ukuran isi data (${formatSizeMb(backupSuccess.snapshotBytes)}) sudah melewati batas 5 MB. File tetap tersimpan, tetapi tidak bisa dipulihkan langsung lewat halaman ini.`
+                        : `Ukuran isi data sudah ${formatSizeMb(backupSuccess.snapshotBytes)}, mendekati batas maksimal 5 MB untuk pemulihan.`}
+                    </span>
+                  </div>
+                )}
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <button
                     type="button"

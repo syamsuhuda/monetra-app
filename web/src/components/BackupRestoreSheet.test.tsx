@@ -1,3 +1,4 @@
+import { Blob as NodeBlob } from "node:buffer";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -388,5 +389,146 @@ describe("BackupRestoreSheet", () => {
       );
     });
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("shows a size warning when exported backup content is >= 3.5 MB", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(financialCtx, "useFinancialData").mockReturnValue({
+      dataVersion: 0,
+      notifyDataChanged: vi.fn(),
+      isBalanceHidden: false,
+      toggleBalanceHidden: vi.fn(),
+    });
+    const bigSnapshot: BackupSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      data: {
+        ...SAMPLE_SNAPSHOT.data,
+        transactions: [
+          {
+            id: "44444444-4444-4444-8444-444444444444",
+            wallet_id: "11111111-1111-4111-8111-111111111111",
+            category_id: "33333333-3333-4333-8333-333333333333",
+            type: "expense",
+            amount: 10_000,
+            description: "x".repeat(3_700_000),
+          },
+        ],
+      },
+    };
+    vi.spyOn(api, "exportBackupSnapshot").mockResolvedValue({ snapshot: bigSnapshot });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:big-backup");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    render(
+      <BackupRestoreSheet
+        isOpen
+        onClose={vi.fn()}
+        token="test-token"
+        onUnauthorized={vi.fn()}
+      />,
+    );
+
+    await user.type(
+      screen.getByLabelText(/Kata Sandi Backup \(min\. 8 karakter\)/i),
+      "Monetra#Strong2026",
+    );
+    await user.type(
+      screen.getByLabelText(/Ulangi Kata Sandi Backup/i),
+      "Monetra#Strong2026",
+    );
+    await user.type(screen.getByLabelText(/Verifikasi PIN Monetra/i), "123456");
+    await user.click(
+      screen.getByRole("button", { name: /Buat & Unduh Backup Terenkripsi/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("backup-size-warning")).toHaveTextContent(
+        /mendekati batas maksimal 5 MB/i,
+      );
+    });
+  });
+
+  it("blocks restore before calling validateBackupSnapshot when decrypted content exceeds 5 MB (while keeping v1 310k backups decryptable)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(financialCtx, "useFinancialData").mockReturnValue({
+      dataVersion: 0,
+      notifyDataChanged: vi.fn(),
+      isBalanceHidden: false,
+      toggleBalanceHidden: vi.fn(),
+    });
+    const oversizedSnapshot: BackupSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      data: {
+        ...SAMPLE_SNAPSHOT.data,
+        transactions: [
+          {
+            id: "44444444-4444-4444-8444-444444444444",
+            wallet_id: "11111111-1111-4111-8111-111111111111",
+            category_id: "33333333-3333-4333-8333-333333333333",
+            type: "expense",
+            amount: 10_000,
+            description: "z".repeat(5_300_000),
+          },
+        ],
+      },
+    };
+    // jsdom Blob lacks .stream(); use Node's Blob so gzip round-trip runs for real
+    vi.stubGlobal("Blob", NodeBlob);
+    try {
+      // Default 310k PBKDF2 iterations + gzip compresses 5.3 MB repeated chars well under 5 MB!
+      const encrypted = await encryptBackupSnapshot(
+        oversizedSnapshot,
+        "BigPass#2026",
+      );
+      expect(encrypted.kdf.iterations).toBe(310_000);
+      expect(encrypted.compression).toBe("gzip");
+      const serialized = JSON.stringify(encrypted);
+      expect(serialized.length).toBeLessThan(5 * 1024 * 1024);
+
+      const validateSpy = vi.spyOn(api, "validateBackupSnapshot");
+      const restoreSpy = vi.spyOn(api, "restoreBackupSnapshot");
+
+      render(
+        <BackupRestoreSheet
+          isOpen
+          onClose={vi.fn()}
+          token="test-token"
+          onUnauthorized={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByRole("tab", { name: /Pulihkan Data/i }));
+      const fileInput = screen.getByLabelText(/Pilih File Backup/i);
+      const mockFile = new File([serialized], "big.monetra-backup", {
+        type: "application/json",
+      });
+      Object.defineProperty(mockFile, "text", { value: async () => serialized });
+      fireEvent.change(fileInput, { target: { files: [mockFile] } });
+
+      await waitFor(() => {
+        expect(
+          screen.getByLabelText(/Kata Sandi \/ Kunci Pemulihan/i),
+        ).toBeInTheDocument();
+      });
+
+      await user.type(
+        screen.getByLabelText(/Kata Sandi \/ Kunci Pemulihan/i),
+        "BigPass#2026",
+      );
+      await user.click(
+        screen.getByRole("button", { name: /Buka & Periksa File Backup/i }),
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          /melebihi batas maksimal pemulihan adalah 5 MB|Batas maksimal pemulihan adalah 5 MB/i,
+        );
+      });
+      expect(validateSpy).not.toHaveBeenCalled();
+      expect(restoreSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

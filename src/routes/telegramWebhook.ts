@@ -12,7 +12,12 @@ import {
   confirmBalanceAdjustment,
 } from '../services/balanceAdjustmentService';
 import { BotOrchestrator } from '../services/botOrchestrator';
-import type { ResolvedReplyTarget } from '../services/chatHistoryService';
+import {
+  type ResolvedReplyTarget,
+  cancelPendingResetConfirmation,
+  consumePendingResetConfirmation,
+  resetUserSession,
+} from '../services/chatHistoryService';
 import { checkExpenseBudgetWarnings } from '../services/budgetWarningService';
 import { deleteDebt } from '../services/debtService';
 import {
@@ -943,6 +948,54 @@ async function executeTelegramCallbackAction(params: {
         }
         throw err;
       }
+    }
+
+    case 'reset_confirm': {
+      const status = await consumePendingResetConfirmation(
+        supabase,
+        user.id,
+        'telegram',
+        parsedAction.token
+      );
+      if (status === 'confirmed') {
+        await resetUserSession(supabase, user.id);
+        const clearedHtml =
+          '🧹 Riwayat obrolan sudah dibersihkan. Ada yang bisa dibantu?';
+        if (messageId !== undefined) {
+          await editTelegramMessageText(env, targetChatId, messageId, clearedHtml);
+        } else {
+          await sendTelegramMessage(env, targetChatId, clearedHtml);
+        }
+        await answerCallbackQuery(env, callbackQuery.id, 'Riwayat obrolan dibersihkan.');
+        return;
+      }
+      const expiredHtml =
+        'ℹ️ Permintaan hapus obrolan sudah kedaluwarsa atau dibatalkan. Tidak ada data yang dihapus.';
+      if (messageId !== undefined) {
+        await editTelegramMessageText(env, targetChatId, messageId, expiredHtml);
+      } else {
+        await sendTelegramMessage(env, targetChatId, expiredHtml);
+      }
+      await answerCallbackQuery(env, callbackQuery.id, 'Permintaan sudah kedaluwarsa.');
+      return;
+    }
+
+    case 'reset_cancel': {
+      await cancelPendingResetConfirmation(
+        supabase,
+        user.id,
+        'telegram',
+        parsedAction.token
+      );
+      const cancelHtml =
+        '↩️ Penghapusan riwayat obrolan dibatalkan. Semua pesan dan foto tetap aman.';
+      if (messageId !== undefined) {
+        await editTelegramMessageText(env, targetChatId, messageId, cancelHtml);
+      } else {
+        await sendTelegramMessage(env, targetChatId, cancelHtml);
+      }
+      await answerCallbackQuery(env, callbackQuery.id, 'Penghapusan obrolan dibatalkan.');
+      return;
     }
 
     case 'edit_category': {
