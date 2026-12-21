@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createSupabaseAdmin } from '../lib/supabase';
 import type { Env } from '../types/env';
+import { pingExternalHeartbeat } from './heartbeatService';
 import {
   type AlertDispatchResult,
   dispatchMultiChannelAlert,
@@ -197,6 +198,9 @@ export function scrubSensitiveValues(
     env.SUPABASE_SERVICE_ROLE_KEY,
     env.APP_AUTH_SECRET,
     env.APP_ACCESS_PIN,
+    env.PIN_PEPPER,
+    env.WATCHDOG_HEARTBEAT_URL,
+    env.RECURRING_BILL_HEARTBEAT_URL,
   ];
 
   for (const candidate of secretCandidates) {
@@ -1676,6 +1680,14 @@ export async function runEcosystemWatchdog(
     spotifyPromise,
     tandaPromise,
   ]);
+
+  const hasFatalWatchdogError =
+    waGatewayResult.reason === 'unexpected_error' ||
+    spotifyVpsPlayer.reason === 'unexpected_error' ||
+    tandaDashboard.reason === 'unexpected_error';
+  if (!hasFatalWatchdogError) {
+    await pingExternalHeartbeat(env.WATCHDOG_HEARTBEAT_URL, 'watchdog');
+  }
 
   return {
     waGateway: waGatewayResult,

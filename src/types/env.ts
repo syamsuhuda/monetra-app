@@ -23,6 +23,8 @@ export interface Env {
   WA_WATCHDOG_FAIL_THRESHOLD?: string;
   WA_WATCHDOG_ALERT_COOLDOWN_MINUTES?: string;
   WA_WATCHDOG_TIMEOUT_MS?: string;
+  WATCHDOG_HEARTBEAT_URL?: string;
+  RECURRING_BILL_HEARTBEAT_URL?: string;
 
   // Telegram Bot API (optional so WhatsApp/Web-only deployments work cleanly)
   TELEGRAM_BOT_TOKEN?: string;

@@ -3,6 +3,7 @@ import { formatRupiah } from '../lib/formatter';
 import { createSupabaseAdmin } from '../lib/supabase';
 import type { Env } from '../types/env';
 import { getCurrentWibDate } from '../utils/wibDate';
+import { pingExternalHeartbeat } from './heartbeatService';
 import {
   type RecurringBillRow,
   diffCalendarDays,
@@ -300,6 +301,7 @@ export async function runRecurringBillReminders(
 
   const bills = (billsData ?? []) as RecurringBillRow[];
   if (bills.length === 0) {
+    await pingExternalHeartbeat(env.RECURRING_BILL_HEARTBEAT_URL, 'recurring-bills');
     return {
       skipped: false,
       todayWib,
@@ -597,6 +599,8 @@ export async function runRecurringBillReminders(
     alreadySent,
     failed,
   });
+
+  await pingExternalHeartbeat(env.RECURRING_BILL_HEARTBEAT_URL, 'recurring-bills');
 
   return {
     skipped: false,
