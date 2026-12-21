@@ -134,50 +134,9 @@ describe('BotOrchestrator - Batch Input & Reconciliation', () => {
     expect(result.event.type).toBe('wallet_not_found');
   });
 
-  it('returns specific UNASSIGNED_ITEMS error and keeps awaiting_split status', async () => {
-    vi.spyOn(aiAgentModule, 'runAiAgent').mockResolvedValueOnce({
-      status: 'fallback',
-      reason: 'test_local_split',
-    });
-    const updateStatusSpy = vi.fn();
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      mode: 'by_item',
-                      equal_count: 2,
-                      people: [
-                        {
-                          name: 'Saya',
-                          is_self: true,
-                          items: [
-                            { item_index: 2, qty: 2, share_ratio: 1 },
-                            { item_index: 1, qty: 1, share_ratio: 0.5 },
-                          ],
-                        },
-                        {
-                          name: 'Hakim',
-                          is_self: false,
-                          items: [{ item_index: 1, qty: 1, share_ratio: 0.5 }],
-                        },
-                      ],
-                      unparsed_warning: '',
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        { status: 200 }
-      )
-    );
-    vi.stubGlobal('fetch', fetchMock);
+  it('saves partial split allocation in awaiting_split status and asks who takes remaining items', async () => {
+    const agentSpy = vi.spyOn(aiAgentModule, 'runAiAgent');
+    const updateStatusSpy = vi.fn().mockResolvedValue(null);
 
     const mockTxService = {
       getAwaitingSplitReceipt: vi.fn().mockResolvedValue({
@@ -215,12 +174,24 @@ describe('BotOrchestrator - Batch Input & Reconciliation', () => {
 
     expect(result.kind).toBe('reply');
     if (result.kind !== 'reply') return;
-    expect(result.event.type).toBe('split_error');
-    expect(result.text).toContain('Masih ada item yang belum dibagi');
+    expect(agentSpy).not.toHaveBeenCalled();
+    expect(result.text).toContain('Sudah tercatat:');
+    expect(result.text).toContain('Sisa item belum terbagi');
     expect(result.text).toContain('Soda 1 - Coke BESAR');
-    expect(updateStatusSpy).not.toHaveBeenCalled();
-
-    vi.unstubAllGlobals();
+    expect(result.text).toContain('Sisanya punya siapa?');
+    expect(result.text).not.toContain('Belum ada perubahan yang tersimpan');
+    expect(updateStatusSpy).toHaveBeenCalledWith(
+      USER.id,
+      'draft-1',
+      'awaiting_split',
+      expect.objectContaining({
+        draft_state: 'partial',
+        people: expect.arrayContaining([
+          expect.objectContaining({ name: 'Saya', is_self: true }),
+          expect.objectContaining({ name: 'Hakim', is_self: false }),
+        ]),
+      })
+    );
   });
 
   it('handles /help and help locally with 0 AI quota, greeting Bos and listing all 5 sections', async () => {

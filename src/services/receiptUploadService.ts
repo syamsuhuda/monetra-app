@@ -18,12 +18,15 @@ import {
 } from './receiptMemoryService';
 import {
   analyzeReceiptImage,
-  hasSplitCaptionIntent,
-  mapSplitInstructions,
   reconcileReceiptOcrMath,
   resolveReceiptOverrides,
 } from './receiptOcrService';
-import { calculateSplitBill } from './splitBillService';
+import {
+  formatSplitOpeningText,
+  formatSplitPartialProgressText,
+  formatSplitReadyText,
+  resolveInitialSplitFromCaption,
+} from './splitBillSession';
 import {
   createSignedChatImageUrls,
   deleteChatImages,
@@ -361,41 +364,16 @@ export async function processWebReceiptUpload(
     const subtotalVal = ocr.subtotal > 0 ? ocr.subtotal : null;
     const extraVal = subtotalVal ? ocr.total_amount - subtotalVal : 0;
 
-    let splitResult = null;
-    let splitClarificationError: string | null = null;
-    let initialStatus: PendingReceiptRecord['status'] = 'pending';
-    if (caption && hasSplitCaptionIntent(caption)) {
-      const mapped = await mapSplitInstructions(
-        env,
-        items,
-        ocr.total_amount,
-        caption
-      );
-      if (mapped.ok) {
-        try {
-          splitResult = calculateSplitBill({
-            merchant: ocr.merchant.trim() || 'Struk Belanja',
-            items: items.map((it) => ({
-              name: it.name,
-              qty: it.qty,
-              unit_price: it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
-              subtotal: it.subtotal,
-            })),
-            grand_total: ocr.total_amount,
-            mode: mapped.mapping.mode,
-            equal_count: mapped.mapping.equal_count,
-            people: mapped.mapping.people,
-          });
-          initialStatus = 'split_ready';
-        } catch (splitErr) {
-          splitClarificationError =
-            splitErr instanceof Error
-              ? splitErr.message
-              : 'Instruksi split bill perlu dilengkapi agar semua item terbagi pas.';
-          initialStatus = 'awaiting_split';
-        }
-      }
-    }
+    const splitOutcome = await resolveInitialSplitFromCaption({
+      env,
+      merchant: ocr.merchant.trim() || 'Struk Belanja',
+      items,
+      grandTotal: ocr.total_amount,
+      caption,
+      walletNames: wallets.map((w) => w.name),
+    });
+    const splitResult = splitOutcome.splitResult;
+    const initialStatus: PendingReceiptRecord['status'] = splitOutcome.status;
 
     const draft = await txService.createPendingReceipt({
       userId: user.id,
@@ -412,7 +390,7 @@ export async function processWebReceiptUpload(
       items,
       paymentHint: ocr.detected_wallet || ocr.payment_method || null,
       status: initialStatus,
-      splitJson: splitResult,
+      splitJson: splitResult ?? splitOutcome.draftState ?? null,
     });
 
     const receiptMemory = buildReceiptMemoryFromOcr({
@@ -453,20 +431,18 @@ export async function processWebReceiptUpload(
         : [];
 
     if (initialStatus === 'split_ready' && splitResult) {
-      const lines = [
-        `✂️ **Hasil Split Bill — ${draft.merchant}**`,
-        '',
-        `• Dompet: ${resolved.wallet?.name ?? 'Tunai'}`,
-        `• Total: **${formatRupiah(splitResult.grand_total)}**`,
-        '',
-        '**Rincian Per Orang:**',
-        ...splitResult.people.map(
-          (p) => `• **${p.name}**: **${formatRupiah(p.final_amount)}** (${p.items_summary})`
-        ),
+      const summaryText = [
+        formatSplitReadyText({
+          merchant: draft.merchant,
+          occurredAt: draft.occurred_at,
+          walletName: resolved.wallet?.name ?? 'Tunai',
+          split: splitResult,
+          timeZone,
+          includeConfirmPrompt: false,
+        }),
         ...mathWarningLines,
         ...lowConfidenceLines,
-      ];
-      const summaryText = lines.join('\n');
+      ].join('\n');
       const splitBillPayload = buildSplitBillSharePayloadFromDraft({
         merchant: draft.merchant,
         occurredAt: draft.occurred_at,
@@ -502,6 +478,44 @@ export async function processWebReceiptUpload(
       };
     }
 
+    if (initialStatus === 'awaiting_split') {
+      const openingOrPartial = splitOutcome.partialProgress
+        ? formatSplitPartialProgressText(draft.merchant, splitOutcome.partialProgress)
+        : formatSplitOpeningText({
+            merchant: draft.merchant,
+            items,
+            grandTotal: Number(draft.amount),
+            subtotal: draft.subtotal,
+            extraAmount: draft.extra_amount,
+            occurredAt: draft.occurred_at,
+            walletName: resolved.wallet?.name ?? 'Tunai',
+            timeZone,
+            lowConfidence: ocr.confidence === 'low',
+          });
+      const splitPromptText = [
+        openingOrPartial,
+        ...(splitOutcome.validationError ? ['', splitOutcome.validationError] : []),
+        ...mathWarningLines,
+      ].join('\n');
+      await persistUserImageTurn(splitPromptText, receiptContextSummary, receiptMemory);
+
+      return {
+        status: 200,
+        body: {
+          messages: [
+            buildAssistantWebMessage(
+              splitPromptText,
+              [{ label: '❌ Batal', action: 'receipt_cancel', payload: draft.id }],
+              modelMessageId,
+              null,
+              ocrWarnings
+            ),
+          ],
+          ...imageResponseMeta,
+        },
+      };
+    }
+
     const itemLines = items.map(
       (it, idx) => `${idx + 1}. ${it.qty}x ${it.name} — ${formatRupiah(it.subtotal)}`
     );
@@ -515,7 +529,6 @@ export async function processWebReceiptUpload(
       ...(itemLines.length > 0 ? ['', '**Daftar Item:**', ...itemLines] : []),
       '',
       `**Total Bayar: ${formatRupiah(Number(draft.amount))}**`,
-      ...(splitClarificationError ? ['', `⚠️ ${splitClarificationError}`] : []),
       ...mathWarningLines,
       ...lowConfidenceLines,
     ];

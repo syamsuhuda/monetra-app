@@ -61,14 +61,37 @@ function stripInlineMarkdownEmphasis(text: string): string {
     .replace(/(?<=\S)[*_]+(?=$|[\s)<\].,;:!?])/g, '');
 }
 
+const SPLIT_DRAFT_ONLY_CLAIM_REGEX =
+  /^(?:(?:sudah|udah|telah)\s+(?:(?:monetra|saya|aku|kami|otomatis|langsung|resmi)\s+){0,2}(?:dicatat|catet|dicatet|disimpan|dimasukkan|dimasukin)|(?:tercatat|tersimpan))$/i;
+
+const FINALIZED_LEDGER_CONTEXT_REGEX =
+  /\b(?:saldo|dompet|rekening|catatan\s+keuangan|transaksi|pengeluaran|pemasukan|utang|hutang|piutang|tagihan|transfer|dipotong|terpotong|dilunasi|terlunasi|dibayar|terbayar|dihapus|terhapus|dibatalkan|budget|anggaran)\b/i;
+
+function getCurrentClause(text: string, startIdx: number, endIdx: number): string {
+  const before = text.slice(0, startIdx);
+  const after = text.slice(endIdx);
+  const leftMatches = [...before.matchAll(/[\n;!?,]|\.\s+/g)];
+  const clauseStart = leftMatches.length > 0
+    ? leftMatches[leftMatches.length - 1].index! + leftMatches[leftMatches.length - 1][0].length
+    : 0;
+  const rightMatch = /[\n;!?,]|\.\s+/.exec(after);
+  const clauseEnd = rightMatch ? endIdx + rightMatch.index : text.length;
+  return text.slice(clauseStart, clauseEnd);
+}
+
 /**
  * Per-match anti-action-hallucination detector.
  * Strips inline Markdown emphasis (including single * / _) before matching,
  * checks local negation strictly after contrastive conjunctions ("tapi"/"jadi")
  * while excluding reassurance phrases ("jangan khawatir"),
  * restricts question context to the same clause, and permits read-only/rejection phrasing.
+ * Narrow optional exception: `allowSplitDraftProgress` permits draft-only split bill progress
+ * clauses (e.g. "Sudah tercatat bagian Saya") while still blocking any ledger/balance/debt claim.
  */
-export function detectHallucinatedMutationClaim(replyText: string): boolean {
+export function detectHallucinatedMutationClaim(
+  replyText: string,
+  options?: { allowSplitDraftProgress?: boolean }
+): boolean {
   if (!replyText || !replyText.trim()) return false;
 
   const normalized = stripInlineMarkdownEmphasis(replyText);
@@ -86,6 +109,17 @@ export function detectHallucinatedMutationClaim(replyText: string): boolean {
     const matchEnd = startIdx + matchedText.length;
     const rawPrefixWindow = normalized.slice(Math.max(0, startIdx - 50), startIdx);
     const tailSnippet = normalized.slice(matchEnd, Math.min(normalized.length, matchEnd + 50));
+
+    // Narrow exception ONLY during an active split bill draft session for draft-only allocation notes
+    if (
+      options?.allowSplitDraftProgress &&
+      SPLIT_DRAFT_ONLY_CLAIM_REGEX.test(matchedText.trim())
+    ) {
+      const clause = getCurrentClause(normalized, startIdx, matchEnd);
+      if (!FINALIZED_LEDGER_CONTEXT_REGEX.test(clause)) {
+        continue;
+      }
+    }
 
     // Permit legitimate read-only reporting ("saat ini tercatat", "total pengeluaran tercatat")
     // or explicit timestamped duplicate warnings ("baru saja tercatat pada 12:00 WIB")

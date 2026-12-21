@@ -1,4 +1,5 @@
 import { formatDateTimeWIB, formatDateWIB, formatRupiah } from '../lib/formatter';
+import { formatSplitOpeningHtml, formatSplitReadyHtml } from './splitBillSession';
 import type {
   BotEvent,
   CategoryRecord,
@@ -631,26 +632,27 @@ export function formatReceiptPreviewHtml(params: {
 export function formatSplitPromptHtml(
   merchant: string,
   items: PendingReceiptItem[],
-  grandTotal: number
+  grandTotal: number,
+  options?: {
+    subtotal?: number | null;
+    extraAmount?: number | null;
+    occurredAt?: string | Date;
+    walletName?: string;
+    timeZone?: string;
+    lowConfidence?: boolean;
+  }
 ): string {
-  const lines = [
-    `✂️ <b>Split Bill — ${escapeHtml(merchant)}</b>`,
-    `Total: <b>${escapeHtml(formatRupiah(grandTotal))}</b>`,
-    '',
-    '<b>Daftar Item:</b>',
-    ...items.map(
-      (it, idx) =>
-        `${idx + 1}. ${it.qty}x ${escapeHtml(it.name)} — ${escapeHtml(formatRupiah(it.subtotal))}`
-    ),
-    '',
-    '<b>Balas pesan ini dengan pembagiannya, contoh:</b>',
-    '• <code>saya 4 egg tart 1 container, andi sisanya</code>',
-    '• <code>saya item 1, budi item 2, patungan item 3</code>',
-    '• <code>bagi rata 3</code>',
-    '',
-    '<i>Ketik <b>batal</b> jika ingin membatalkan.</i>',
-  ];
-  return lines.join('\n');
+  return formatSplitOpeningHtml({
+    merchant,
+    items,
+    grandTotal,
+    subtotal: options?.subtotal,
+    extraAmount: options?.extraAmount,
+    occurredAt: options?.occurredAt,
+    walletName: options?.walletName,
+    timeZone: options?.timeZone,
+    lowConfidence: options?.lowConfidence,
+  });
 }
 
 export function formatSplitResultHtml(params: {
@@ -662,38 +664,16 @@ export function formatSplitResultHtml(params: {
   split: SplitBillResult;
   timeZone: string;
 }): string {
-  const { split } = params;
-  const lines: string[] = [
-    `✂️ <b>Hasil Split Bill — ${escapeHtml(params.merchant)}</b>`,
-    '',
-    `• Tanggal: ${escapeHtml(formatDateWIB(params.occurredAt, params.timeZone))}`,
-    `• Dompet: ${escapeHtml(params.walletName)}`,
-    `• Kategori: ${escapeHtml(params.categoryIcon)} ${escapeHtml(params.categoryName)}`,
-    `• Total: <b>${escapeHtml(formatRupiah(split.grand_total))}</b>`,
-    '',
-    '<b>Rincian Per Orang:</b>',
-  ];
-
-  for (const p of split.people) {
-    const extraNote =
-      p.extra_share !== 0
-        ? ` (${escapeHtml(formatRupiah(p.items_subtotal))} ${p.extra_share >= 0 ? '+' : '-'}${escapeHtml(formatRupiah(Math.abs(p.extra_share)))} pajak/diskon)`
-        : '';
-    lines.push(
-      `• <b>${escapeHtml(p.name)}</b>: <b>${escapeHtml(formatRupiah(p.final_amount))}</b>${extraNote}`
-    );
-    lines.push(`  <i>${escapeHtml(p.items_summary)}</i>`);
-  }
-
-  if (split.unassigned_items.length > 0) {
-    lines.push(
-      '',
-      `⚠️ <i>Item belum terbagi: ${escapeHtml(split.unassigned_items.join(', '))}</i>`
-    );
-  }
-
-  lines.push('', '<b>Teks Siap Kirim:</b>', `<pre>${escapeHtml(split.share_text)}</pre>`);
-  return lines.join('\n');
+  return formatSplitReadyHtml({
+    merchant: params.merchant,
+    occurredAt: params.occurredAt,
+    walletName: params.walletName,
+    categoryIcon: params.categoryIcon,
+    categoryName: params.categoryName,
+    split: params.split,
+    timeZone: params.timeZone,
+    includeConfirmPrompt: false,
+  });
 }
 
 export function formatTalanganConfirmedHtml(
@@ -1057,8 +1037,8 @@ export function formatTelegramEventReply(
         '• <code>tf bca gopay 200k</code> atau <code>kemarin bensin 50k bca</code>',
         '',
         '<b>🧾 Foto Struk &amp; Split Bill</b>',
-        '• Kirim foto struk, lalu pilih <code>✂️ Split Bill</code>',
-        '• Contoh: <code>saya 1 pie dibagi 2 dengan hakim, sisanya bagi rata</code>',
+        '• Kirim foto struk dengan caption <code>split bill</code> atau pilih <code>✂️ Split Bill</code>',
+        '• Contoh: <code>saya item 1 dan 2, sisanya Budi</code> atau <code>bagi rata 3 orang</code>',
         '',
         '<b>🤝 Utang, Piutang &amp; Talangan</b>',
         '• <code>pinjaman</code> atau <code>/piutang</code> untuk cek daftar tagihan',

@@ -21,12 +21,14 @@ import {
 } from '../services/idempotencyService';
 import {
   analyzeReceiptImage,
-  hasSplitCaptionIntent,
-  mapSplitInstructions,
   reconcileReceiptOcrMath,
   resolveReceiptOverrides,
 } from '../services/receiptOcrService';
-import { calculateSplitBill } from '../services/splitBillService';
+import {
+  formatSplitPartialProgressHtml,
+  isCompleteSplitResult,
+  resolveInitialSplitFromCaption,
+} from '../services/splitBillSession';
 import {
   answerCallbackQuery,
   buildBatchUndoKeyboard,
@@ -498,42 +500,17 @@ async function handleReceiptPhotoMessage(params: {
     const subtotalVal = ocr.subtotal > 0 ? ocr.subtotal : null;
     const extraVal = subtotalVal ? ocr.total_amount - subtotalVal : 0;
 
-    // Check if user included split bill instructions directly in the photo caption
-    let splitResult = null;
-    let splitClarificationNote = '';
-    let initialStatus: PendingReceiptRecord['status'] = 'pending';
-    if (message.caption && hasSplitCaptionIntent(message.caption)) {
-      const mapped = await mapSplitInstructions(
-        env,
-        items,
-        ocr.total_amount,
-        message.caption
-      );
-      if (mapped.ok) {
-        try {
-          splitResult = calculateSplitBill({
-            merchant: ocr.merchant.trim() || 'Struk Belanja',
-            items: items.map((it) => ({
-              name: it.name,
-              qty: it.qty,
-              unit_price: it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
-              subtotal: it.subtotal,
-            })),
-            grand_total: ocr.total_amount,
-            mode: mapped.mapping.mode,
-            equal_count: mapped.mapping.equal_count,
-            people: mapped.mapping.people,
-          });
-          initialStatus = 'split_ready';
-        } catch (splitErr) {
-          splitClarificationNote =
-            splitErr instanceof Error
-              ? `\n\n⚠️ ${escapeHtml(splitErr.message)}`
-              : '';
-          initialStatus = 'awaiting_split';
-        }
-      }
-    }
+    // Check if user included split bill intent or instructions directly in the photo caption
+    const splitOutcome = await resolveInitialSplitFromCaption({
+      env,
+      merchant: ocr.merchant.trim() || 'Struk Belanja',
+      items,
+      grandTotal: ocr.total_amount,
+      caption: message.caption,
+      walletNames: wallets.map((w) => w.name),
+    });
+    const splitResult = splitOutcome.splitResult;
+    const initialStatus: PendingReceiptRecord['status'] = splitOutcome.status;
 
     const draft = await txService.createPendingReceipt({
       userId: user.id,
@@ -550,7 +527,7 @@ async function handleReceiptPhotoMessage(params: {
       items,
       paymentHint: ocr.detected_wallet || null,
       status: initialStatus,
-      splitJson: splitResult,
+      splitJson: splitResult ?? splitOutcome.draftState ?? null,
     });
 
     const mathWarning = analysis.mathWarning ?? reconcileReceiptOcrMath(ocr);
@@ -576,24 +553,39 @@ async function handleReceiptPhotoMessage(params: {
             split: splitResult,
             timeZone,
           })}${mathWarningHtml}`
-        : `${formatReceiptPreviewHtml({
-            merchant: draft.merchant,
-            items,
-            amount: Number(draft.amount),
-            subtotal: draft.subtotal,
-            extraAmount: draft.extra_amount,
-            occurredAt: draft.occurred_at,
-            categoryIcon: resolved.category?.icon ?? '📌',
-            categoryName: resolved.category?.name ?? 'Lainnya',
-            walletName: resolved.wallet?.name ?? 'Tunai',
-            timeZone,
-            lowConfidence: ocr.confidence === 'low',
-          })}${mathWarningHtml}${splitClarificationNote}`;
+        : initialStatus === 'awaiting_split'
+          ? `${
+              splitOutcome.partialProgress
+                ? formatSplitPartialProgressHtml(draft.merchant, splitOutcome.partialProgress)
+                : formatSplitPromptHtml(draft.merchant, items, Number(draft.amount), {
+                    subtotal: draft.subtotal,
+                    extraAmount: draft.extra_amount,
+                    occurredAt: draft.occurred_at,
+                    walletName: resolved.wallet?.name ?? 'Tunai',
+                    timeZone,
+                    lowConfidence: ocr.confidence === 'low',
+                  })
+            }${splitOutcome.validationError ? `\n\n${escapeHtml(splitOutcome.validationError)}` : ''}${mathWarningHtml}`
+          : `${formatReceiptPreviewHtml({
+              merchant: draft.merchant,
+              items,
+              amount: Number(draft.amount),
+              subtotal: draft.subtotal,
+              extraAmount: draft.extra_amount,
+              occurredAt: draft.occurred_at,
+              categoryIcon: resolved.category?.icon ?? '📌',
+              categoryName: resolved.category?.name ?? 'Lainnya',
+              walletName: resolved.wallet?.name ?? 'Tunai',
+              timeZone,
+              lowConfidence: ocr.confidence === 'low',
+            })}${mathWarningHtml}`;
 
     const markup =
       initialStatus === 'split_ready'
         ? buildSplitResultKeyboard(draft.id)
-        : buildReceiptPreviewKeyboard(draft.id);
+        : initialStatus === 'awaiting_split'
+          ? buildSplitPromptKeyboard(draft.id)
+          : buildReceiptPreviewKeyboard(draft.id);
 
     if (loadingMessageId !== null) {
       await editTelegramMessageText(env, chatId, loadingMessageId, previewHtml, {
@@ -640,7 +632,7 @@ async function renderDraftPreviewToMessage(params: {
   const wallet =
     wallets.find((w) => w.id === draft.wallet_id) ?? wallets[0];
 
-  if (draft.status === 'split_ready' && draft.split_json) {
+  if (draft.status === 'split_ready' && isCompleteSplitResult(draft.split_json)) {
     const html = formatSplitResultHtml({
       merchant: draft.merchant,
       occurredAt: draft.occurred_at,
@@ -1372,7 +1364,7 @@ async function executeTelegramCallbackAction(params: {
         const reverted = await txService.updatePendingReceiptStatus(
           user.id,
           draft.id,
-          draft.split_json ? 'split_ready' : 'pending'
+          isCompleteSplitResult(draft.split_json) ? 'split_ready' : 'pending'
         );
         if (reverted) activeDraft = reverted;
       }
@@ -1418,6 +1410,8 @@ async function executeTelegramCallbackAction(params: {
       );
 
       if (messageId !== undefined) {
+        const wallets = await txService.getUserWallets(user.id);
+        const wallet = wallets.find((w) => w.id === draft.wallet_id) ?? wallets[0];
         await editTelegramMessageText(
           env,
           targetChatId,
@@ -1425,7 +1419,14 @@ async function executeTelegramCallbackAction(params: {
           formatSplitPromptHtml(
             draft.merchant,
             draft.items_json ?? [],
-            Number(draft.amount)
+            Number(draft.amount),
+            {
+              subtotal: draft.subtotal,
+              extraAmount: draft.extra_amount,
+              occurredAt: draft.occurred_at,
+              walletName: wallet?.name ?? 'Tunai',
+              timeZone,
+            }
           ),
           { reply_markup: buildSplitPromptKeyboard(draft.id) }
         );

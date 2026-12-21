@@ -76,6 +76,18 @@ import {
 import { escapeHtml } from './telegramService';
 import { mapSplitInstructions } from './receiptOcrService';
 import {
+  computeSplitDraftProgress,
+  extractDraftPeople,
+  formatSplitPartialProgressHtml,
+  formatSplitPartialProgressText,
+  formatSplitReadyText,
+  isCompleteSplitResult,
+  isSplitRevisionLikeMessage,
+  mergeIncomingSplitPeople,
+  normalizeReceiptItemsForSplit,
+  parseAndApplySplitTurn,
+} from './splitBillSession';
+import {
   type SplitBillResult,
   SplitBillValidationError,
   calculateSplitBill,
@@ -301,6 +313,45 @@ export class BotOrchestrator {
       }
     }
 
+    // 2e. Deterministic multi-turn Split Bill session interceptor (0 AI latency, 100% exact math)
+    // Handles awaiting_split unconditionally (except bot commands), and split_ready only on revision-like messages.
+    if (!shouldRouteReplyToAi) {
+      const isBotCmd =
+        trimmedText.startsWith('/') ||
+        /^(saldo|rekap|ringkasan|hari ini|bulan ini|piutang|pinjaman|utang|hutang|undo|help|bantuan)$/i.test(
+          trimmedText
+        );
+      if (!isBotCmd) {
+        const awaitingDraft =
+          typeof this.txService.getAwaitingSplitReceipt === 'function'
+            ? await this.txService.getAwaitingSplitReceipt(input.user.id)
+            : null;
+        const candidateDraft =
+          awaitingDraft ??
+          (isSplitRevisionLikeMessage(trimmedText) &&
+          typeof this.txService.getActiveReceiptDraft === 'function'
+            ? await this.txService.getActiveReceiptDraft(input.user.id)
+            : null);
+
+        if (
+          candidateDraft &&
+          (candidateDraft.status === 'awaiting_split' ||
+            (candidateDraft.status === 'split_ready' &&
+              isCompleteSplitResult(candidateDraft.split_json) &&
+              isSplitRevisionLikeMessage(trimmedText)))
+        ) {
+          const splitTurnRes = await this.handleDeterministicSplitTurn(
+            candidateDraft,
+            trimmedText,
+            input
+          );
+          if (splitTurnRes) {
+            return splitTurnRes;
+          }
+        }
+      }
+    }
+
     // 3. Full AI Agent routing (with automatic fallback to local parser)
     let aiTransientUnavailable = false;
     let aiExecutionError = false;
@@ -522,129 +573,123 @@ export class BotOrchestrator {
     return singleRes;
   }
 
-  private async processSplitInstruction(
+  private async handleDeterministicSplitTurn(
     draft: PendingReceiptRecord,
     instruction: string,
     input: BotOrchestratorInput
-  ): Promise<BotOrchestratorResult> {
-    const items = (draft.items_json ?? []).map((it) => ({
-      name: it.name,
-      qty: it.qty || 1,
-      unit_price:
-        it.unit_price && it.unit_price > 0
-          ? it.unit_price
-          : it.subtotal / Math.max(it.qty || 1, 1),
-      subtotal: it.subtotal,
-    }));
-
-    // Fast-path only for simple "bagi rata N" without extra instructions;
-    // all other natural Indonesian instructions go through gemini-flash-lite-latest.
-    const simpleEqualMatch = instruction.match(/^bagi\s+rata\s+(\d+)$/i);
-    let mappingMode: 'by_item' | 'equal' = 'by_item';
-    let equalCount = 2;
-    let people: Array<{
-      name: string;
-      is_self: boolean;
-      items: Array<{
-        item_index: number;
-        qty: number;
-        share_ratio?: number;
-        share_numerator?: number;
-        share_denominator?: number;
-      }>;
-    }> = [];
-
-    if (simpleEqualMatch) {
-      mappingMode = 'equal';
-      equalCount = Math.max(2, Number.parseInt(simpleEqualMatch[1], 10));
-    } else {
-      const mapped = await mapSplitInstructions(
-        input.env ?? {},
-        items,
-        Number(draft.amount),
-        instruction
-      );
-
-      if (!mapped.ok) {
-        return {
-          kind: 'reply',
-          text: mapped.userMessage,
-          transactionRecorded: false,
-          event: { type: 'split_error', message: mapped.userMessage },
-        };
-      }
-
-      mappingMode = mapped.mapping.mode;
-      equalCount = mapped.mapping.equal_count;
-      people = mapped.mapping.people;
-    }
-
-    let split: SplitBillResult;
-    try {
-      split = calculateSplitBill({
-        merchant: draft.merchant,
-        items,
-        grand_total: Number(draft.amount),
-        mode: mappingMode,
-        equal_count: equalCount,
-        people,
-      });
-    } catch (err) {
-      if (err instanceof SplitBillValidationError) {
-        // Keep status as 'awaiting_split' so user can reply immediately without re-clicking Split Bill
-        if (err.code === 'UNASSIGNED_ITEMS') {
-          const itemLines = err.items.map(
-            (it) =>
-              `• ${it.index}. ${it.qtyDiff}x ${it.name} (${formatRupiah(it.subtotal)})`
-          );
-          const msg = [
-            '⚠️ Masih ada item yang belum dibagi:',
-            '',
-            ...itemLines,
-            '',
-            'Balas lagi dengan melengkapi item tersebut, atau tambahkan "sisanya <nama>" / "sisanya bagi rata".',
-          ].join('\n');
+  ): Promise<BotOrchestratorResult | null> {
+    if (
+      draft.status === 'awaiting_split' &&
+      /^(?:ya|iya|y|simpan|ok|oke|lanjut|setuju)$/i.test(instruction.trim())
+    ) {
+      const existingPeople = extractDraftPeople(draft.split_json);
+      if (existingPeople.length > 0) {
+        const progress = computeSplitDraftProgress(
+          normalizeReceiptItemsForSplit(draft.items_json ?? []),
+          Number(draft.amount),
+          existingPeople
+        );
+        if (progress.remaining.length > 0) {
+          const text = `${formatSplitPartialProgressText(draft.merchant, progress)}\n\nLengkapi sisa pembagian dulu sebelum menyimpan, atau ketik **batal**.`;
+          const html = `${formatSplitPartialProgressHtml(draft.merchant, progress)}\n\nLengkapi sisa pembagian dulu sebelum menyimpan, atau ketik <b>batal</b>.`;
           return {
             kind: 'reply',
-            text: msg,
+            text,
+            htmlText: html,
             transactionRecorded: false,
-            event: { type: 'split_error', message: msg },
+            event: { type: 'agent_reply', htmlText: html },
           };
         }
-
-        const itemLines = err.items.map(
-          (it) => `• ${it.index}. ${it.name} (kelebihan ${it.qtyDiff}x)`
-        );
-        const msg = [
-          '⚠️ Jumlah pembagian melebihi jumlah di struk:',
-          '',
-          ...itemLines,
-          '',
-          'Silakan balas lagi dengan pembagian yang sesuai.',
-        ].join('\n');
-        return {
-          kind: 'reply',
-          text: msg,
-          transactionRecorded: false,
-          event: { type: 'split_error', message: msg },
-        };
       }
-
-      const fallbackMsg =
-        err instanceof Error ? err.message : 'Gagal menghitung split bill.';
+      const msg =
+        'ℹ️ Struk ini masih menunggu rincian pembagian.\n\nSebutkan bagianmu dulu atau ketik **bagi rata N orang**. Ketik **batal** untuk membatalkan.';
       return {
         kind: 'reply',
-        text: `⚠️ ${fallbackMsg}`,
+        text: msg,
+        htmlText: msg.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'),
         transactionRecorded: false,
-        event: { type: 'split_error', message: `⚠️ ${fallbackMsg}` },
+        event: { type: 'agent_reply', htmlText: msg.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>') },
       };
     }
 
+    const existingPeople = extractDraftPeople(draft.split_json);
+    const outcome = parseAndApplySplitTurn({
+      merchant: draft.merchant,
+      items: draft.items_json ?? [],
+      grandTotal: Number(draft.amount),
+      existingPeople,
+      instruction,
+    });
+
+    if (outcome.kind === 'unhandled') {
+      return null;
+    }
+
+    if (outcome.kind === 'cancel') {
+      await this.txService.updatePendingReceiptStatus(
+        input.user.id,
+        draft.id,
+        'pending',
+        null
+      );
+      return {
+        kind: 'reply',
+        text: '↩️ Pembagian struk dibatalkan. Struk kembali ke pratinjau awal (belum disimpan).',
+        transactionRecorded: false,
+        event: { type: 'split_cancelled' },
+      };
+    }
+
+    if (outcome.kind === 'error') {
+      return {
+        kind: 'reply',
+        text: outcome.message,
+        htmlText: outcome.htmlMessage,
+        transactionRecorded: false,
+        event: { type: 'split_error', message: outcome.message },
+      };
+    }
+
+    if (outcome.kind === 'partial') {
+      await this.txService.updatePendingReceiptStatus(
+        input.user.id,
+        draft.id,
+        'awaiting_split',
+        outcome.draftState
+      );
+      return {
+        kind: 'reply',
+        text: outcome.text,
+        htmlText: outcome.htmlText,
+        webButtons: [{ label: '❌ Batal', action: 'receipt_cancel', payload: draft.id }],
+        transactionRecorded: false,
+        event: { type: 'agent_reply', htmlText: outcome.htmlText },
+      };
+    }
+
+    return this.finalizeSplitReadyResult(
+      draft,
+      outcome.split,
+      input,
+      outcome.draftPeople
+    );
+  }
+
+  private async finalizeSplitReadyResult(
+    draft: PendingReceiptRecord,
+    split: SplitBillResult,
+    input: BotOrchestratorInput,
+    draftPeople?: import('./splitBillService').SplitPersonInput[]
+  ): Promise<BotOrchestratorResult> {
+    const persistedSplit =
+      draftPeople && draftPeople.length > 0
+        ? { ...split, draft_people: draftPeople }
+        : split;
     const updatedDraft = await this.txService.updatePendingReceiptStatus(
       input.user.id,
       draft.id,
       'split_ready',
-      split
+      persistedSplit
     );
 
     const [wallets, categories] = await Promise.all([
@@ -663,9 +708,18 @@ export class BotOrchestrator {
       extraAmount: draft.extra_amount ?? undefined,
     });
 
+    const plainText = formatSplitReadyText({
+      merchant: draft.merchant,
+      occurredAt: draft.occurred_at,
+      walletName: wallet?.name ?? 'Tunai',
+      split,
+      timeZone: input.timeZone ?? input.user.timezone ?? 'Asia/Jakarta',
+      includeConfirmPrompt: input.source !== 'web',
+    });
+
     return {
       kind: 'reply',
-      text: split.share_text,
+      text: plainText,
       splitBillPayload,
       transactionRecorded: false,
       event: {
@@ -678,6 +732,135 @@ export class BotOrchestrator {
         categoryName: cat?.name ?? 'Lainnya',
       },
     };
+  }
+
+  private async processSplitInstruction(
+    draft: PendingReceiptRecord,
+    instruction: string,
+    input: BotOrchestratorInput
+  ): Promise<BotOrchestratorResult> {
+    const items = normalizeReceiptItemsForSplit(draft.items_json ?? []);
+    const existingPeople = extractDraftPeople(draft.split_json);
+
+    // Fast-path via deterministic parser first
+    const deterministic = await this.handleDeterministicSplitTurn(draft, instruction, input);
+    if (deterministic) {
+      return deterministic;
+    }
+
+    const mapped = await mapSplitInstructions(
+      input.env ?? {},
+      draft.items_json ?? [],
+      Number(draft.amount),
+      instruction
+    );
+
+    if (!mapped.ok) {
+      return {
+        kind: 'reply',
+        text: mapped.userMessage,
+        transactionRecorded: false,
+        event: { type: 'split_error', message: mapped.userMessage },
+      };
+    }
+
+    const mappingMode = mapped.mapping.mode;
+    const equalCount = mapped.mapping.equal_count;
+    const people =
+      mappingMode === 'by_item'
+        ? mergeIncomingSplitPeople(existingPeople, mapped.mapping.people, 'replace_person')
+        : mapped.mapping.people;
+
+    if (mappingMode === 'by_item') {
+      const progress = computeSplitDraftProgress(items, Number(draft.amount), people);
+      if (progress.overassigned.length > 0) {
+        const itemLines = progress.overassigned.map(
+          (o) => `• ${o.index}. ${o.name} (tercatat ${o.assignedQty}x, di struk ${o.receiptQty}x)`
+        );
+        const msg = [
+          '⚠️ Jumlah pembagian melebihi jumlah di struk:',
+          '',
+          ...itemLines,
+          '',
+          'Bagian sebelumnya belum diubah. Kirim ulang jumlah yang sesuai.',
+        ].join('\n');
+        return {
+          kind: 'reply',
+          text: msg,
+          transactionRecorded: false,
+          event: { type: 'split_error', message: msg },
+        };
+      }
+      if (progress.remaining.length > 0 && people.length > 0) {
+        await this.txService.updatePendingReceiptStatus(
+          input.user.id,
+          draft.id,
+          'awaiting_split',
+          { draft_state: 'partial', people }
+        );
+        const text = formatSplitPartialProgressText(draft.merchant, progress);
+        const html = formatSplitPartialProgressHtml(draft.merchant, progress);
+        return {
+          kind: 'reply',
+          text,
+          htmlText: html,
+          webButtons: [{ label: '❌ Batal', action: 'receipt_cancel', payload: draft.id }],
+          transactionRecorded: false,
+          event: { type: 'agent_reply', htmlText: html },
+        };
+      }
+    }
+
+    let split: SplitBillResult;
+    try {
+      split = calculateSplitBill({
+        merchant: draft.merchant,
+        items,
+        grand_total: Number(draft.amount),
+        mode: mappingMode,
+        equal_count: equalCount,
+        people,
+      });
+    } catch (err) {
+      if (err instanceof SplitBillValidationError) {
+        const itemLines = err.items.map(
+          (it) => `• ${it.index}. ${it.qtyDiff}x ${it.name} (${formatRupiah(it.subtotal)})`
+        );
+        const msg =
+          err.code === 'UNASSIGNED_ITEMS'
+            ? [
+                '⚠️ Masih ada item yang belum dibagi:',
+                '',
+                ...itemLines,
+                '',
+                'Balas dengan melengkapi item tersebut, atau ketik **sisanya <nama>** / **sisanya bagi rata**.',
+              ].join('\n')
+            : [
+                '⚠️ Jumlah pembagian melebihi jumlah di struk:',
+                '',
+                ...itemLines,
+                '',
+                'Silakan balas lagi dengan pembagian yang sesuai.',
+              ].join('\n');
+        return {
+          kind: 'reply',
+          text: msg,
+          transactionRecorded: false,
+          event: { type: 'split_error', message: msg },
+        };
+      }
+
+      const fallbackMsg =
+        err instanceof Error ? err.message : 'Gagal menghitung split bill.';
+      return {
+        kind: 'reply',
+        text: `⚠️ ${fallbackMsg}`,
+        transactionRecorded: false,
+        event: { type: 'split_error', message: `⚠️ ${fallbackMsg}` },
+      };
+    }
+
+    return this.finalizeSplitReadyResult(draft, split, input, mappingMode === 'by_item' ? people : undefined);
   }
 
   private async processBatchLines(

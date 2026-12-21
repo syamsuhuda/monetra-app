@@ -15,6 +15,7 @@ import {
 import { deleteDebt } from '../../services/debtService';
 import { BotOrchestrator, type BotOrchestratorResult } from '../../services/botOrchestrator';
 import { checkExpenseBudgetWarnings } from '../../services/budgetWarningService';
+import { formatSplitOpeningText } from '../../services/splitBillSession';
 import {
   appendConversationTurn,
   appendMessage,
@@ -631,18 +632,18 @@ webChatDomainRoutes.post('/action', async (c) => {
             replyText = '⚠️ Ringkasan struk tidak ditemukan atau sudah diproses sebelumnya.';
           } else {
             await txService.updatePendingReceiptStatus(user.id, draft.id, 'awaiting_split');
-            const itemList = (draft.items_json ?? []).map(
-              (it, idx) => `${idx + 1}. ${it.qty}x ${it.name} — ${formatRupiah(it.subtotal)}`
-            );
-            replyText = [
-              `✂️ **Split Bill — ${draft.merchant}**`,
-              `Total: **${formatRupiah(Number(draft.amount))}**`,
-              '',
-              '**Daftar Item:**',
-              ...itemList,
-              '',
-              'Ketik pembagiannya di sini (contoh: "saya 1 pie dibagi 2 dengan hakim, sisanya bagi rata" atau "bagi rata 3").',
-            ].join('\n');
+            const wallets = await txService.getUserWallets(user.id);
+            const wallet = wallets.find((w) => w.id === draft.wallet_id) ?? wallets[0];
+            replyText = formatSplitOpeningText({
+              merchant: draft.merchant,
+              items: draft.items_json ?? [],
+              grandTotal: Number(draft.amount),
+              subtotal: draft.subtotal,
+              extraAmount: draft.extra_amount,
+              occurredAt: draft.occurred_at,
+              walletName: wallet?.name ?? 'Tunai',
+              timeZone: c.env.DEFAULT_TIMEZONE || user.timezone || 'Asia/Jakarta',
+            });
             buttons = [{ label: '❌ Batal', action: 'receipt_cancel', payload: draft.id }];
           }
           break;

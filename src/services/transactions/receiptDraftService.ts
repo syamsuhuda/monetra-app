@@ -16,6 +16,7 @@ import type {
   SettleReceivableResult,
 } from '../../types/domain';
 import type { SplitBillResult } from '../splitBillService';
+import type { SplitDraftState } from '../splitBillSession';
 
 export class ReceiptDraftService {
   constructor(private readonly supabase: SupabaseClient) {}
@@ -50,7 +51,7 @@ export class ReceiptDraftService {
     items: PendingReceiptItem[];
     paymentHint?: string | null;
     status?: PendingReceiptRecord['status'];
-    splitJson?: SplitBillResult | null;
+    splitJson?: SplitBillResult | SplitDraftState | null;
   }): Promise<PendingReceiptRecord> {
     // Idempotency check scoped to user_id if Telegram/WA retried the same photo update
     const { data: existing } = await this.supabase
@@ -191,7 +192,7 @@ export class ReceiptDraftService {
     userId: string,
     draftId: string,
     status: PendingReceiptRecord['status'],
-    splitJson?: SplitBillResult | null
+    splitJson?: SplitBillResult | SplitDraftState | null
   ): Promise<PendingReceiptRecord | null> {
     const updatePayload: Record<string, unknown> = {
       status,

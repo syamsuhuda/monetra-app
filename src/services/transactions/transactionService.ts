@@ -30,6 +30,7 @@ import type {
   WalletRecord,
 } from '../../types/domain';
 import type { SplitBillResult } from '../splitBillService';
+import type { SplitDraftState } from '../splitBillSession';
 import { CategoryService } from './categoryService';
 import {
   FinancialQueryService,
@@ -752,7 +753,7 @@ export class TransactionService {
     items: PendingReceiptItem[];
     paymentHint?: string | null;
     status?: PendingReceiptRecord['status'];
-    splitJson?: SplitBillResult | null;
+    splitJson?: SplitBillResult | SplitDraftState | null;
   }): Promise<PendingReceiptRecord> {
     return this.receiptDraftService.createPendingReceipt(input);
   }
@@ -808,7 +809,7 @@ export class TransactionService {
     userId: string,
     draftId: string,
     status: PendingReceiptRecord['status'],
-    splitJson?: SplitBillResult | null
+    splitJson?: SplitBillResult | SplitDraftState | null
   ): Promise<PendingReceiptRecord | null> {
     return this.receiptDraftService.updatePendingReceiptStatus(
       userId,

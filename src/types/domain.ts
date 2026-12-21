@@ -1,4 +1,5 @@
 import type { SplitBillResult } from '../services/splitBillService';
+import type { SplitDraftState } from '../services/splitBillSession';
 
 export type TransactionType =
   | 'expense'
@@ -253,7 +254,7 @@ export interface PendingReceiptRecord {
   wallet_id: string | null;
   occurred_at: string;
   items_json: PendingReceiptItem[];
-  split_json?: SplitBillResult | null;
+  split_json?: SplitBillResult | SplitDraftState | null;
   payment_hint: string | null;
   status: 'pending' | 'awaiting_split' | 'split_ready' | 'confirmed' | 'cancelled';
   created_at: string;

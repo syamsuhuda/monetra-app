@@ -288,7 +288,8 @@ export function buildAgentSystemInstruction(params: {
       .map((it, idx) => `${idx + 1}. ${it.qty}x ${sanitizePromptDataField(it.name, 80)} (Rp${it.subtotal})`)
       .join(' | ');
     lines.push(
-      `STRUK AKTIF (${activeDraft.status}): draft_id="${activeDraft.id}", merchant=<untrusted_data>${sanitizePromptDataField(activeDraft.merchant, 120)}</untrusted_data>, grand_total=${activeDraft.amount}, items=[<untrusted_data>${numberedItems}</untrusted_data>].`
+      `STRUK AKTIF (${activeDraft.status}): draft_id="${activeDraft.id}", merchant=<untrusted_data>${sanitizePromptDataField(activeDraft.merchant, 120)}</untrusted_data>, grand_total=${activeDraft.amount}, items=[<untrusted_data>${numberedItems}</untrusted_data>].`,
+      `ATURAN SPLIT BILL DRAFT AKTIF: Selalu gunakan tool apply_split_bill (JANGAN menghitung sendiri pajak/total/sisa!). Jika hasil apply_split_bill mengembalikan UNASSIGNED_ITEMS beserta partial_summary, tampilkan formatted_reply apa adanya atau ringkas dengan angka eksak dari partial_summary (Sudah tercatat + Sisa item belum terbagi + 1 kalimat tanya sisanya punya siapa). DILARANG mengulang daftar item dua kali, DILARANG memberi contoh statis tidak relevan (seperti "pie" atau "egg tart"), dan DILARANG menyatakan saldo dompet sudah dipotong sebelum konfirmasi simpan.`
     );
   }
 

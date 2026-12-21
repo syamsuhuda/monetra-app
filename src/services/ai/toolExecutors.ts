@@ -67,6 +67,14 @@ import {
   updateDebt,
 } from '../debtService';
 import { isSelfReference } from '../receiptOcrService';
+import {
+  buildPartialSplitToolSummary,
+  computeSplitDraftProgress,
+  extractDraftPeople,
+  formatSplitReadyText,
+  mergeIncomingSplitPeople,
+  normalizeReceiptItemsForSplit,
+} from '../splitBillSession';
 import { SplitBillValidationError, calculateSplitBill } from '../splitBillService';
 import {
   buildBatchUndoKeyboard,
@@ -1224,7 +1232,7 @@ export async function executeAgentTool(params: {
           }>)
         : [];
 
-      const people = rawAssignments.map((p) => {
+      const incomingPeople = rawAssignments.map((p) => {
         const isSelf = Boolean(p.is_self) || isSelfReference(p.person_name);
         return {
           name: isSelf ? 'Saya' : p.person_name,
@@ -1245,7 +1253,44 @@ export async function executeAgentTool(params: {
         };
       });
 
+      const existingPeople = extractDraftPeople(draft.split_json);
+      const people =
+        mode === 'by_item'
+          ? mergeIncomingSplitPeople(existingPeople, incomingPeople, 'replace_person')
+          : incomingPeople;
+
       try {
+        if (mode === 'by_item' && people.length > 0) {
+          const progress = computeSplitDraftProgress(
+            normalizeReceiptItemsForSplit(draft.items_json ?? []),
+            Number(draft.amount),
+            people
+          );
+          if (progress.overassigned.length === 0 && progress.remaining.length > 0) {
+            await txService.updatePendingReceiptStatus(
+              user.id,
+              draft.id,
+              'awaiting_split',
+              { draft_state: 'partial', people }
+            );
+            return {
+              mutated: false,
+              responsePayload: {
+                status: 'needs_clarification',
+                code: 'UNASSIGNED_ITEMS',
+                message: 'Masih ada item pada struk yang belum dibagi.',
+                items: progress.remaining.map((r) => ({
+                  index: r.index,
+                  name: r.name,
+                  qtyDiff: r.qty,
+                  subtotal: r.subtotal,
+                })),
+                partial_summary: buildPartialSplitToolSummary(draft.merchant, progress),
+              },
+            };
+          }
+        }
+
         const split = calculateSplitBill({
           merchant: draft.merchant,
           items,
@@ -1256,11 +1301,15 @@ export async function executeAgentTool(params: {
           people,
         });
 
+        const persistedSplit =
+          mode === 'by_item' && people.length > 0
+            ? { ...split, draft_people: people }
+            : split;
         const updatedDraft = await txService.updatePendingReceiptStatus(
           user.id,
           draft.id,
           'split_ready',
-          split
+          persistedSplit
         );
         if (!updatedDraft) {
           return {
@@ -1287,6 +1336,15 @@ export async function executeAgentTool(params: {
           timeZone,
         });
 
+        const plainText = formatSplitReadyText({
+          merchant: draft.merchant,
+          occurredAt: draft.occurred_at,
+          walletName: wallet?.name ?? 'Tunai',
+          split,
+          timeZone,
+          includeConfirmPrompt: source !== 'web',
+        });
+
         const splitBillPayload = buildSplitBillSharePayloadFromDraft({
           merchant: draft.merchant,
           occurredAt: draft.occurred_at,
@@ -1299,7 +1357,7 @@ export async function executeAgentTool(params: {
           mutated: true,
           shortCircuit: {
             htmlText: html,
-            plainText: split.share_text,
+            plainText,
             replyMarkup: buildSplitResultKeyboard(draft.id),
             splitBillPayload,
           },

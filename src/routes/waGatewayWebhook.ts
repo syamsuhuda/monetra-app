@@ -17,12 +17,17 @@ import type { ResolvedReplyTarget } from '../services/chatHistoryService';
 import { computeSha256Hex, executeIdempotent } from '../services/idempotencyService';
 import {
   analyzeReceiptImage,
-  hasSplitCaptionIntent,
-  mapSplitInstructions,
   reconcileReceiptOcrMath,
   resolveReceiptOverrides,
 } from '../services/receiptOcrService';
-import { calculateSplitBill } from '../services/splitBillService';
+import {
+  computeSplitDraftProgress,
+  extractDraftPeople,
+  formatSplitOpeningText,
+  formatSplitPartialProgressText,
+  normalizeReceiptItemsForSplit,
+  resolveInitialSplitFromCaption,
+} from '../services/splitBillSession';
 import {
   formatReceiptPreviewHtml,
   formatSplitResultHtml,
@@ -298,6 +303,22 @@ async function handlePendingTextConfirmation(params: {
     }
 
     if (activeDraft.status === 'awaiting_split') {
+      const existingPeople = extractDraftPeople(activeDraft.split_json);
+      if (existingPeople.length > 0) {
+        const progress = computeSplitDraftProgress(
+          normalizeReceiptItemsForSplit(activeDraft.items_json ?? []),
+          Number(activeDraft.amount),
+          existingPeople
+        );
+        if (progress.remaining.length > 0) {
+          return {
+            handled: true,
+            reply: formatReplyForWhatsApp(
+              `${formatSplitPartialProgressText(activeDraft.merchant, progress)}\n\nLengkapi sisa pembagian dulu sebelum menyimpan, atau balas *batal* untuk membatalkan.`
+            ),
+          };
+        }
+      }
       return {
         handled: true,
         reply:
@@ -507,40 +528,16 @@ async function handleWaReceiptImage(params: {
   const subtotalVal = ocr.subtotal > 0 ? ocr.subtotal : null;
   const extraVal = subtotalVal ? ocr.total_amount - subtotalVal : 0;
 
-  let splitResult = null;
-  let splitClarificationNote = '';
-  let initialStatus: PendingReceiptRecord['status'] = 'pending';
-  if (caption && hasSplitCaptionIntent(caption)) {
-    const mapped = await mapSplitInstructions(
-      env,
-      items,
-      ocr.total_amount,
-      caption
-    );
-    if (mapped.ok) {
-      try {
-        splitResult = calculateSplitBill({
-          merchant: ocr.merchant.trim() || 'Struk Belanja',
-          items: items.map((it) => ({
-            name: it.name,
-            qty: it.qty,
-            unit_price:
-              it.unit_price ?? Math.round(it.subtotal / Math.max(it.qty, 1)),
-            subtotal: it.subtotal,
-          })),
-          grand_total: ocr.total_amount,
-          mode: mapped.mapping.mode,
-          equal_count: mapped.mapping.equal_count,
-          people: mapped.mapping.people,
-        });
-        initialStatus = 'split_ready';
-      } catch (splitErr) {
-        splitClarificationNote =
-          splitErr instanceof Error ? `\n\n⚠️ ${splitErr.message}` : '';
-        initialStatus = 'awaiting_split';
-      }
-    }
-  }
+  const splitOutcome = await resolveInitialSplitFromCaption({
+    env,
+    merchant: ocr.merchant.trim() || 'Struk Belanja',
+    items,
+    grandTotal: ocr.total_amount,
+    caption,
+    walletNames: wallets.map((w) => w.name),
+  });
+  const splitResult = splitOutcome.splitResult;
+  const initialStatus: PendingReceiptRecord['status'] = splitOutcome.status;
 
   const draft = await txService.createPendingReceipt({
     userId: user.id,
@@ -557,7 +554,7 @@ async function handleWaReceiptImage(params: {
     items,
     paymentHint: ocr.detected_wallet || ocr.payment_method || null,
     status: initialStatus,
-    splitJson: splitResult,
+    splitJson: splitResult ?? splitOutcome.draftState ?? null,
   });
 
   const mathWarning = analysis.mathWarning ?? reconcileReceiptOcrMath(ocr);
@@ -571,6 +568,33 @@ async function handleWaReceiptImage(params: {
           : []),
       ]
     : [];
+
+  if (initialStatus === 'awaiting_split') {
+    const bodyText = splitOutcome.partialProgress
+      ? formatSplitPartialProgressText(draft.merchant, splitOutcome.partialProgress)
+      : formatSplitOpeningText({
+          merchant: draft.merchant,
+          items,
+          grandTotal: Number(draft.amount),
+          subtotal: draft.subtotal,
+          extraAmount: draft.extra_amount,
+          occurredAt: draft.occurred_at,
+          walletName: resolved.wallet?.name ?? 'Tunai',
+          timeZone,
+          lowConfidence: ocr.confidence === 'low',
+        });
+    const fullReply = [
+      formatReplyForWhatsApp(bodyText),
+      ...(splitOutcome.validationError
+        ? ['', formatReplyForWhatsApp(splitOutcome.validationError)]
+        : []),
+      ...warningLines,
+    ].join('\n');
+    return {
+      duplicate: false,
+      reply: fullReply,
+    };
+  }
 
   const previewHtml =
     initialStatus === 'split_ready' && splitResult
@@ -598,16 +622,11 @@ async function handleWaReceiptImage(params: {
         });
 
   const formattedPreview = formatReplyForWhatsApp(previewHtml);
-  const tailPrompt =
-    initialStatus === 'awaiting_split'
-      ? 'Kirim rincian pembagiannya, atau balas *batal* untuk membatalkan.'
-      : WA_TEXT_CONFIRM_PROMPT;
   const fullReply = [
     formattedPreview,
     ...warningLines,
-    ...(splitClarificationNote ? [splitClarificationNote.trim()] : []),
     '',
-    tailPrompt,
+    WA_TEXT_CONFIRM_PROMPT,
   ].join('\n');
 
   return {
@@ -867,9 +886,13 @@ waGatewayWebhookRoutes.post('/webhooks/wa-gateway', async (c) => {
           result.webButtons?.some(
             (btn) => btn.action === 'split_talangan' || btn.action === 'receipt_confirm'
           );
+        const alreadyHasConfirmPrompt =
+          /(?:balas\s+\*?ya\*?|ketik\s+\*?simpan\*?)\s+untuk\s+(?:menyimpan|mencatat)/i.test(
+            replyText
+          );
         if (needsBalanceConfirmPrompt) {
           replyText = `${replyText}\n\n${WA_BALANCE_CONFIRM_PROMPT}`;
-        } else if (needsReceiptOrSplitConfirmPrompt) {
+        } else if (needsReceiptOrSplitConfirmPrompt && !alreadyHasConfirmPrompt) {
           replyText = `${replyText}\n\n${WA_TEXT_CONFIRM_PROMPT}`;
         }
 

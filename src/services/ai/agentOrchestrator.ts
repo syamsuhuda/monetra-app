@@ -548,7 +548,9 @@ export async function runAiAgent(params: {
       let replyText = sanitizeMathFormatting(paramsGuard.rawReply);
       if (
         paramsGuard.allMutatingTools.length === 0 &&
-        detectHallucinatedMutationClaim(replyText)
+        detectHallucinatedMutationClaim(replyText, {
+          allowSplitDraftProgress: activeDraft?.status === 'awaiting_split',
+        })
       ) {
         console.warn('[ai-agent] blocked hallucinated mutation claim', {
           provider: paramsGuard.providerLabel,

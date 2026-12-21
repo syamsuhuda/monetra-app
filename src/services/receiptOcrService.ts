@@ -890,6 +890,57 @@ export function hasSplitCaptionIntent(caption?: string): boolean {
   );
 }
 
+/**
+ * Returns true when a receipt caption only requests entering split bill mode
+ * (e.g. "split", "split bill", "patungan", "split bill bca") without any
+ * participant/item allocation instructions.
+ */
+export function isBareSplitIntent(
+  caption?: string,
+  walletNames: string[] = []
+): boolean {
+  if (!caption || !hasSplitCaptionIntent(caption)) return false;
+  const trimmed = caption.trim();
+  if (!trimmed) return false;
+
+  if (
+    /\d/.test(trimmed) ||
+    /[:;,]/.test(trimmed) ||
+    /\b(?:rata|sisa(?:nya)?|dibagi|sharing|masing|porsi|bagian|dengan|sama|bareng)\b/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
+
+  let normalized = trimmed
+    .toLowerCase()
+    .replace(/[.!?]+$/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const sortedWallets = [...walletNames]
+    .map((w) => w.trim().toLowerCase())
+    .filter((w) => w.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  for (const w of sortedWallets) {
+    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    normalized = normalized.replace(
+      new RegExp(`(?:\\b(?:pakai|pake|via|dari|lewat)\\s+)?\\b${escaped}\\b`, 'gi'),
+      ' '
+    );
+  }
+
+  normalized = normalized
+    .replace(/\b(?:mau|tolong|minta|coba|dong|ya|yah|nih|dongg|aja|yuk|ayo|please|pls)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return /^(?:split(?:\s*-?\s*bill)?|patungan|bagi\s+(?:tagihan|bill|bon|struk))$/i.test(
+    normalized
+  );
+}
+
 const SplitMappingItemSchema = z.object({
   item_index: z.number(),
   qty: z.number().optional().default(1),
@@ -1084,7 +1135,7 @@ export async function mapSplitInstructions(
       return {
         ok: false,
         userMessage:
-          '⚠️ Format instruksi split bill belum dipahami. Contoh: "saya 4 egg tart, andi sisanya" atau "bagi rata 3".',
+          '⚠️ Format pembagian belum dipahami. Sebutkan bagianmu dulu (contoh: "saya item 1 dan 2") atau ketik "bagi rata 2 orang".',
       };
     }
 
@@ -1171,7 +1222,7 @@ export async function mapSplitInstructions(
       return {
         ok: false,
         userMessage:
-          '⚠️ Format instruksi split bill belum dipahami. Contoh: "saya 4 egg tart, andi sisanya" atau "bagi rata 3".',
+          '⚠️ Format pembagian belum dipahami. Sebutkan bagianmu dulu (contoh: "saya item 1 dan 2") atau ketik "bagi rata 2 orang".',
       };
     }
   }

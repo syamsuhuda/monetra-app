@@ -51,6 +51,7 @@ export interface SplitBillResult {
   friends: SplitPersonResult[];
   unassigned_items: string[];
   share_text: string;
+  draft_people?: SplitPersonInput[];
 }
 
 export interface SplitValidationItemDetail {
@@ -249,7 +250,7 @@ export function calculateSplitBill(input: SplitBillInput): SplitBillResult {
         index: i + 1,
         name: item.name,
         qtyDiff: Number((itemQty - allocated).toFixed(2)),
-        subtotal: item.subtotal,
+        subtotal: Math.round(((itemQty - allocated) / itemQty) * item.subtotal),
       });
     }
   }
