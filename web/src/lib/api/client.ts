@@ -289,3 +289,22 @@ export async function authedRequest<T>(
 
   return data;
 }
+
+export interface SyncStateResponse {
+  financeVersion: string;
+  chatVersion: string;
+  settingsVersion: string;
+}
+
+export async function fetchSyncState(
+  token: string,
+  onUnauthorized: () => void,
+  signal?: AbortSignal,
+): Promise<SyncStateResponse> {
+  return authedRequest<SyncStateResponse>(
+    "/api/v1/web/sync-state",
+    token,
+    { method: "GET", signal },
+    onUnauthorized,
+  );
+}

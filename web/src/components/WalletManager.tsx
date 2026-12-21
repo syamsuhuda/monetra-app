@@ -44,6 +44,7 @@ export function WalletManager({
 }: WalletManagerProps) {
   const fin = useOptionalFinancialData();
   const dataVersion = fin?.dataVersion ?? 0;
+  const walletSyncKey = `${fin?.financeVersion ?? dataVersion}:${fin?.settingsVersion ?? dataVersion}`;
   const [wallets, setWallets] = useState<ManagedWalletItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isMutating, setIsMutating] = useState<boolean>(false);
@@ -66,6 +67,8 @@ export function WalletManager({
     isEmergencyFund?: boolean;
   } | null>(null);
   const requestSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const hasLoadedOnceRef = useRef(false);
   const isMountedRef = useRef(true);
   const isMutatingRef = useRef(false);
 
@@ -85,21 +88,44 @@ export function WalletManager({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      loadAbortRef.current?.abort();
     };
   }, []);
 
   const loadWallets = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     const seq = ++requestSeqRef.current;
-    setIsLoading(true);
+    if (!hasLoadedOnceRef.current) {
+      setIsLoading(true);
+    }
     setErrorMsg(null);
     try {
-      const res = await fetchManagedWallets(token, onUnauthorized, true);
-      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
-      setWallets(res.wallets);
-    } catch (err) {
-      if (!isMountedRef.current || seq !== requestSeqRef.current) {
+      const res = await fetchManagedWallets(
+        token,
+        onUnauthorized,
+        true,
+        controller.signal,
+      );
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current
+      ) {
         return;
       }
+      hasLoadedOnceRef.current = true;
+      setWallets(res.wallets);
+    } catch (err) {
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current
+      ) {
+        return;
+      }
+      if (err instanceof Error && err.name === "AbortError") return;
       if (err instanceof ApiError && err.status === 401) return;
       setErrorMsg(toFriendlyErrorMessage(err, "Gagal memuat daftar dompet."));
     } finally {
@@ -111,7 +137,7 @@ export function WalletManager({
 
   useEffect(() => {
     void loadWallets();
-  }, [loadWallets, dataVersion]);
+  }, [loadWallets, walletSyncKey]);
 
   const activeWallets = useMemo(() => {
     return wallets
@@ -405,7 +431,7 @@ export function WalletManager({
       )}
 
       {/* Active Wallets List */}
-      {isLoading ? (
+      {isLoading && !hasLoadedOnceRef.current ? (
         <div className="py-2 text-xs text-slate-400">
           Memuat daftar dompet...
         </div>

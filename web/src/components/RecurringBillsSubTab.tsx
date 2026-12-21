@@ -126,7 +126,9 @@ export function RecurringBillsSubTab({
   wallets,
   onUnauthorized,
 }: RecurringBillsSubTabProps) {
-  const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
+  const { dataVersion, financeVersion, notifyDataChanged, isBalanceHidden } =
+    useFinancialData();
+  const financeSyncVersion = financeVersion ?? dataVersion;
   const [bills, setBills] = useState<RecurringBillItem[]>([]);
   const [summary, setSummary] = useState<RecurringBillsSummary | null>(null);
   const [categories, setCategories] = useState<WebTransactionCategory[]>([]);
@@ -162,6 +164,8 @@ export function RecurringBillsSubTab({
   const payIdempotencyKeyRef = useRef<string>("");
   const paySubmittingRef = useRef<boolean>(false);
   const formSubmittingRef = useRef<boolean>(false);
+  const hasLoadedOnceRef = useRef<boolean>(false);
+  const loadSeqRef = useRef<number>(0);
 
   const shouldRefreshStale = (err: unknown): boolean =>
     err instanceof ApiError &&
@@ -174,24 +178,28 @@ export function RecurringBillsSubTab({
 
   const loadData = useCallback(
     async (signal?: AbortSignal) => {
-      setLoading(true);
+      const seq = ++loadSeqRef.current;
+      if (!hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
       setErrorMsg(null);
       try {
         const [billsRes, catsRes] = await Promise.all([
           fetchRecurringBills(token, onUnauthorized, { signal }),
           fetchCategories(token, onUnauthorized).catch(() => null),
         ]);
-        if (signal?.aborted) return;
+        if (signal?.aborted || seq !== loadSeqRef.current) return;
+        hasLoadedOnceRef.current = true;
         setBills(billsRes.bills);
         setSummary(billsRes.summary);
         if (catsRes) {
           setCategories(catsRes.filter((c) => c.type === "expense"));
         }
       } catch (err) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || seq !== loadSeqRef.current) return;
         setErrorMsg(toFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted && seq === loadSeqRef.current) setLoading(false);
       }
     },
     [token, onUnauthorized],
@@ -201,7 +209,7 @@ export function RecurringBillsSubTab({
     const controller = new AbortController();
     void loadData(controller.signal);
     return () => controller.abort();
-  }, [loadData, dataVersion]);
+  }, [loadData, financeSyncVersion]);
 
   const activeBills = useMemo(() => bills.filter((b) => b.isActive), [bills]);
   const pausedBills = useMemo(() => bills.filter((b) => !b.isActive), [bills]);
@@ -692,7 +700,7 @@ export function RecurringBillsSubTab({
         </div>
       )}
 
-      {loading ? (
+      {loading && !hasLoadedOnceRef.current ? (
         <div className="flex items-center justify-center py-12 text-slate-400">
           <Loader2 className="h-5 w-5 animate-spin" />
         </div>

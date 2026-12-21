@@ -138,10 +138,14 @@ export function DashboardTab({
 }: DashboardTabProps) {
   const {
     dataVersion,
+    financeVersion,
+    settingsVersion,
     notifyDataChanged,
     isBalanceHidden,
     toggleBalanceHidden,
   } = useFinancialData();
+  const financeSyncVersion = financeVersion ?? dataVersion;
+  const walletSyncVersion = settingsVersion ?? financeSyncVersion;
   const currentWibMonth = getCurrentWibMonth();
 
   const [month, setMonth] = useState<string>(() => currentWibMonth);
@@ -247,28 +251,28 @@ export function DashboardTab({
     return () => {
       dashboardAbortRef.current?.abort();
     };
-  }, [loadBaseDashboard, dataVersion]);
+  }, [loadBaseDashboard, financeSyncVersion]);
 
   useEffect(() => {
     void loadAnalytics();
     return () => {
       analyticsAbortRef.current?.abort();
     };
-  }, [loadAnalytics, dataVersion]);
+  }, [loadAnalytics, financeSyncVersion]);
 
   useEffect(() => {
-    let active = true;
-    fetchManagedWallets(token, onUnauthorized, false)
+    const controller = new AbortController();
+    fetchManagedWallets(token, onUnauthorized, false, controller.signal)
       .then((res) => {
-        if (active) setDefaultWalletId(res.defaultWalletId);
+        if (!controller.signal.aborted) setDefaultWalletId(res.defaultWalletId);
       })
       .catch(() => {
         // Non-blocking fallback when wallets endpoint is not mocked in unit tests
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [token, onUnauthorized, dataVersion]);
+  }, [token, onUnauthorized, financeSyncVersion, walletSyncVersion]);
 
   useEffect(() => {
     if (!toastMsg) return;

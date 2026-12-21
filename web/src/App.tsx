@@ -100,7 +100,8 @@ function AuthenticatedShell({
   onLogout: () => void;
   onSessionUpdate: (next: AuthSession) => void;
 }) {
-  const { dataVersion } = useFinancialData();
+  const { dataVersion, financeVersion } = useFinancialData();
+  const financeSyncVersion = financeVersion ?? dataVersion;
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [queuedPrompt, setQueuedPrompt] = useState<string | null>(null);
   const [billsSubTab, setBillsSubTab] = useState<BillsSubTabKey>("bills");
@@ -205,7 +206,7 @@ function AuthenticatedShell({
     const controller = new AbortController();
     void loadReminders(controller.signal);
     return () => controller.abort();
-  }, [loadReminders, dataVersion]);
+  }, [loadReminders, financeSyncVersion]);
 
   const handleGoToChatWithPrompt = useCallback((prompt: string) => {
     setQueuedPrompt(prompt);
@@ -549,7 +550,10 @@ export default function App() {
 
   return (
     <>
-      <FinancialDataProvider>
+      <FinancialDataProvider
+        authToken={session.token}
+        onUnauthorized={handleUnauthorized}
+      >
         <AuthenticatedShell
           session={session}
           onUnauthorized={handleUnauthorized}

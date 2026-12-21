@@ -1,9 +1,11 @@
 export {
   ApiError,
   clearSession,
+  fetchSyncState,
   getStoredSession,
   saveSession,
   toFriendlyErrorMessage,
+  type SyncStateResponse,
 } from "./client";
 
 export {

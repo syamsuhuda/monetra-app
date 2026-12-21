@@ -74,7 +74,7 @@ export function ChatTab({
   onOpenPaymentSettings,
   onRegisterResetChat,
 }: ChatTabProps) {
-  const { notifyDataChanged } = useFinancialData();
+  const { notifyDataChanged, chatVersion } = useFinancialData();
   const [inputText, setInputText] = useState("");
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [fullscreenImageUrl, setFullscreenImageUrl] = useState<string | null>(
@@ -300,6 +300,7 @@ export function ChatTab({
   } = useChatSession({
     token,
     isActive,
+    chatVersion,
     onUnauthorized,
     notifyDataChanged,
     queuedMessage,

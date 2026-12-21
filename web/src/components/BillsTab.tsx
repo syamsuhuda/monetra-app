@@ -28,7 +28,8 @@ export function BillsTab({
   onConsumedPayIntent,
   onRemindersChanged,
 }: BillsTabProps) {
-  const { dataVersion } = useFinancialData();
+  const { dataVersion, financeVersion } = useFinancialData();
+  const financeSyncVersion = financeVersion ?? dataVersion;
   const [subTab, setSubTab] = useState<BillsSubTabKey>(initialSubTab);
   const [wallets, setWallets] = useState<WebTransactionWallet[]>([]);
 
@@ -36,9 +37,10 @@ export function BillsTab({
     setSubTab(initialSubTab);
   }, [initialSubTab]);
 
-  const loadWallets = useCallback(async () => {
+  const loadWallets = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetchManagedWallets(token, onUnauthorized, false);
+      const res = await fetchManagedWallets(token, onUnauthorized, false, signal);
+      if (signal?.aborted) return;
       setWallets(
         res.wallets
           .filter((w) => !w.isArchived)
@@ -52,14 +54,17 @@ export function BillsTab({
           })),
       );
     } catch (err) {
+      if (signal?.aborted) return;
       if (err instanceof ApiError && err.status === 401) return;
       // Ignore transient wallet preload failure; sub-tabs handle empty wallet list gracefully
     }
   }, [token, onUnauthorized]);
 
   useEffect(() => {
-    void loadWallets();
-  }, [loadWallets, dataVersion]);
+    const controller = new AbortController();
+    void loadWallets(controller.signal);
+    return () => controller.abort();
+  }, [loadWallets, financeSyncVersion]);
 
   return (
     <div className="animate-view-enter relative flex min-h-0 flex-1 flex-col bg-[#F7F9FC] dark:bg-[#0B1120]">

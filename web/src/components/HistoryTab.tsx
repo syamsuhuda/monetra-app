@@ -162,7 +162,9 @@ export function HistoryTab({
   onUnauthorized,
   onGoToChatWithPrompt,
 }: HistoryTabProps) {
-  const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
+  const { dataVersion, financeVersion, notifyDataChanged, isBalanceHidden } =
+    useFinancialData();
+  const financeSyncVersion = financeVersion ?? dataVersion;
   const maskAmount = (value: string) => (isBalanceHidden ? "Rp ••••••" : value);
   const currentWibMonth = getCurrentWibMonth();
   const currentWibDate = getCurrentWibDate();
@@ -194,12 +196,15 @@ export function HistoryTab({
   const [editingTx, setEditingTx] = useState<WebTransactionItem | null>(null);
 
   const requestSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const hasLoadedOnceRef = useRef(false);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      loadAbortRef.current?.abort();
     };
   }, []);
 
@@ -221,10 +226,17 @@ export function HistoryTab({
 
   const loadPage = useCallback(
     async (offset: number, append: boolean) => {
+      if (!append) {
+        loadAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      if (!append) {
+        loadAbortRef.current = controller;
+      }
       const seq = ++requestSeqRef.current;
       if (append) {
         setIsLoadingMore(true);
-      } else {
+      } else if (!hasLoadedOnceRef.current) {
         setIsLoading(true);
       }
       setErrorMsg(null);
@@ -245,8 +257,15 @@ export function HistoryTab({
           onUnauthorized,
         );
 
-        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          seq !== requestSeqRef.current
+        ) {
+          return;
+        }
 
+        hasLoadedOnceRef.current = true;
         setTransactions((prev) => {
           if (!append) return res.transactions;
           const seen = new Set(prev.map((item) => item.id));
@@ -261,7 +280,14 @@ export function HistoryTab({
         setSummary(res.summary);
         setHasMore(res.pagination.hasMore);
       } catch (err) {
-        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          seq !== requestSeqRef.current
+        ) {
+          return;
+        }
+        if (err instanceof Error && err.name === "AbortError") return;
         if (err instanceof ApiError && err.status === 401) return;
         setErrorMsg(
           toFriendlyErrorMessage(err, "Ada gangguan sebentar, coba lagi ya."),
@@ -288,7 +314,7 @@ export function HistoryTab({
 
   useEffect(() => {
     void loadPage(0, false);
-  }, [loadPage, dataVersion]);
+  }, [loadPage, financeSyncVersion]);
 
   const groupedTransactions = useMemo(() => {
     const groups: Array<{
@@ -607,8 +633,8 @@ export function HistoryTab({
           </div>
         )}
 
-        {/* Loading State */}
-        {isLoading ? (
+        {/* Loading State (initial load only — background sync refreshes silently) */}
+        {isLoading && !hasLoadedOnceRef.current ? (
           <div className="space-y-3">
             {[1, 2, 3, 4].map((idx) => (
               <div

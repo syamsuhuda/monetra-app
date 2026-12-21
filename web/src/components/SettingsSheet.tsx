@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bell,
@@ -86,7 +86,9 @@ export function SettingsSheet({
   onConfirmResetChat,
   onLogout,
 }: SettingsSheetProps) {
-  const { dataVersion, notifyDataChanged } = useFinancialData();
+  const { dataVersion, settingsVersion, notifyDataChanged } = useFinancialData();
+  const settingsSyncVersion = settingsVersion ?? dataVersion;
+  const hasLoadedAccountsRef = useRef(false);
   const [activeSubView, setActiveSubView] =
     useState<SettingsSubView>(initialSubView);
   const [activeWalletCount, setActiveWalletCount] = useState<number | null>(
@@ -121,29 +123,32 @@ export function SettingsSheet({
 
   useEffect(() => {
     if (!isOpen) return;
-    let active = true;
-    fetchManagedWallets(token, onUnauthorized, false)
+    const controller = new AbortController();
+    fetchManagedWallets(token, onUnauthorized, false, controller.signal)
       .then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setActiveWalletCount(res.wallets.filter((w) => !w.isArchived).length);
       })
       .catch(() => {
         // Ignore transient count preload errors
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [isOpen, token, onUnauthorized, dataVersion]);
+  }, [isOpen, token, onUnauthorized, settingsSyncVersion]);
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    setIsLoadingAccounts(true);
+    if (!hasLoadedAccountsRef.current) {
+      setIsLoadingAccounts(true);
+    }
     setAccountsLoadFailed(false);
     setAccountError(null);
     fetchPaymentAccounts(token, onUnauthorized)
       .then((list) => {
         if (active) {
+          hasLoadedAccountsRef.current = true;
           setPaymentAccounts(list);
           setAccountsLoadFailed(false);
         }
@@ -151,7 +156,9 @@ export function SettingsSheet({
       .catch((err) => {
         if (!active) return;
         if (err instanceof ApiError && err.status === 401) return;
-        setAccountsLoadFailed(true);
+        if (!hasLoadedAccountsRef.current) {
+          setAccountsLoadFailed(true);
+        }
         setAccountError(
           toFriendlyErrorMessage(err, "Gagal memuat daftar rekening pembayaran."),
         );
@@ -162,7 +169,7 @@ export function SettingsSheet({
     return () => {
       active = false;
     };
-  }, [isOpen, token, onUnauthorized, accountsReloadTick, dataVersion]);
+  }, [isOpen, token, onUnauthorized, accountsReloadTick, settingsSyncVersion]);
 
   const handleSaveAccountForm = async (e: React.FormEvent) => {
     e.preventDefault();

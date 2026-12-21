@@ -20,8 +20,78 @@ import {
 } from "../utils/imageCompress";
 
 const SIGNED_URL_REFRESH_THRESHOLD_MS = 45 * 60 * 1000; // 45 minutes (signed URL TTL = 60 minutes)
+const CHAT_HISTORY_PAGE_LIMIT = 30;
 const IN_PROGRESS_MAX_RETRIES = 2;
 const DEFAULT_IN_PROGRESS_DELAY_MS = 1500;
+
+/**
+ * Deterministically merges freshly fetched server messages (up to latest 30)
+ * into current chat state while:
+ * - detecting remote /reset (empty or zero overlap when under page cap),
+ * - preserving older paginated messages loaded above the fresh window,
+ * - refreshing metadata/signed URLs for existing canonical message IDs,
+ * - deduplicating by canonical ID, and
+ * - preserving local unsent (`sending` / `error`) messages.
+ */
+export function mergeSyncedChatMessages(
+  prev: WebChatMessage[],
+  freshHistory: WebChatMessage[],
+  previousServerIds: Set<string>,
+): WebChatMessage[] {
+  const localUnsent = prev.filter(
+    (m) => m.status === "sending" || m.status === "error",
+  );
+
+  const isRemoteReset =
+    freshHistory.length === 0 ||
+    (previousServerIds.size > 0 &&
+      freshHistory.length < CHAT_HISTORY_PAGE_LIMIT &&
+      !freshHistory.some((m) => previousServerIds.has(m.id)));
+
+  if (isRemoteReset) {
+    const freshIds = new Set(freshHistory.map((m) => m.id));
+    const uniqueUnsent = localUnsent.filter((m) => !freshIds.has(m.id));
+    return [...freshHistory, ...uniqueUnsent];
+  }
+
+  const freshById = new Map(freshHistory.map((m) => [m.id, m]));
+  const oldestFreshMs = freshHistory.reduce((minMs, m) => {
+    const parsed = Date.parse(m.createdAt);
+    return Number.isNaN(parsed) ? minMs : Math.min(minMs, parsed);
+  }, Number.POSITIVE_INFINITY);
+
+  const retainedOlder = prev.filter((m) => {
+    if (m.status === "sending" || m.status === "error") return false;
+    if (freshById.has(m.id)) return false;
+    if (!Number.isFinite(oldestFreshMs)) return false;
+    const msgMs = Date.parse(m.createdAt);
+    return !Number.isNaN(msgMs) && msgMs < oldestFreshMs;
+  });
+
+  const prevById = new Map(prev.map((m) => [m.id, m]));
+  const mergedFresh = freshHistory.map((freshMsg) => {
+    const existing = prevById.get(freshMsg.id);
+    if (!existing) return freshMsg;
+    return {
+      ...existing,
+      ...freshMsg,
+      imageUrl: freshMsg.imageUrl,
+      imagePath: freshMsg.imagePath ?? existing.imagePath,
+      imagePruned: freshMsg.imagePruned,
+      txMeta: freshMsg.txMeta ?? existing.txMeta,
+      splitBillPayload: freshMsg.splitBillPayload ?? existing.splitBillPayload,
+    };
+  });
+
+  const seen = new Set<string>();
+  const combined: WebChatMessage[] = [];
+  for (const m of [...retainedOlder, ...mergedFresh, ...localUnsent]) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    combined.push(m);
+  }
+  return combined;
+}
 
 export interface DuplicateReceiptPromptState {
   tempId: string;
@@ -75,6 +145,7 @@ function insertRepliesAfterMessage(
 interface UseChatSessionOptions {
   token: string;
   isActive: boolean;
+  chatVersion?: number;
   onUnauthorized: () => void;
   notifyDataChanged: () => void;
   queuedMessage: string | null;
@@ -89,6 +160,7 @@ interface UseChatSessionOptions {
 export function useChatSession({
   token,
   isActive,
+  chatVersion,
   onUnauthorized,
   notifyDataChanged,
   queuedMessage,
@@ -123,10 +195,25 @@ export function useChatSession({
   const lastHistorySyncAtRef = useRef<number>(0);
   const isRefreshingUrlsRef = useRef<boolean>(false);
   const isSendingRef = useRef<boolean>(false);
-  isSendingRef.current = isSending;
+  const isCompressingRef = useRef<boolean>(false);
   const isActionPendingRef = useRef<boolean>(false);
+  const pendingRemoteSyncRef = useRef<boolean>(false);
+  const historySyncSeqRef = useRef<number>(0);
+  const latestAppliedSyncSeqRef = useRef<number>(0);
+  const historySyncAbortRef = useRef<AbortController | null>(null);
+  const lastHandledChatVersionRef = useRef<number>(chatVersion ?? 0);
+  const localChatBumpIgnoreRef = useRef<number>(0);
+  const chatVersionRef = useRef<number | undefined>(chatVersion);
+  chatVersionRef.current = chatVersion;
   const messagesRef = useRef<WebChatMessage[]>(messages);
   messagesRef.current = messages;
+
+  const notifyAfterLocalChatMutation = useCallback(() => {
+    if (chatVersionRef.current !== undefined) {
+      localChatBumpIgnoreRef.current += 1;
+    }
+    notifyDataChanged();
+  }, [notifyDataChanged]);
 
   const revokeSentBlobUrls = useCallback(() => {
     for (const url of sentBlobUrlsRef.current) {
@@ -138,6 +225,7 @@ export function useChatSession({
   useEffect(() => {
     return () => {
       revokeSentBlobUrls();
+      historySyncAbortRef.current?.abort();
     };
   }, [revokeSentBlobUrls]);
 
@@ -150,9 +238,99 @@ export function useChatSession({
     };
   }, [pendingReceipt]);
 
+  const syncHistoryFromServer = useCallback(async () => {
+    if (
+      isSendingRef.current ||
+      isActionPendingRef.current ||
+      isCompressingRef.current
+    ) {
+      pendingRemoteSyncRef.current = true;
+      return;
+    }
+
+    historySyncAbortRef.current?.abort();
+    const controller = new AbortController();
+    historySyncAbortRef.current = controller;
+    const seq = ++historySyncSeqRef.current;
+
+    try {
+      const freshHistory = await fetchHistory(
+        token,
+        onUnauthorized,
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        seq < latestAppliedSyncSeqRef.current ||
+        isSendingRef.current ||
+        isActionPendingRef.current ||
+        isCompressingRef.current
+      ) {
+        if (
+          isSendingRef.current ||
+          isActionPendingRef.current ||
+          isCompressingRef.current
+        ) {
+          pendingRemoteSyncRef.current = true;
+        }
+        return;
+      }
+      latestAppliedSyncSeqRef.current = seq;
+      lastHistorySyncAtRef.current = Date.now();
+
+      const prevServerIds = historyIdsRef.current;
+      const isRemoteReset =
+        freshHistory.length === 0 ||
+        (prevServerIds.size > 0 &&
+          freshHistory.length < CHAT_HISTORY_PAGE_LIMIT &&
+          !freshHistory.some((m) => prevServerIds.has(m.id)));
+
+      if (isRemoteReset) {
+        revokeSentBlobUrls();
+        setDisabledMessageIds(new Set());
+        onResetSuccess?.();
+      }
+
+      historyIdsRef.current = new Set(freshHistory.map((m) => m.id));
+      setMessages((prev) =>
+        mergeSyncedChatMessages(prev, freshHistory, prevServerIds),
+      );
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
+      // Silent fail-open on background chat sync
+    } finally {
+      if (historySyncAbortRef.current === controller) {
+        historySyncAbortRef.current = null;
+      }
+    }
+  }, [onResetSuccess, onUnauthorized, revokeSentBlobUrls, token]);
+
+  const flushPendingRemoteSync = useCallback(() => {
+    if (
+      pendingRemoteSyncRef.current &&
+      !isSendingRef.current &&
+      !isActionPendingRef.current &&
+      !isCompressingRef.current
+    ) {
+      pendingRemoteSyncRef.current = false;
+      void syncHistoryFromServer();
+    }
+  }, [syncHistoryFromServer]);
+
   const refreshSignedImageUrls = useCallback(
     async (force: boolean = false) => {
-      if (isSendingRef.current || isRefreshingUrlsRef.current) return;
+      if (
+        isSendingRef.current ||
+        isActionPendingRef.current ||
+        isRefreshingUrlsRef.current
+      ) {
+        return;
+      }
       if (
         !force &&
         lastHistorySyncAtRef.current > 0 &&
@@ -164,36 +342,12 @@ export function useChatSession({
 
       isRefreshingUrlsRef.current = true;
       try {
-        const freshHistory = await fetchHistory(token, onUnauthorized);
-        lastHistorySyncAtRef.current = Date.now();
-        const freshById = new Map(freshHistory.map((m) => [m.id, m]));
-        const freshByPath = new Map(
-          freshHistory
-            .filter((m) => Boolean(m.imagePath))
-            .map((m) => [m.imagePath as string, m]),
-        );
-
-        setMessages((prev) =>
-          prev.map((msg) => {
-            const matched =
-              freshById.get(msg.id) ??
-              (msg.imagePath ? freshByPath.get(msg.imagePath) : undefined);
-            if (!matched) return msg;
-            return {
-              ...msg,
-              imageUrl: matched.imageUrl,
-              imagePath: matched.imagePath ?? msg.imagePath,
-              imagePruned: matched.imagePruned,
-            };
-          }),
-        );
-      } catch {
-        // Silent fail-open on background signed URL refresh
+        await syncHistoryFromServer();
       } finally {
         isRefreshingUrlsRef.current = false;
       }
     },
-    [onUnauthorized, token],
+    [syncHistoryFromServer],
   );
 
   // Initial history load
@@ -239,6 +393,20 @@ export function useChatSession({
       void refreshSignedImageUrls(false);
     }
   }, [isActive, isLoadingHistory, refreshSignedImageUrls]);
+
+  // Remote Smart Versioned Sync trigger for chat domain
+  useEffect(() => {
+    if (chatVersion === undefined || isLoadingHistory) return;
+    if (chatVersion <= lastHandledChatVersionRef.current) return;
+    lastHandledChatVersionRef.current = chatVersion;
+
+    if (localChatBumpIgnoreRef.current > 0) {
+      localChatBumpIgnoreRef.current -= 1;
+      return;
+    }
+
+    void syncHistoryFromServer();
+  }, [chatVersion, isLoadingHistory, syncHistoryFromServer]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -335,45 +503,51 @@ export function useChatSession({
               Object.keys(triggerPatch).length > 0 ? triggerPatch : undefined,
             ),
           );
-          notifyDataChanged();
+          if (result.userMessageId) historyIdsRef.current.add(result.userMessageId);
+          if (result.assistantMessageId) {
+            historyIdsRef.current.add(result.assistantMessageId);
+          }
+          notifyAfterLocalChatMutation();
         }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
-      const msg = toFriendlyErrorMessage(
-        err,
-        "Gagal mengirim pesan, Bos. Coba lagi ya.",
-      );
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === tempId
-            ? {
-                ...m,
-                status: "error" as const,
-                errorMessage: msg,
-                retryPayload: {
-                  kind: "text",
-                  text,
-                  clientRequestId,
-                  ...(replyTo ? { replyTo } : {}),
-                },
-              }
-            : m,
-        ),
-      );
-    } finally {
-      isSendingRef.current = false;
-      setIsSending(false);
-    }
-  },
-  [
-    inProgressRetryDelayMs,
-    notifyDataChanged,
-    onResetSuccess,
-    onUnauthorized,
-    revokeSentBlobUrls,
-    token,
-  ],
-);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return;
+        const msg = toFriendlyErrorMessage(
+          err,
+          "Gagal mengirim pesan, Bos. Coba lagi ya.",
+        );
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                  ...m,
+                  status: "error" as const,
+                  errorMessage: msg,
+                  retryPayload: {
+                    kind: "text",
+                    text,
+                    clientRequestId,
+                    ...(replyTo ? { replyTo } : {}),
+                  },
+                }
+              : m,
+          ),
+        );
+      } finally {
+        isSendingRef.current = false;
+        setIsSending(false);
+        flushPendingRemoteSync();
+      }
+    },
+    [
+      flushPendingRemoteSync,
+      inProgressRetryDelayMs,
+      notifyAfterLocalChatMutation,
+      onResetSuccess,
+      onUnauthorized,
+      revokeSentBlobUrls,
+      token,
+    ],
+  );
 
   const sendText = useCallback(
     async (rawText: string) => {
@@ -509,7 +683,11 @@ export function useChatSession({
             sentBlobUrlsRef.current.delete(localPreviewUrl);
           }
         }
-        notifyDataChanged();
+        if (result.userMessageId) historyIdsRef.current.add(result.userMessageId);
+        if (result.assistantMessageId) {
+          historyIdsRef.current.add(result.assistantMessageId);
+        }
+        notifyAfterLocalChatMutation();
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) return;
         if (
@@ -560,11 +738,13 @@ export function useChatSession({
       } finally {
         isSendingRef.current = false;
         setIsSending(false);
+        flushPendingRemoteSync();
       }
     },
     [
+      flushPendingRemoteSync,
       inProgressRetryDelayMs,
-      notifyDataChanged,
+      notifyAfterLocalChatMutation,
       onImageUrlReplaced,
       onUnauthorized,
       token,
@@ -771,8 +951,11 @@ export function useChatSession({
           return next;
         });
         setMessages((prev) => [...prev, ...replyMessages]);
+        for (const rm of replyMessages) {
+          historyIdsRef.current.add(rm.id);
+        }
         if (btn.action !== "cancel_balance_adjustment") {
-          notifyDataChanged();
+          notifyAfterLocalChatMutation();
         }
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) return;
@@ -782,12 +965,15 @@ export function useChatSession({
       } finally {
         isActionPendingRef.current = false;
         setPendingActionKey(null);
+        flushPendingRemoteSync();
       }
     },
     [
       disabledMessageIds,
+      flushPendingRemoteSync,
+      inProgressRetryDelayMs,
       isSending,
-      notifyDataChanged,
+      notifyAfterLocalChatMutation,
       onBeforeSend,
       onUnauthorized,
       pendingActionKey,
@@ -796,6 +982,7 @@ export function useChatSession({
   );
 
   const selectReceiptFile = useCallback(async (file: File) => {
+    isCompressingRef.current = true;
     setErrorBanner(null);
     setIsCompressing(true);
     try {
@@ -809,9 +996,11 @@ export function useChatSession({
         err instanceof Error ? err.message : "Gagal menyiapkan gambar struk.",
       );
     } finally {
+      isCompressingRef.current = false;
       setIsCompressing(false);
+      flushPendingRemoteSync();
     }
-  }, []);
+  }, [flushPendingRemoteSync]);
 
   const clearPendingReceipt = useCallback(() => {
     setPendingReceipt((prev) => {

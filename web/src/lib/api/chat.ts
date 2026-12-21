@@ -20,11 +20,12 @@ export interface SendReceiptImageResult {
 export async function fetchHistory(
   token: string,
   onUnauthorized: () => void,
+  signal?: AbortSignal,
 ): Promise<WebChatMessage[]> {
   const data = await authedRequest<{ messages: WebChatMessage[] }>(
     "/api/v1/web/history",
     token,
-    { method: "GET" },
+    { method: "GET", signal },
     onUnauthorized,
   );
   return Array.isArray(data.messages) ? data.messages : [];

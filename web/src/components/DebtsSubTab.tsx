@@ -63,7 +63,9 @@ export function DebtsSubTab({
   onConsumedInitialPayDebtId,
   onRemindersChanged,
 }: DebtsSubTabProps) {
-  const { dataVersion, notifyDataChanged, isBalanceHidden } = useFinancialData();
+  const { dataVersion, financeVersion, notifyDataChanged, isBalanceHidden } =
+    useFinancialData();
+  const financeSyncVersion = financeVersion ?? dataVersion;
   const maskAmount = (value: string) => (isBalanceHidden ? "Rp ••••••" : value);
   const todayWib = getTodayWibDate();
 
@@ -82,8 +84,12 @@ export function DebtsSubTab({
   const [payingDebt, setPayingDebt] = useState<DebtItem | null>(null);
   const [remindingDebt, setRemindingDebt] = useState<DebtItem | null>(null);
   const requestSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const loadDebts = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     const seq = ++requestSeqRef.current;
     setIsLoading(true);
     setErrorMsg(null);
@@ -96,10 +102,11 @@ export function DebtsSubTab({
         },
         onUnauthorized,
       );
-      if (seq !== requestSeqRef.current) return;
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
       setData(res);
     } catch (err) {
-      if (seq !== requestSeqRef.current) return;
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       if (err instanceof ApiError && err.status === 401) return;
       setErrorMsg(
         toFriendlyErrorMessage(err, "Ada gangguan sebentar, coba lagi ya."),
@@ -113,7 +120,10 @@ export function DebtsSubTab({
 
   useEffect(() => {
     void loadDebts();
-  }, [loadDebts, dataVersion]);
+    return () => {
+      loadAbortRef.current?.abort();
+    };
+  }, [loadDebts, financeSyncVersion]);
 
   useEffect(() => {
     if (!initialPayDebtId || !data) return;
